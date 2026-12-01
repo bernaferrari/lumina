@@ -589,8 +589,14 @@ internal fun SessionControlDeck(
                                                 style = MaterialTheme.typography.bodyMedium,
                                             )
                                             if (!loading) {
-                                                OmarchyTextButton(onClick = onReconnect) {
-                                                    Text(stringResource(Res.string.session_reconnect))
+                                                if (errorMessage != null) {
+                                                    OmarchyTextButton(onClick = onRefresh) {
+                                                        Text(stringResource(Res.string.ui_refresh_controls_24873c))
+                                                    }
+                                                } else {
+                                                    OmarchyTextButton(onClick = onReconnect) {
+                                                        Text(stringResource(Res.string.session_reconnect))
+                                                    }
                                                 }
                                             }
                                         }
@@ -657,11 +663,9 @@ internal fun SessionControlDeck(
                                             maxLines = 3,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (errorMessage !=
-                                            null
-                                        ) {
-                                            OmarchyTextButton(onClick = onReconnect) {
-                                                Text(stringResource(Res.string.session_reconnect))
+                                        if (errorMessage != null) {
+                                            OmarchyTextButton(onClick = onRefresh, enabled = !loading) {
+                                                Text(stringResource(Res.string.ui_refresh_controls_24873c))
                                             }
                                         }
                                     }

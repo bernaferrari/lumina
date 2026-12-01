@@ -57,15 +57,15 @@ function validateHost(host) {
 
 /**
  * Resolve the default host target. Precedence: `?host=` query param, the saved
- * `lumina.host` localStorage value, the page hostname, then `127.0.0.1`.
+ * `lumina.host` localStorage value, an empty first-visit field.
  *
- * @returns {string} A non-empty default host string.
+ * @returns {string} The previously used or requested host, if available.
  */
 export function defaultHost() {
   const params = new URLSearchParams(location.search);
   const host = params.get("host");
   if (host) return host.trim();
-  return localStorage.getItem("lumina.host") || location.hostname || "127.0.0.1";
+  try { return localStorage.getItem("lumina.host") || ""; } catch { return ""; }
 }
 
 /**
@@ -163,23 +163,16 @@ export function parseHostInput(input) {
     return { mode: "relay", deviceId: raw, label: raw };
   }
 
-  if (raw.startsWith("ws://") || raw.startsWith("wss://")) {
-    const host = hostFromWsUrl(raw);
-    validateHost(host);
-    return { mode: "gateway", wsUrl: raw, host, label: raw };
-  }
-
+  const explicit = /^wss?:\/\//i.test(raw);
   const secure = location.protocol === "https:";
-  const protocol = secure ? "wss:" : "ws:";
-
-  if (raw.includes(":") && !raw.includes("://")) {
-    const hostPart = raw.split(":")[0];
-    validateHost(hostPart);
-    return { mode: "gateway", wsUrl: `${protocol}//${raw}`, host: hostPart, label: raw };
-  }
-
-  validateHost(raw);
-  return { mode: "gateway", wsUrl: `${protocol}//${raw}:8090`, host: raw, label: raw };
+  if (!explicit && !/^(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d+)?$/i.test(raw)) throw new Error("Invalid gateway address");
+  const hasPort = /:\d+$/.test(raw);
+  const url = new URL(explicit ? raw : `${secure ? "wss" : "ws"}://${raw}${hasPort ? "" : ":8090"}`);
+  if (url.username || url.password || url.hash || url.port === "0") throw new Error("Invalid gateway address");
+  if (!url.hostname.startsWith("[")) validateHost(url.hostname);
+  // Keep custom ports and paths for reconnects. URL validates bracketed IPv6.
+  const wsUrl = explicit ? raw : `${url.protocol}//${url.host}`;
+  return { mode: "gateway", wsUrl, host: url.hostname, label: raw };
 }
 
 /**
@@ -233,10 +226,13 @@ export function getRecentHosts() {
 export function rememberHost(host) {
   const trimmed = (host || "").trim();
   if (!trimmed) return;
+  if (/[?#@]/.test(trimmed)) return;
   const recents = getRecentHosts().filter((h) => h !== trimmed);
   recents.unshift(trimmed);
-  localStorage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, MAX_RECENTS)));
-  localStorage.setItem("lumina.host", trimmed);
+  try {
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(recents.slice(0, MAX_RECENTS)));
+    localStorage.setItem("lumina.host", trimmed);
+  } catch { /* History is optional when storage is blocked. */ }
 }
 
 /**

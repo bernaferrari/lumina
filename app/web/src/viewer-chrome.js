@@ -4,8 +4,9 @@
  */
 
 import { connectionRequest, showFieldError, clearFieldError } from "./connect-form.js";
+import { GATEWAY_TOKEN_KEY, GATEWAY_TOKEN_URL_KEY, writeSessionCredential } from "./credentials.js";
 import { pasteText } from "./protocol.js";
-import { parseHostInput, getRecentHosts, gatewayUrlForHost, getRecentRelayDevices } from "./connect.js";
+import { getRecentHosts, getRecentRelayDevices } from "./connect.js";
 import { relayBaseUrl, setRelayBaseUrl } from "./relay.js";
 import { consumeSsoFragment, fetchSsoConfig, getSsoIdentity, isSsoAuthenticated, startSsoLogin } from "./sso.js";
 
@@ -117,7 +118,9 @@ export function createViewerChrome({
       button.textContent = host;
       button.addEventListener("click", () => {
         els.hostInput.value = host;
-        viewerSession.connect(gatewayUrlForHost(host), host);
+        els.wsUrl.value = "";
+        view.updateConnectionActions();
+        els.connectForm.requestSubmit();
       });
       item.appendChild(button);
       els.recentHosts.appendChild(item);
@@ -135,10 +138,7 @@ export function createViewerChrome({
       advanced: els.advanced.open,
     });
     fields.forEach((input) => input.addEventListener("input", () => {
-      if (input.getAttribute("aria-invalid") === "true") {
-        const result = request();
-        if (result.field !== input.id) clearFieldError(input, byId(`${input.id}-error`));
-      }
+      clearFieldError(input, byId(`${input.id}-error`));
       const feedback = byId("connection-feedback");
       if (feedback) feedback.hidden = true;
     }));
@@ -147,15 +147,12 @@ export function createViewerChrome({
       event.preventDefault();
       if (submitting) return;
       clearErrors();
-      try {
-        setRelayBaseUrl(els.relayUrl?.value || "");
-        void refreshSso();
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        showFieldError(els.relayUrl, byId("relay-url-error"), message);
+      const result = request();
+      if (result.handoff) {
+        view.updateConnectionActions();
+        byId("invitation-open")?.focus();
         return;
       }
-      const result = request();
       if (result.error) {
         const input = /** @type {HTMLElement | null} */ (byId(result.field));
         if (result.field === "relay-password") els.relayPasswordRow.hidden = false;
@@ -170,9 +167,29 @@ export function createViewerChrome({
         button.textContent = "Connecting…";
       }
       try {
-        if (result.target?.mode === "paired-relay") {
+        if (result.share) {
+          state.lastEndpointPairing = result.share;
+          if (result.share.relayUrl) setRelayBaseUrl(result.share.relayUrl);
+          els.hostInput.value = "";
+          await viewerSession.connectWormhole(result.share.code);
+        } else if (result.target?.mode === "paired-relay") {
+          try {
+            setRelayBaseUrl(result.target.relayUrl || els.relayUrl?.value || "");
+            clearFieldError(els.relayUrl, byId("relay-url-error"));
+          } catch (error) {
+            els.advanced.open = true;
+            showFieldError(els.relayUrl, byId("relay-url-error"), error instanceof Error ? error.message : String(error));
+            els.relayUrl?.focus();
+            return;
+          }
           await viewerSession.connectRelay(result.target.deviceId, result.password, result.target);
         } else if (result.target?.mode === "gateway") {
+          if (result.token) {
+            writeSessionCredential(GATEWAY_TOKEN_KEY, result.token);
+            writeSessionCredential(GATEWAY_TOKEN_URL_KEY, result.wsUrl);
+            els.hostInput.value = result.wsUrl;
+            els.wsUrl.value = "";
+          }
           await viewerSession.connect(result.wsUrl, result.target.host);
         }
       } catch {
@@ -190,18 +207,7 @@ export function createViewerChrome({
     });
 
     els.hostInput.addEventListener("input", () => {
-      view.updateRelayPasswordVisibility();
-      // Live preview only — ignore validation errors while typing; the submit
-      // handler is where malformed input is surfaced to the user.
-      let parsed;
-      try {
-        parsed = parseHostInput(els.hostInput.value.trim());
-      } catch {
-        return;
-      }
-      if (parsed?.mode === "gateway" && parsed.wsUrl) {
-        els.wsUrl.value = parsed.wsUrl;
-      }
+      view.updateConnectionActions();
     });
 
     els.relayUrl?.addEventListener("change", () => {

@@ -14,6 +14,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.add_address_help_title
+import com.lumina.ui.res.add_address_hint
 import com.lumina.ui.res.add_address_or_invite
 import com.lumina.ui.res.add_address_prefill
 import com.lumina.ui.res.add_address_prefill_from
@@ -22,7 +24,6 @@ import com.lumina.ui.res.add_setup_guide
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.connect
 import com.lumina.ui.res.ux_add_open
-import com.lumina.ui.res.ux_identity_details
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
@@ -161,6 +162,25 @@ class AddComputerSheetTest {
     }
 
     @Test
+    fun addressHelpShowsPortDetailsOnRequest() = withSheet(startWithAddress = true) { scene, _ ->
+        val portHint = l10n(Res.string.add_address_hint)
+        assertFalse(scene.nodes().any { it.hasText(portHint) })
+        scene.click(l10n(Res.string.add_address_help_title))
+        assertTrue(scene.nodes().any { it.hasText(portHint) })
+    }
+
+    @Test
+    fun idPasswordIsMaskedAndStillSubmits() = withSheet(startWithAddress = true) { scene, calls ->
+        scene.addressField().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("123456789"))
+        scene.draw()
+        val password = scene.nodes().single { it.config.contains(SemanticsProperties.Password) }
+        password.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("test-password"))
+        scene.draw()
+        scene.click(l10n(Res.string.connect))
+        assertEquals(listOf("code"), calls)
+    }
+
+    @Test
     fun editingThePrefillSurvivesRecomposition() {
         val calls = mutableListOf<String>()
         val recompose = mutableStateOf(0)
@@ -214,10 +234,8 @@ class AddComputerSheetTest {
     ) { scene, calls ->
         assertTrue(scene.nodes().any { it.hasText("Studio computer") })
         assertTrue(scene.nodes().any { it.hasText("192.168.0.169") })
-        assertTrue(calls.isEmpty(), "Displaying an identity preview must not grant trust")
-        scene.click(l10n(Res.string.ux_identity_details))
         assertTrue(scene.nodes().any { it.hasText("1234 5678 90AB CDEF") })
-        assertTrue(calls.isEmpty())
+        assertTrue(calls.isEmpty(), "Showing the security code must not grant trust")
         scene.click(l10n(Res.string.ux_add_open))
         assertEquals(listOf("confirm"), calls)
     }

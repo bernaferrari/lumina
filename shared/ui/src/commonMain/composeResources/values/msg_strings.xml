@@ -67,7 +67,7 @@
     <string name="msg_that_didn_t_work_try_again">That didn’t work. Try again.</string>
     <string name="msg_your_computer_took_too_long_to">Your computer took too long to answer. Lumina keeps trying; check that it’s awake.</string>
     <string name="msg_this_device_isn_t_allowed_to">This device isn’t allowed to do that. You can change what it may do on the computer.</string>
-    <string name="msg_desktop_controls_aren_t_available_on">Couldn’t reach the other computer’s desktop controls. Check its desktop, then refresh.</string>
+    <string name="msg_desktop_controls_aren_t_available_on">Desktop controls unavailable. Check the other computer.</string>
     <string name="msg_that_didn_t_work_on_your">That didn’t work on your computer. Try again.</string>
     <string name="msg_moved_to_workspace">Moved to workspace %1$s</string>
     <string name="msg_key_sent_to_app">Key sent to app</string>

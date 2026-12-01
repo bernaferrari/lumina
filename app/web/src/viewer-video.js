@@ -39,6 +39,7 @@ export function createViewerVideo({
   latestVideoSlot,
   sessionCollab,
   runtime,
+  onFirstFrame,
   probeDecoderSupportFn = probeDecoderSupport,
 }) {
   /** @type {import("./viewer-types.js").ViewerVideoStats} */
@@ -101,6 +102,7 @@ export function createViewerVideo({
       const decoded = await decodePacket(latest, current);
       if (!decoded || !current()) return;
       if (await decoder.decode(decoded) && current()) {
+        if (stats.framesDecoded === 0) onFirstFrame?.();
         stats.framesDecoded += 1;
         view.showOverlay("", false);
         const size = `${decoded.width}x${decoded.height}`;

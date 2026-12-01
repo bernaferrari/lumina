@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -364,7 +365,8 @@ internal fun OmarchySetupSheet(
                             placeholder = { Text(stringResource(Res.string.ui_shown_under_the_id_f36f75)) },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                             onSubmit = ::submitAddress,
                         )
                     }
@@ -474,11 +476,19 @@ private fun AddressOrInvitation(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    LuminaDialogText(stringResource(Res.string.add_address_help))
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    val hint = when {
+        clipboardEmpty -> Res.string.ux_clipboard_empty
+        addressInvalid -> Res.string.protocol_invalid_address
+        isId && !idAvailable -> Res.string.add_id_needs_server
+        isId -> Res.string.add_id_hint
+        else -> null
+    }
     ConnectionFormField(
         value = value,
         onValueChange = onValueChange,
         label = stringResource(Res.string.add_address_or_invite),
+        showLabel = false,
         placeholder = {
             Text(
                 stringResource(Res.string.add_address_placeholder),
@@ -504,26 +514,19 @@ private fun AddressOrInvitation(
         } else {
             null
         },
-        // Quiet until there's something to say about what was typed.
-        supportingText = if (value.isBlank() && !clipboardEmpty) {
-            null
-        } else {
-            {
-                FormFieldHint(
-                    stringResource(
-                        when {
-                            clipboardEmpty -> Res.string.ux_clipboard_empty
-                            addressInvalid -> Res.string.protocol_invalid_address
-                            isId && !idAvailable -> Res.string.add_id_needs_server
-                            isId -> Res.string.add_id_hint
-                            else -> Res.string.add_address_hint
-                        },
-                    ),
-                    isError = clipboardEmpty || addressInvalid || (isId && !idAvailable),
-                )
-            }
+        supportingText = hint?.let { resource ->
+            { FormFieldHint(stringResource(resource), isError = clipboardEmpty || addressInvalid || (isId && !idAvailable)) }
         },
     )
+    if (!isId && !isPairingInvitation(value)) {
+        com.lumina.ui.components.settings.SettingsDisclosure(stringResource(Res.string.add_address_help_title), showHelp) {
+            showHelp = !showHelp
+        }
+        if (showHelp) {
+            LuminaDialogText(stringResource(Res.string.add_address_help))
+            LuminaDialogText(stringResource(Res.string.add_address_hint))
+        }
+    }
 }
 
 @Composable
@@ -596,7 +599,6 @@ private fun SetupStep(number: Int, title: String, body: String, last: Boolean = 
 @Composable
 private fun ConfirmComputer(preview: PairingPreview) {
     val l10nOpensInNconnectionServer = stringResource(Res.string.home_opens_in_nconnection_server)
-    var showIdentity by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(44.dp)
@@ -624,14 +626,8 @@ private fun ConfirmComputer(preview: PairingPreview) {
         LuminaDialogText(l10nOpensInNconnectionServer.fill(preview.applicationOrigin, preview.relayOrigin))
         return
     }
-    LuminaDialogText(stringResource(Res.string.add_confirm_body))
-    com.lumina.ui.components.settings.SettingsDisclosure(stringResource(Res.string.ux_identity_details), showIdentity) {
-        showIdentity = !showIdentity
-    }
-    if (showIdentity) {
-        LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))
-        SelectionContainer { MonoBlock(formatFingerprint(preview.certificateFingerprint)) }
-    }
+    LuminaDialogText(stringResource(Res.string.ux_fingerprint_help))
+    SelectionContainer { MonoBlock(formatFingerprint(preview.certificateFingerprint)) }
 }
 
 /** A 64-bit comparison, grouped for reading. Full fingerprints remain the TLS pins. */

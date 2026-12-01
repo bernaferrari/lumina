@@ -24,7 +24,6 @@ export function createViewerEvents({
   sessionDisplays,
   health,
   rememberHostFn,
-  stopAutoReconnect,
   disconnect,
 }) {
   /** @param {Record<string, unknown>} event */
@@ -110,8 +109,7 @@ export function createViewerEvents({
           return;
         }
         state.connected = true;
-        if (state.transport === "gateway" && state.lastHostLabel) rememberHostFn(state.lastHostLabel);
-        stopAutoReconnect();
+        if (state.transport === "gateway" && state.lastWsUrl) rememberHostFn(state.lastWsUrl);
         sessionAudio?.enableAudioSupport();
         applyGatewayE2eeEvent(data, state, {
           getPassword: () => els.relayPassword?.value ?? "",
@@ -121,7 +119,7 @@ export function createViewerEvents({
         if (state.e2eeMode !== "gateway-native-fs") {
           view.setStatus("Connected", "ok");
         }
-        view.showOverlay("Waiting for video…", true);
+        view.showOverlay("Connected. Waiting for the first video frame…", true);
         els.canvas?.focus();
         break;
       }

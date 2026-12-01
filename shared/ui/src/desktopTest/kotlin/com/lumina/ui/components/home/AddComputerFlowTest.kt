@@ -336,7 +336,6 @@ class AddComputerFlowTest {
         sheet.back()
         assertTrue(sheet.hasText(l10n(Res.string.add_setup)), "After the guide, Back goes to the choices, not through the guide again")
         sheet.click(l10n(Res.string.add_address_or_invite))
-        sheet.click(l10n(Res.string.add_address_or_invite))
         sheet.input(" studio.local ")
         sheet.click(l10n(Res.string.connect))
         assertEquals(listOf("address:studio.local"), sheet.calls, "Experts keep a direct address path")

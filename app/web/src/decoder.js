@@ -38,7 +38,8 @@ async function pickSupportedCodec(codecs, width, height) {
       codedWidth: width,
       codedHeight: height,
       optimizeForLatency: true,
-      hardwareAcceleration: "prefer-hardware",
+      // Let WebCodecs use its software decoder on devices without this codec in hardware.
+      hardwareAcceleration: "no-preference",
     };
     try {
       const result = await VideoDecoder.isConfigSupported(config);

@@ -33,7 +33,7 @@ const ui = {
   assert.equal(state.e2eeMode, "gateway-native-fs");
   assert.equal(state.e2eeReady, true);
   assert.equal(state.sessionCryptoKey, null);
-  assert.ok(statuses.some((s) => s.includes("native FS")));
+  assert.ok(statuses.some((s) => s.includes("Gateway ready")));
 }
 
 // password-browser path still prepares a key when ChaCha is available

@@ -32,6 +32,7 @@ import com.lumina.ui.res.session_omarchy_menu
 import com.lumina.ui.res.session_session_tools
 import com.lumina.ui.res.session_workspaces
 import com.lumina.ui.res.ui_pair_sunshine_4ee945
+import com.lumina.ui.res.ui_refresh_controls_24873c
 import com.lumina.ui.res.ui_retry_connection_eccee4
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
@@ -49,6 +50,34 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionControlDeckFixtureTest {
+    @Test fun controlsFailureRetriesOnlyControlsWithOrWithoutAPreviousSnapshot() {
+        for (snapshot in listOf(null, companionSnapshot)) {
+            var refreshes = 0
+            var reconnects = 0
+            val scene = ImageComposeScene(480, 800, Density(1f)) {
+                LuminaTheme {
+                    SessionControlDeck(
+                        visible = true, snapshot = snapshot, loading = false, errorMessage = "Desktop controls unavailable",
+                        watchOnly = false, onRefresh = { refreshes++ }, onReconnect = { reconnects++ },
+                        onDismiss = {}, onDisconnect = {}, onInvokeAction = {},
+                    )
+                }
+            }
+            try {
+                scene.draw()
+                val before = refreshes
+                scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.ui_refresh_controls_24873c) } == true &&
+                        node.config.getOrNull(SemanticsActions.OnClick) != null
+                }.config[SemanticsActions.OnClick].action!!.invoke()
+                assertEquals(before + 1, refreshes)
+                assertEquals(0, reconnects)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun menuActionsShowProgressAndOutcomeWithoutMovingRowsOrRepeatingTheAction() {
         for ((width, height) in listOf(1200 to 800, 640 to 312)) {
             val launch = DesktopCompanionAction("menu_action", "launch.editor")

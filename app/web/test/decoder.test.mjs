@@ -98,6 +98,24 @@ console.log("decoder.test.mjs ok (codec string mapping)");
   console.log("decoder.test.mjs ok (probeDecoderSupport priority order)");
 }
 
+// Some browsers expose VP8 through their software decoder only.
+{
+  const originalProbe = MockVideoDecoder.isConfigSupported;
+  MockVideoDecoder.isConfigSupported = async config => ({
+    supported: config.codec === "vp8" && config.hardwareAcceleration !== "prefer-hardware",
+  });
+  resetDecoderProbeCache();
+  try {
+    assert.deepEqual(await probeDecoderSupport(), ["VP8"]);
+    const dec = new StreamDecoder(() => {}, "VP8");
+    assert.ok(await dec.ensure(320, 240));
+    dec.close();
+  } finally {
+    MockVideoDecoder.isConfigSupported = originalProbe;
+    reset();
+  }
+}
+
 // --- nothing supported: ensure() fails and probe returns [] ---
 {
   SUPPORTED = new Set();

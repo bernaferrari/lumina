@@ -118,11 +118,11 @@ export function createGatewayConnector({
     socket.addEventListener("open", () => {
       if (!current()) return;
       try {
-        (storage === undefined ? globalThis.localStorage : storage)?.setItem("lumina.wsUrl", wsUrl);
+        if (!/[?#@]/.test(wsUrl)) (storage === undefined ? globalThis.localStorage : storage)?.setItem("lumina.wsUrl", wsUrl);
       } catch {
         // URL history is nonessential; denied storage must not block authentication.
       }
-      if (els.wsUrl) els.wsUrl.value = wsUrl;
+      if (els.wsUrl) els.wsUrl.placeholder = wsUrl;
       // Tab-scoped (sessionStorage) and only for the gateway that issued it.
       const gatewayToken = gatewayTokenFor(
         wsUrl,

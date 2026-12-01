@@ -20,7 +20,8 @@
     <string name="add_other_services">[Ûšé Ĝļîƒƒ, ṼÑÇ öŕ Ŕéɱöţé Đéšķţöþ öñé ţŵö ţĥŕéé]</string>
     <string name="add_other_without_gliff">[Ûšé ṼÑÇ, ŔĐÞ öŕ å šûþþöŕţ çöđé öñé ţŵö ţĥŕéé]</string>
     <string name="add_other_services_without_gliff">[Ûšé ṼÑÇ öŕ Ŕéɱöţé Đéšķţöþ öñé ţŵö]</string>
-    <string name="add_address_help">[Ţýþé ţĥé öţĥéŕ çöɱþûţéŕ’š Ļûɱîñå ÎĐ öŕ åđđŕéšš, öŕ þåšţé åñ îñṽîţåţîöñ ļîñķ. Ƒöŕ Ţåîļšçåļé, çöþý ţĥé çöɱþûţéŕ’š 100.ẋ åđđŕéšš ƒŕöɱ ţĥé Ţåîļšçåļé åþþ åñđ éñţéŕ îţ ĥéŕé. Ļûɱîñå ɱûšţ ƀé ŕûññîñĝ öñ ţĥåţ çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="add_address_help_title">[Åđđŕéšš ĥéļþ öñé]</string>
+    <string name="add_address_help">[Ýöû çåñ þåšţé å þåîŕîñĝ îñṽîţåţîöñ ĥéŕé. Ƒöŕ Ţåîļšçåļé, éñţéŕ ţĥé öţĥéŕ çöɱþûţéŕ’š 100.ẋ åđđŕéšš ƒŕöɱ ţĥé Ţåîļšçåļé åþþ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="add_address_placeholder">[482 913 076 öŕ šţûđîö.ļöçåļ öñé ţŵö]</string>
     <string name="add_address_hint">[Ļûɱîñå ûšéš þöŕţ 4433 ûñļéšš ýöû åđđ öñé, ļîķé šţûđîö.ļöçåļ:4433. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="add_address_prefill_from">[Ƒŕöɱ ţĥé ţåîļñéţ þééŕ “%1$s” — çĥéçķ ţĥé åđđŕéšš ƀéƒöŕé çöññéçţîñĝ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
@@ -28,7 +29,6 @@
     <string name="add_paste">[Þåšţé öñé]</string>
     <string name="add_setup_title">[Öñ ţĥé öţĥéŕ çöɱþûţéŕ öñé ţŵö]</string>
     <string name="add_confirm_title">[Åđđ ţĥîš çöɱþûţéŕ? öñé ţŵö]</string>
-    <string name="add_confirm_body">[Öñļý åđđ å çöɱþûţéŕ ýöû ŕéçöĝñîžé. Îţš îđéñţîţý îš çĥéçķéđ éṽéŕý ţîɱé ýöû çöññéçţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="add_other_title">[Ṁöŕé ŵåýš ţö çöññéçţ öñé ţŵö]</string>
     <string name="add_gliff">[Öɱåŕçĥý (Ĝļîƒƒ) öñé ţŵö]</string>
     <string name="add_gliff_detail">[Çöññéçţ ţö åñ Öɱåŕçĥý đéšķţöþ öñé ţŵö ţĥŕéé]</string>

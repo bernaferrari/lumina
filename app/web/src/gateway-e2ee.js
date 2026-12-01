@@ -44,7 +44,7 @@ export async function applyGatewayE2eeEvent(data, state, ui) {
       // Gateway terminated native FS handshake and will decrypt video for us.
       state.sessionCryptoKey = null;
       state.e2eeReady = true;
-      ui.setStatus(`Gateway ready · native FS E2EE · ${data.host ?? "host"}`, "ok");
+      ui.setStatus("Gateway ready. Connecting to the computer…");
       return;
     }
     const password = ui.getPassword();
@@ -61,7 +61,7 @@ export async function applyGatewayE2eeEvent(data, state, ui) {
   }
   if (data.type === "connected" && data.e2ee_mode === "gateway-native-fs") {
     state.e2eeReady = true;
-    ui.setStatus("Connected · native FS (gateway)", "ok");
+    ui.setStatus("Connected through gateway", "ok");
   }
 }
 

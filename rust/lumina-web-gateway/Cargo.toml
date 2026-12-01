@@ -6,6 +6,7 @@ license.workspace = true
 description = "OPTIONAL: WebSocket bridge from the browser viewer to Lumina QUIC hosts (not part of the default product build)"
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 anyhow.workspace = true
 clap = { version = "4.6", features = ["derive", "env"] }
 futures-util = "0.3"
@@ -15,6 +16,7 @@ lumina-encode = { path = "../lumina-encode", default-features = false, features 
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-transport = { path = "../lumina-transport" }
 serde = { workspace = true }
+serde_urlencoded = "0.7"
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tokio-tungstenite = "0.30"

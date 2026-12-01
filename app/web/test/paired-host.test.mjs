@@ -204,7 +204,7 @@ test("a new owner invitation rejects the previous private link at the real hands
 });
 
 test("owner invitation expiry revokes without incoming traffic", t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const host = new WebHost({ relayBaseUrl: "https://relay.example.test" });
   host.capturing = true;
   host.deviceId = "123456789";
@@ -261,7 +261,7 @@ function assertRetainedPeerClosed(peer) {
 }
 
 test("idle invitation timer closes an authenticated retained peer and permits a fresh generation", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const endpoints = await linkedEndpoints(t, undefined, false, 1);
   await endpoints.viewer.runNativeHandshakeIfPossible();
   assert.equal(await endpoints.ready, "streaming");
@@ -296,7 +296,7 @@ test("invitation rotation closes an authenticated retained peer and rejects its 
 });
 
 test("a retired generation timer cannot close the authenticated replacement peer", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const endpoints = await linkedEndpoints(t, undefined, false, 1);
   await endpoints.viewer.runNativeHandshakeIfPossible();
   assert.equal(await endpoints.ready, "streaming");

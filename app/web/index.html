@@ -66,24 +66,18 @@
 
       <main class="stage" id="stage">
         <section class="connect-card" id="connect-card">
-          <p class="eyebrow">Your computers, within reach</p>
           <h1>Connect to a computer</h1>
-          <p class="lede">
-            Paste the pairing link from the computer you want to control, or enter its local address.
-          </p>
-          <p class="lede lede-secondary">
-            Open Lumina on that computer and choose <strong>Share this computer</strong>. New here? <a href="/install.html">Set up a computer</a>.
-          </p>
+          <p class="lede">Paste the invitation from the computer you want to use.</p>
           <form id="connect-form" class="connect-form" novalidate>
             <label>
-              <span>Computer address or pairing link</span>
+              <span>Invitation or gateway address</span>
               <input
                 type="text"
                 id="host-input"
                 name="host"
                 spellcheck="false"
                 autocapitalize="off"
-                placeholder="office.local or lumina://host?…"
+                placeholder="Link or office.local"
                 autocomplete="off"
                 required
               />
@@ -103,6 +97,11 @@
             <p class="connection-feedback" id="connection-feedback" role="status" hidden></p>
             <ul class="recent-hosts" id="recent-hosts" hidden></ul>
             <ul class="recent-hosts" id="relay-devices" hidden></ul>
+            <div class="invitation-action" id="invitation-action" hidden>
+              <p id="invitation-message" role="status"></p>
+              <a class="btn primary btn-large" id="invitation-open" referrerpolicy="no-referrer"></a>
+              <a id="invitation-setup" href="/install.html#browser-gateway">Use this invitation in a browser</a>
+            </div>
             <button type="submit" class="btn primary btn-large" id="btn-connect">Connect</button>
             <button type="button" class="btn ghost btn-sso" id="btn-sso" hidden>
               Sign in with SSO
@@ -128,11 +127,11 @@
               />
             </label>
             <p class="field-error" id="ws-url-error" role="alert" hidden></p>
-            <p class="advanced-help">Only change this if your administrator gave you a separate browser gateway.</p>
+            <p class="advanced-help">Enter an override only if your administrator supplied one.</p>
           </details>
           <nav class="connect-links" id="connect-hint" aria-label="Other connection options">
             <a href="/install.html" id="extension-link">Setup help</a>
-            <a href="/vnc.html">Other computers (VNC)</a>
+            <a href="/vnc.html">Use VNC</a>
             <span class="hint-dev" id="connect-hint-dev" hidden>
               Developer setup: see the project README.
             </span>

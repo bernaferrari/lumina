@@ -3,12 +3,21 @@ import assert from "node:assert/strict";
 import { connectionRequest, showFieldError, clearFieldError } from "../src/connect-form.js";
 import { buildConnectUrl, rememberableHost, rememberableViewerUrl } from "../extension/connection.js";
 
-globalThis.location = { protocol: "https:" };
+globalThis.location = { protocol: "https:", origin: "https://viewer.example" };
 assert.equal(connectionRequest({ host: "" }).field, "host-input");
 assert.equal(connectionRequest({ host: "not a computer" }).field, "host-input");
 assert.equal(connectionRequest({ host: "123 456 789" }).field, "host-input");
 assert.equal(connectionRequest({ host: "123-456-789", password: "secret" }).field, "host-input");
+const directLink = "lumina://pair?n=Office&a=office.local%3A4433&f=" + "A".repeat(43) + "&c=" + "x".repeat(32) + "&d=viewer&p=view";
+const direct = connectionRequest({ host: directLink });
+assert.equal(direct.handoff.url, directLink);
+assert.equal(direct.handoff.native, true);
+assert.ok(!direct.handoff.message.includes("x".repeat(32)));
+assert.equal(connectionRequest({ host: "lumina://pair?a=office" }).field, "host-input");
 const pairing = { version: 1, name: "Office", deviceId: "confirmed-device", credential: "independent-endpoint-fixture-credential", certificate: btoa(String.fromCharCode(0x30) + "x".repeat(63)), relayDeviceId: "123456789" };
+const { relayDeviceId, ...directProfile } = pairing;
+const legacyDirect = "lumina://host?data=" + Buffer.from(JSON.stringify({ ...directProfile, address: "office.local:4433" })).toString("base64url");
+assert.equal(connectionRequest({ host: legacyDirect }).handoff.label, direct.handoff.label);
 const link = "lumina://host?data=" + Buffer.from(JSON.stringify(pairing)).toString("base64url");
 assert.equal(connectionRequest({ host: link }).field, "relay-password");
 assert.equal(connectionRequest({ host: link, password: "routing-only" }).target.credential, pairing.credential);
@@ -76,3 +85,17 @@ assert.equal(gatewayTarget.searchParams.has("gatewayToken"), false);
 assert.equal(gatewayTarget.searchParams.has("host"), false);
 assert.equal(rememberableHost(gatewayLink.href), "");
 assert.throws(() => buildConnectUrl("https://viewer.example", gatewayLink + "&gatewayToken=duplicate"), /complete gateway invitation/);
+
+const pasted = connectionRequest({ host: gatewayLink.href, advanced: true, gateway: "wss://old.example" });
+assert.equal(pasted.wsUrl, gatewayAddress);
+assert.equal(pasted.token, "invitation+%token");
+assert.equal(connectionRequest({ host: gatewayLink.href.replace("viewer.example", "gateway-viewer.example") }).handoff.native, false);
+assert.equal(connectionRequest({ host: gatewayLink.href.replace("https:", "http:") }).field, "host-input");
+assert.equal(connectionRequest({ host: gatewayLink.href + "&gatewayToken=duplicate" }).field, "host-input");
+const screenShare = "https://viewer.example/#device=123456789&code=123456&key=" + Buffer.alloc(32, 7).toString("base64");
+assert.equal(connectionRequest({ host: screenShare }).share.deviceId, "123456789");
+assert.equal(connectionRequest({ host: "[::1]:8091" }).wsUrl, "wss://[::1]:8091");
+assert.equal(connectionRequest({ host: "[::1]" }).wsUrl, "wss://[::1]:8090");
+for (const host of ["office.local:0", "office.local:80/bad", "wss://office.local/#secret"]) {
+  assert.equal(connectionRequest({ host }).field, "host-input");
+}

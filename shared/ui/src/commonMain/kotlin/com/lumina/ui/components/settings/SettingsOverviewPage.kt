@@ -1,9 +1,6 @@
 package com.lumina.ui.components.settings
 
 import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,16 +12,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.supportsMdnsDiscovery
@@ -109,12 +102,7 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
         SettingsPage.Updates.takeIf { com.lumina.ui.platform.supportsAppUpdates },
         SettingsPage.Advanced.takeIf { developerMode },
     )
-    Column(
-        Modifier.fillMaxWidth()
-            .clip(LuminaCorners.Pane)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), LuminaCorners.Pane),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         if (onOpenSavedComputers != null) {
             SettingsDestinationRow(
                 icon = OmarchyHomeIcons.Computer,
@@ -122,10 +110,10 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
                 summary = l10nAddressesNamesAndColors,
                 onClick = onOpenSavedComputers,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(Modifier.padding(start = 50.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
         destinations.forEachIndexed { index, destination ->
-            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            if (index > 0) HorizontalDivider(Modifier.padding(start = 50.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             SettingsDestinationRow(
                 icon = destination.icon,
                 title = destination.localizedTitle(),
@@ -145,17 +133,7 @@ private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: St
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Medium), tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-            )
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        SettingsRowText(title, summary, Modifier.weight(1f))
         Icon(
             OmarchyHomeIcons.Forward,
             contentDescription = null,

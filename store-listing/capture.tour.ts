@@ -173,7 +173,7 @@ async function showFictionalPairing(d: TourDevice) {
   const fingerprint = 'q3pV0Wm8cXr2T6yLhN4aBdE7fGs9JkZ1uIoP5vR3wYk';
   const link = `lumina://pair?n=Studio%20Desk&a=192.168.1.40:4435&f=${fingerprint}&c=capture-studio-desk&d=pixel-studio&p=view,input,clipboard`;
   d.shell(`am start -a android.intent.action.VIEW -d '${link}' ${app}`);
-  await d.tap('Verify computer identity');
+  await d.waitFor('Add and open');
 }
 
 export default {

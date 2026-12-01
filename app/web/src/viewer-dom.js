@@ -2,7 +2,7 @@
  * DOM element bindings, view helpers, dialogs, and theme state for the web viewer.
  */
 
-import { clearFieldError } from "./connect-form.js";
+import { clearFieldError, connectionRequest } from "./connect-form.js";
 import { gatewayUrlForHost } from "./connect.js";
 
 export const THEME_STORAGE_KEY = "lumina.theme";
@@ -38,6 +38,9 @@ export function queryViewerElements(doc = document) {
     helpClose: /** @type {HTMLButtonElement | null} */ (byId("help-close")),
     btnDisconnect: /** @type {HTMLButtonElement} */ (byId("btn-disconnect")),
     bottomBar: /** @type {HTMLElement} */ (byId("bottom-bar")),
+    connectButton: /** @type {HTMLButtonElement} */ (byId("btn-connect")),
+    invitationMessage: /** @type {HTMLElement} */ (byId("invitation-message")),
+    invitationSetup: /** @type {HTMLAnchorElement} */ (byId("invitation-setup")),
     connectForm: /** @type {HTMLFormElement} */ (byId("connect-form")),
     hostInput: /** @type {HTMLInputElement} */ (byId("host-input")),
     recentHosts: /** @type {HTMLUListElement} */ (byId("recent-hosts")),
@@ -172,6 +175,7 @@ export function createViewerView({ els, doc = document, win = window }) {
 
   /** @param {boolean} visible */
   function showSession(visible) {
+    byId("app")?.classList.toggle("session-open", visible);
     els.connectCard.hidden = visible;
     els.canvasWrap.hidden = !visible;
     els.bottomBar.hidden = !visible;
@@ -197,8 +201,25 @@ export function createViewerView({ els, doc = document, win = window }) {
     if (els.pathChip) els.pathChip.textContent = label;
   }
 
-  function updateRelayPasswordVisibility() {
-    const show = els.hostInput.value.trim().startsWith("lumina://host?");
+  function updateConnectionActions() {
+    const host = els.hostInput.value.trim();
+    const result = connectionRequest({ host });
+    const action = result.handoff;
+    const panel = byId("invitation-action");
+    const open = /** @type {HTMLAnchorElement | null} */ (byId("invitation-open"));
+    if (panel && open) {
+      panel.hidden = !action;
+      els.connectButton.hidden = Boolean(action);
+      if (action) {
+        open.href = action.url;
+        open.textContent = action.label;
+        els.invitationMessage.textContent = action.message;
+        els.invitationSetup.hidden = !action.native;
+      } else {
+        open.removeAttribute("href");
+      }
+    }
+    const show = result.field === "relay-password";
     els.relayPasswordRow.hidden = !show;
     if (!show) clearFieldError(els.relayPassword, byId("relay-password-error"));
   }
@@ -230,7 +251,8 @@ export function createViewerView({ els, doc = document, win = window }) {
   }
 
   function resolveInitialTheme() {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    let stored;
+    try { stored = localStorage.getItem(THEME_STORAGE_KEY); } catch { /* Follow the system theme. */ }
     if (stored === "dark" || stored === "light") return stored;
     // No pinned choice -> follow the system (light match -> light, else dark).
     return win.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
@@ -254,7 +276,7 @@ export function createViewerView({ els, doc = document, win = window }) {
     const current = doc.documentElement.dataset.theme || resolveInitialTheme();
     const next = current === "dark" ? "light" : "dark";
     applyTheme(next);
-    localStorage.setItem(THEME_STORAGE_KEY, next);
+    try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { /* The current page still switches. */ }
   }
 
   return {
@@ -263,7 +285,7 @@ export function createViewerView({ els, doc = document, win = window }) {
     showSession,
     showOverlay,
     setPathChip,
-    updateRelayPasswordVisibility,
+    updateConnectionActions,
     anyDialogOpen,
     isTypingTarget,
     openHelp,

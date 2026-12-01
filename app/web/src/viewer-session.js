@@ -135,6 +135,7 @@ export function createViewerSession({
     sessionCollab,
     runtime,
     probeDecoderSupportFn,
+    onFirstFrame: () => { if (state.transport === "gateway") stopAutoReconnect(); },
   });
 
   const events = createViewerEvents({
@@ -150,7 +151,6 @@ export function createViewerSession({
     sessionDisplays,
     health,
     rememberHostFn,
-    stopAutoReconnect,
     disconnect,
   });
 

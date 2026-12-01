@@ -104,6 +104,7 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
   const statuses = [];
   const decoded = [];
   let cursorRenders = 0;
+  let firstFrames = 0;
   let closed = 0;
   const runtime = { connectionAttempt: 1, cursorFrameSize: "" };
   const state = { webrtc: null, e2eeReady: false, sessionCryptoKey: null };
@@ -121,6 +122,7 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
     latestVideoSlot: new LatestVideoSlot(),
     sessionCollab: { renderCollabCursors() { cursorRenders += 1; } },
     runtime,
+    onFirstFrame: () => { firstFrames++; },
     probeDecoderSupportFn: async () => ["H264"],
   });
 
@@ -153,6 +155,11 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
   assert.equal(runtime.cursorFrameSize, "1280x720");
   assert.equal(cursorRenders, 1);
   assert.equal(overlays.at(-1).visible, false);
+
+  assert.equal(firstFrames, 1);
+  await video.ingestVideoPacket(decoded[0]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(firstFrames, 1, "later frames must not reset the retry budget again");
 
   // Codec selection checks offered codecs and decoder errors.
   assert.deepEqual(video.selectGatewayCodec("H264", ["H264"]), { ok: true });
@@ -191,7 +198,6 @@ test("viewer-events routes metrics, numeric-keyed displays, and validated displa
     },
     health: { updateMetrics: (sample) => metrics.push(sample) },
     rememberHostFn() {},
-    stopAutoReconnect() {},
     disconnect() {},
   });
 

@@ -228,7 +228,6 @@
     <string name="ux_nearby">Find nearby computers</string>
     <string name="ux_nearby_short">Computers on this network</string>
     <string name="ux_review_computer">Review computer</string>
-    <string name="ux_identity_details">Verify computer identity</string>
     <string name="ux_fingerprint_help">Check that this security code matches the one shown on that computer.</string>
     <string name="ux_add_open">Add and open</string>
     <string name="ux_adding">Adding computer…</string>

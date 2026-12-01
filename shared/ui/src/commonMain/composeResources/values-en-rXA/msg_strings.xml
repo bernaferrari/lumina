@@ -68,7 +68,7 @@
     <string name="msg_that_didn_t_work_try_again">[Ţĥåţ đîđñ’ţ ŵöŕķ. Ţŕý åĝåîñ. öñé ţŵö]</string>
     <string name="msg_your_computer_took_too_long_to">[Ýöûŕ çöɱþûţéŕ ţööķ ţöö ļöñĝ ţö åñšŵéŕ. Ļûɱîñå ķééþš ţŕýîñĝ; çĥéçķ ţĥåţ îţ’š åŵåķé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="msg_this_device_isn_t_allowed_to">[Ţĥîš đéṽîçé îšñ’ţ åļļöŵéđ ţö đö ţĥåţ. Ýöû çåñ çĥåñĝé ŵĥåţ îţ ɱåý đö öñ ţĥé çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
-    <string name="msg_desktop_controls_aren_t_available_on">[Çöûļđñ’ţ ŕéåçĥ ţĥé öţĥéŕ çöɱþûţéŕ’š đéšķţöþ çöñţŕöļš. Çĥéçķ îţš đéšķţöþ, ţĥéñ ŕéƒŕéšĥ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
+    <string name="msg_desktop_controls_aren_t_available_on">[Đéšķţöþ çöñţŕöļš ûñåṽåîļåƀļé. Çĥéçķ ţĥé öţĥéŕ çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_that_didn_t_work_on_your">[Ţĥåţ đîđñ’ţ ŵöŕķ öñ ýöûŕ çöɱþûţéŕ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_moved_to_workspace">[Ṁöṽéđ ţö ŵöŕķšþåçé %1$s öñé ţŵö]</string>
     <string name="msg_key_sent_to_app">[Ķéý šéñţ ţö åþþ öñé ţŵö]</string>

@@ -35,6 +35,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.BackspaceCommand
+import androidx.compose.ui.text.input.EditCommand
+import androidx.compose.ui.text.input.EditProcessor
+import androidx.compose.ui.text.input.MoveCursorCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,9 +84,16 @@ internal class InlineSessionKeyboardState {
     val accessory = RemoteKeyAccessoryState()
     var focused by mutableStateOf(false)
     var mode by mutableStateOf(InlineTypingMode.Live)
-    var draft by mutableStateOf("")
+    var draft by mutableStateOf(TextFieldValue())
     var sending by mutableStateOf(false)
     var error by mutableStateOf<UiText?>(null)
+
+    fun editDraft(command: EditCommand) {
+        val editor = EditProcessor()
+        editor.reset(draft, null)
+        draft = editor.apply(listOf(command))
+        error = null
+    }
 
     fun chooseMode(next: InlineTypingMode) {
         if (mode == next || sending) return
@@ -156,31 +167,40 @@ internal fun InlineSessionKeyboardAccessory(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RemoteModifier.entries.forEach { key ->
-                val label = stringResource(key.label)
-                RemoteAccessoryKey(label, label, enabled, key in selection.modifiers) {
-                    selection = selection.toggle(key)
-                    state.focus.requestFocus()
+            if (state.mode == InlineTypingMode.Draft) {
+                RemoteAccessoryKey("←", stringResource(Res.string.session_arrow_left), enabled) {
+                    state.editDraft(MoveCursorCommand(-1))
                 }
-            }
-            val esc = stringResource(Res.string.sui_key_esc)
-            val tab = stringResource(Res.string.sui_key_tab)
-            RemoteAccessoryKey(esc, esc, enabled) { send(27) }
-            RemoteAccessoryKey(tab, tab, enabled, repeatable = { selection.modifiers.isEmpty() }) { send(9) }
-            listOf("←" to 37, "↑" to 38, "↓" to 40, "→" to 39).forEach { (label, code) ->
-                val name = stringResource(
-                    when (code) {
-                        37 -> Res.string.session_arrow_left
-                        38 -> Res.string.session_arrow_up
-                        40 -> Res.string.session_arrow_down
-                        else -> Res.string.session_arrow_right
-                    },
-                )
-                RemoteAccessoryKey(label, name, enabled, repeatable = { selection.modifiers.isEmpty() }) { send(code) }
-            }
-            (1..12).forEach { index ->
-                val label = "F$index"
-                RemoteAccessoryKey(label, "Function key $index", enabled) { send(111 + index) }
+                RemoteAccessoryKey("→", stringResource(Res.string.session_arrow_right), enabled) {
+                    state.editDraft(MoveCursorCommand(1))
+                }
+            } else {
+                RemoteModifier.entries.forEach { key ->
+                    val label = stringResource(key.label)
+                    RemoteAccessoryKey(label, label, enabled, key in selection.modifiers) {
+                        selection = selection.toggle(key)
+                        state.focus.requestFocus()
+                    }
+                }
+                val esc = stringResource(Res.string.sui_key_esc)
+                val tab = stringResource(Res.string.sui_key_tab)
+                RemoteAccessoryKey(esc, esc, enabled) { send(27) }
+                RemoteAccessoryKey(tab, tab, enabled, repeatable = { selection.modifiers.isEmpty() }) { send(9) }
+                listOf("←" to 37, "↑" to 38, "↓" to 40, "→" to 39).forEach { (label, code) ->
+                    val name = stringResource(
+                        when (code) {
+                            37 -> Res.string.session_arrow_left
+                            38 -> Res.string.session_arrow_up
+                            40 -> Res.string.session_arrow_down
+                            else -> Res.string.session_arrow_right
+                        },
+                    )
+                    RemoteAccessoryKey(label, name, enabled, repeatable = { selection.modifiers.isEmpty() }) { send(code) }
+                }
+                (1..12).forEach { index ->
+                    val label = "F$index"
+                    RemoteAccessoryKey(label, "Function key $index", enabled) { send(111 + index) }
+                }
             }
         }
         IconButton(onClick = onHide, enabled = enabled, modifier = Modifier.size(48.dp)) {
@@ -218,13 +238,12 @@ internal fun InlineSessionTypingInput(
 ) {
     var selection by state.accessory::selection
     val scope = rememberCoroutineScope()
-    var draftField by remember(state) { mutableStateOf(TextFieldValue(state.draft)) }
     val sendLabel = stringResource(Res.string.send)
     val backspaceLabel = stringResource(Res.string.session_backspace)
     val draftHint = stringResource(Res.string.inline_keyboard_draft_hint)
 
     fun sendDraft() {
-        val submitted = state.draft
+        val submitted = state.draft.text
         if (state.sending || submitted.isEmpty() || !enabled) return
         state.sending = true
         state.error = null
@@ -232,9 +251,8 @@ internal fun InlineSessionTypingInput(
             try {
                 val failure = onSendDraft(submitted)
                 if (failure == null) {
-                    if (state.draft == submitted) {
-                        state.draft = ""
-                        draftField = TextFieldValue("")
+                    if (state.draft.text == submitted) {
+                        state.draft = TextFieldValue()
                     }
                 } else {
                     state.error = failure
@@ -251,23 +269,6 @@ internal fun InlineSessionTypingInput(
         onInput(streamKeyChord(code, selection.typingModifiers()))
         selection = selection.afterKey()
     }
-    fun draftBackspace() {
-        if (!enabled) return
-        val text = draftField.text
-        val range = draftField.selection
-        val next = when {
-            range.collapsed && range.start > 0 -> {
-                val deleteStart = if (range.start >= 2 && text[range.start - 2].isHighSurrogate() && text[range.start - 1].isLowSurrogate()) range.start - 2 else range.start - 1
-                TextFieldValue(text.removeRange(deleteStart, range.start), androidx.compose.ui.text.TextRange(deleteStart))
-            }
-            !range.collapsed -> TextFieldValue(text.removeRange(range.min, range.max), androidx.compose.ui.text.TextRange(range.min))
-            else -> draftField
-        }
-        draftField = next
-        state.draft = next.text
-        state.error = null
-    }
-
     DisposableEffect(state) {
         onDispose {
             state.focused = false
@@ -300,10 +301,9 @@ internal fun InlineSessionTypingInput(
                     )
                 } else {
                     BasicTextField(
-                        value = draftField,
+                        value = state.draft,
                         onValueChange = { next ->
-                            draftField = next
-                            state.draft = next.text
+                            state.draft = next
                             state.error = null
                         },
                         enabled = enabled,
@@ -328,7 +328,7 @@ internal fun InlineSessionTypingInput(
                             .semantics { contentDescription = draftHint },
                         decorationBox = { inner ->
                             Box {
-                                if (draftField.text.isEmpty()) {
+                                if (state.draft.text.isEmpty()) {
                                     Text(
                                         draftHint,
                                         style = MaterialTheme.typography.bodyLarge,
@@ -341,12 +341,12 @@ internal fun InlineSessionTypingInput(
                     )
                 }
             }
-            IconButton(onClick = { if (state.mode == InlineTypingMode.Live) liveSpecial(8) else draftBackspace() }, enabled = enabled, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = { if (state.mode == InlineTypingMode.Live) liveSpecial(8) else state.editDraft(BackspaceCommand()) }, enabled = enabled, modifier = Modifier.size(48.dp)) {
                 Icon(OmarchyHomeIcons.Backspace, contentDescription = backspaceLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(
                 onClick = { if (state.mode == InlineTypingMode.Live) liveSpecial(13) else sendDraft() },
-                enabled = enabled && (state.mode == InlineTypingMode.Live || (state.draft.isNotEmpty() && !state.sending)),
+                enabled = enabled && (state.mode == InlineTypingMode.Live || (state.draft.text.isNotEmpty() && !state.sending)),
                 modifier = Modifier.size(48.dp).semantics { if (state.mode == InlineTypingMode.Draft) contentDescription = sendLabel },
             ) {
                 Icon(

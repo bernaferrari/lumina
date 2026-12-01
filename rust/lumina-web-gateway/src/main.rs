@@ -1,4 +1,5 @@
 mod access;
+mod local_viewer;
 mod pairing;
 use access::{
     ACCESS_TOKEN_ENV, AuthBackoff, HandshakePolicy, TokenInputs, TokenSource, constant_time_eq,
@@ -46,7 +47,7 @@ const BROWSER_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 )]
 struct Args {
     /// Private pairing profile exported by the host. Its certificate and
-    /// independently enrolled credential authenticate this local bridge.
+    /// independently enrolled credential authenticate this local bridge. Use - to read a pipe.
     #[arg(long)]
     pairing_file: PathBuf,
 
@@ -62,6 +63,10 @@ struct Args {
         default_value = "http://127.0.0.1:8080/"
     )]
     viewer_url: String,
+
+    /// Serve the bundled web viewer on a private loopback port.
+    #[arg(long, conflicts_with = "viewer_url")]
+    local_viewer: bool,
 
     /// Additional browser origins allowed to open the gateway (exact match,
     /// e.g. a deployed web app). Other localhost pages are rejected.
@@ -104,7 +109,8 @@ struct GatewayAuth {
 struct GatewayContext {
     client: Arc<QuicClient>,
     host: SocketAddr,
-    host_cert_b64: String,
+    host_pin: lumina_transport::HostPin,
+    host_cert_b64: Option<String>,
     credential: String,
     policy: HandshakePolicy,
     access_token: String,
@@ -137,12 +143,6 @@ async fn main() -> anyhow::Result<()> {
         TokenSource::CommandLine => info!("gateway access token from --access-token"),
         TokenSource::Generated => info!("generated a gateway access token for this run"),
     }
-    let policy = HandshakePolicy::new(
-        args.ws_bind,
-        &args.allowed_host,
-        &args.allowed_origin,
-        &args.viewer_url,
-    )?;
     let paired = read_pairing_profile(&args.pairing_file)?;
     let host = tokio::time::timeout(
         Duration::from_secs(5),
@@ -151,27 +151,40 @@ async fn main() -> anyhow::Result<()> {
     .await??
     .next()
     .ok_or_else(|| anyhow::anyhow!("The paired host address couldn't be resolved."))?;
-    let host_cert_b64 = STANDARD.encode(&paired.certificate);
-    let host_cert = rustls::pki_types::CertificateDer::from(paired.certificate);
+    let host_cert_b64 = (paired.pin.len() != 32).then(|| STANDARD.encode(&paired.pin));
+    let host_pin = lumina_transport::HostPin::new(paired.pin.clone())?;
+    let host_cert = rustls::pki_types::CertificateDer::from(paired.pin);
     let client = Arc::new(QuicClient::with_trusted_cert(
         QuicConfig::client_for(host),
         &host_cert,
     )?);
 
     let listener = TcpListener::bind(args.ws_bind).await?;
+    let ws_address = listener.local_addr()?;
+    let viewer_url = if args.local_viewer {
+        local_viewer::start().await?
+    } else {
+        args.viewer_url
+    };
+    let policy = HandshakePolicy::new(
+        ws_address,
+        &args.allowed_host,
+        &args.allowed_origin,
+        &viewer_url,
+    )?;
     info!(
         "web gateway listening on ws://{} (QUIC host {})",
-        args.ws_bind, host
+        ws_address, host
     );
     // The launch URL is the only place the token is printed.
-    let launch_url = viewer_launch_url(&args.viewer_url, args.ws_bind, &resolved.token);
+    let launch_url = viewer_launch_url(&viewer_url, ws_address, &resolved.token);
     // The URL carries the access token: print it for the operator only, never
     // through tracing (whose output is often shipped to log collectors).
     println!("Open the Lumina web viewer: {launch_url}");
     if args.ws_bind.ip().is_unspecified() {
         println!(
             "Browsers on other machines need this host's address instead of {} in the gateway address.",
-            access::browser_ws_url(args.ws_bind)
+            access::browser_ws_url(ws_address)
         );
     }
     // Cap concurrent WS bridges to bound memory/ FDs under connection flood.
@@ -180,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
         client,
         host,
         host_cert_b64,
+        host_pin,
         credential: paired.credential,
         policy,
         access_token: resolved.token,
@@ -290,7 +304,7 @@ async fn handle_client(
         "browser connected from {peer}, opening QUIC session to {}",
         context.host
     );
-    let (_connection, control_stream, secret, video_codec, video_profile, mut video, rtt_ms) =
+    let (connection, control_stream, secret, video_codec, video_profile, rtt_ms) =
         tokio::time::timeout(HOST_CONNECT_TIMEOUT, async {
             let connection = context.client.connect(context.host).await?;
             let rtt_ms = connection.rtt_ms();
@@ -304,13 +318,11 @@ async fn handle_client(
             // The bound handshake also checks the host's signature against the
             // pairing file's certificate, as the native viewer does.
             info!("running native client_handshake with host (forward-secret video path)");
-            let host_pin =
-                lumina_transport::HostPin::new(STANDARD.decode(&context.host_cert_b64)?)?;
             let secret = lumina_transport::client_handshake_pinned(
                 &mut control_stream,
                 &connection,
                 context.credential.as_bytes(),
-                &host_pin,
+                &context.host_pin,
             )
             .await?;
             let (video_codec, _, video_profile) =
@@ -325,14 +337,12 @@ async fn handle_client(
                     },
                 )
                 .await?;
-            let video = connection.accept_video_stream().await?;
             Ok::<_, anyhow::Error>((
                 connection,
                 control_stream,
                 secret,
                 video_codec,
                 video_profile,
-                video,
                 rtt_ms,
             ))
         })
@@ -372,6 +382,15 @@ async fn handle_client(
     let frames_counter = Arc::clone(&frame_count);
     let bytes_counter = Arc::clone(&byte_count);
     tasks.spawn(async move {
+        // A reliable QUIC stream becomes visible when the host writes its first frame.
+        // Capture can warm up while the authenticated control channel is already usable.
+        let mut video = match connection.accept_video_stream().await {
+            Ok(stream) => stream,
+            Err(error) => {
+                warn!("could not open the host video stream: {error}");
+                return;
+            }
+        };
         let mut needs_keyframe = true;
         loop {
             let mut packet = match video.recv_packet().await {
@@ -448,12 +467,7 @@ async fn handle_client(
                             }),
                         )
                     }),
-                MSG_DISPLAY_LIST => message.parse_display_list().ok().map(|displays| {
-                    (
-                        "displays",
-                        serde_json::to_value(displays).unwrap_or_default(),
-                    )
-                }),
+                MSG_DISPLAY_LIST => display_list_payload(&message).map(|data| ("displays", data)),
                 MSG_DISPLAY_SELECTION => message.parse_display_selection().ok().map(|selection| {
                     (
                         "display_selection",
@@ -635,6 +649,10 @@ fn handshake_decision(
     policy.check(host, origin)
 }
 
+fn display_list_payload(message: &ControlMessage) -> Option<serde_json::Value> {
+    Some(serde_json::json!({ "displays": message.parse_display_list().ok()? }))
+}
+
 fn file_ack_payload(message: &ControlMessage) -> Option<serde_json::Value> {
     // Preserve receiver state: zero-byte acceptance is not completion. Legacy
     // byte-count-only responses remain available to older hosts.
@@ -799,6 +817,25 @@ mod tests {
             "a closed browser sink must report failure so the control loop breaks"
         );
         drop(client.await.unwrap());
+    }
+
+    #[test]
+    fn host_display_list_serializes_as_a_browser_event() {
+        let display = lumina_core::control::DisplayInfo {
+            index: 0,
+            width: 1280,
+            height: 720,
+            name: "Desktop".into(),
+            primary: true,
+        };
+        let message = ControlMessage::display_list(&[display]);
+        let event = serde_json::to_value(super::GatewayEvent {
+            event_type: "displays",
+            data: super::display_list_payload(&message).unwrap(),
+        })
+        .unwrap();
+        assert_eq!(event["type"], "displays");
+        assert_eq!(event["displays"][0]["name"], "Desktop");
     }
 
     #[test]

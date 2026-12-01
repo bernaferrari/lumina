@@ -125,6 +125,7 @@ export interface ViewerVideoDeps {
     clear: () => void;
   };
   sessionCollab: { renderCollabCursors: () => void };
+  onFirstFrame?: () => void;
   runtime: Pick<ViewerRuntime, "connectionAttempt" | "cursorFrameSize">;
   probeDecoderSupportFn?: () => Promise<string[]>;
 }
@@ -177,7 +178,6 @@ export interface ViewerEventsDeps {
     }) => void;
   };
   rememberHostFn: typeof rememberHost;
-  stopAutoReconnect: () => void;
   disconnect: () => void;
 }
 

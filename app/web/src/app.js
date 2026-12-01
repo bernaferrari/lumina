@@ -232,7 +232,7 @@ function bootstrap() {
   }
   const pairingFragment = new URLSearchParams(location.hash.slice(1)).get("pairing");
   let host = pairingFragment || params.get("device") || defaultHost();
-  if (gatewayLink?.wsUrl) {
+  if (gatewayLink?.token && gatewayLink.wsUrl) {
     try {
       if (parseHostInput(gatewayLink.wsUrl)) host = gatewayLink.wsUrl;
     } catch {
@@ -241,12 +241,11 @@ function bootstrap() {
   }
   els.hostInput.value = host;
   try {
-    els.wsUrl.value = gatewayLink?.wsUrl || localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
+    els.wsUrl.placeholder = gatewayUrlForHost(host) || "ws://127.0.0.1:8090";
   } catch {
-    els.wsUrl.value = gatewayLink?.wsUrl || "";
+    els.wsUrl.value = "";
   }
-  if (gatewayLink?.wsUrl) els.advanced.open = true;
-  view.updateRelayPasswordVisibility();
+  view.updateConnectionActions();
 
   // Keep the endpoint credential only in memory and strip it before HTTP calls.
   const invitation = parseEndpointShare(location.hash);
@@ -270,6 +269,14 @@ function bootstrap() {
   viewerShortcuts.bind();
   registerServiceWorker();
   viewerChrome?.initSso();
+
+  if (gatewayLink && (!gatewayLink.token || !gatewayLink.wsUrl)) {
+    els.hostInput.value = "";
+    view.updateConnectionActions();
+    view.setStatus("This gateway link is incomplete. Paste the full viewer link printed by the gateway.", "error");
+    els.hostInput.focus();
+    return;
+  }
 
   if (wormholeCode) {
     // The code is one-time — strip it from the URL so a refresh doesn't replay
@@ -302,5 +309,14 @@ function bootstrap() {
     els.hostInput.focus();
   }
 }
+
+// Opening another invitation in the same tab can change only the fragment.
+// Run the same bootstrap and credential cleanup as a newly opened viewer.
+window.addEventListener("hashchange", () => {
+  const hash = location.hash;
+  if (parseGatewayFragment(hash) || new URLSearchParams(hash.slice(1)).has("pairing") || parseShareCode(hash)) {
+    location.reload();
+  }
+});
 
 bootstrap();

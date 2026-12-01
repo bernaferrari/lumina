@@ -60,6 +60,7 @@
     --border: rgba(255, 255, 255, 0.08);
     --text: #f3f6fb;
     --muted: #9aa8bc;
+    --link: #9fc5ff;
     --accent: #6ea8ff;
     --accent-strong: #4d8fff;
     --success: #5fd49a;
@@ -155,6 +156,7 @@ select {
   min-height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .top-bar {
@@ -1352,3 +1354,17 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .setup-guide h2 { font-size: 1.15rem; margin-top: 28px; }
 .setup-guide .btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .setup-guide p { line-height: 1.6; }
+
+.invitation-action { display: grid; gap: 8px; }
+.invitation-action p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.invitation-action a { display: grid; place-items: center; min-height: 44px; }
+.invitation-action .btn { text-decoration: none; }
+.recent-chip { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+.setup-guide pre { padding: 12px; background: var(--surface-high); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.app.session-open { height: 100dvh; grid-template-rows: auto minmax(0, 1fr) auto; }
+.session-open .stage { grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+.session-open .canvas-wrap { min-height: 0; max-height: 100%; }
+@media (min-width: 721px) {
+  .bottom-bar { flex-wrap: wrap; }
+}

@@ -19,38 +19,78 @@ struct PairingProfile {
     permissions: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct DirectInvitation {
+    a: String,
+    f: String,
+    c: String,
+    d: String,
+    p: String,
+}
+
 pub(crate) struct PairedHost {
     pub(crate) address: String,
-    pub(crate) certificate: Vec<u8>,
+    /// A host certificate, or its 32-byte SHA-256 pin from a direct invitation.
+    pub(crate) pin: Vec<u8>,
     pub(crate) credential: String,
 }
 
 fn parse_pairing_profile(link: &str) -> anyhow::Result<PairedHost> {
-    let data = link
-        .trim()
-        .strip_prefix("lumina://host?data=")
-        .ok_or_else(|| anyhow::anyhow!("Export a pairing profile from the host."))?;
-    if data.len() > MAX_PAIRING_FILE as usize {
+    let link = link.trim();
+    if link.len() > MAX_PAIRING_FILE as usize {
         anyhow::bail!("Pairing profile is too large.");
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(data)
-        .map_err(|_| anyhow::anyhow!("Invalid pairing profile."))?;
-    let profile: PairingProfile =
-        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid pairing profile."))?;
-    if profile.version != 1
-        || profile.device_id.is_empty()
-        || profile.device_id.len() > 128
-        || matches!(profile.device_id.as_str(), "legacy" | "anonymous")
-        || profile.credential.len() < 32
-        || profile.credential.len() > 512
-        || !profile
-            .credential
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic())
-        || profile.permissions.len() > 8
-        || !profile.permissions.iter().any(|scope| scope == "view")
-        || profile.permissions.iter().any(|scope| {
+    let (address, credential, device_id, permissions, pin) =
+        if let Some(query) = link.strip_prefix("lumina://pair?") {
+            let invite: DirectInvitation = serde_urlencoded::from_str(query)
+                .map_err(|_| anyhow::anyhow!("Invalid direct pairing invitation."))?;
+            let fingerprint = URL_SAFE_NO_PAD
+                .decode(invite.f)
+                .map_err(|_| anyhow::anyhow!("Invalid host fingerprint."))?;
+            if fingerprint.len() != 32 {
+                anyhow::bail!("Invalid host fingerprint.");
+            }
+            (
+                invite.a,
+                invite.c,
+                invite.d,
+                invite.p.split(',').map(str::to_owned).collect(),
+                fingerprint,
+            )
+        } else {
+            let data = link
+                .strip_prefix("lumina://host?data=")
+                .ok_or_else(|| anyhow::anyhow!("Export a pairing profile from the host."))?;
+            let bytes = URL_SAFE_NO_PAD
+                .decode(data)
+                .map_err(|_| anyhow::anyhow!("Invalid pairing profile."))?;
+            let profile: PairingProfile = serde_json::from_slice(&bytes)
+                .map_err(|_| anyhow::anyhow!("Invalid pairing profile."))?;
+            if profile.version != 1 {
+                anyhow::bail!("Unsupported pairing profile version.");
+            }
+            let certificate = STANDARD
+                .decode(profile.certificate)
+                .map_err(|_| anyhow::anyhow!("Invalid host certificate in pairing profile."))?;
+            if certificate.is_empty() || certificate.len() > 16 * 1024 {
+                anyhow::bail!("Invalid host certificate in pairing profile.");
+            }
+            (
+                profile.address,
+                profile.credential,
+                profile.device_id,
+                profile.permissions,
+                certificate,
+            )
+        };
+    if device_id.is_empty()
+        || device_id.len() > 128
+        || matches!(device_id.as_str(), "legacy" | "anonymous")
+        || !(32..=512).contains(&credential.len())
+        || !credential.bytes().all(|byte| byte.is_ascii_graphic())
+        || permissions.len() > 9
+        || !permissions.iter().any(|scope| scope == "view")
+        || permissions.iter().any(|scope| {
             !matches!(
                 scope.as_str(),
                 "view"
@@ -61,22 +101,17 @@ fn parse_pairing_profile(link: &str) -> anyhow::Result<PairedHost> {
                     | "app_launch"
                     | "theme"
                     | "system"
+                    | "tunnels"
             )
         })
     {
         anyhow::bail!("Use a current pairing profile with screen access.");
     }
-    validate_pairing_address(&profile.address)?;
-    let certificate = STANDARD
-        .decode(profile.certificate)
-        .map_err(|_| anyhow::anyhow!("Invalid host certificate in pairing profile."))?;
-    if certificate.is_empty() || certificate.len() > 16 * 1024 {
-        anyhow::bail!("Invalid host certificate in pairing profile.");
-    }
+    validate_pairing_address(&address)?;
     Ok(PairedHost {
-        address: profile.address,
-        certificate,
-        credential: profile.credential,
+        address,
+        credential,
+        pin,
     })
 }
 
@@ -99,7 +134,16 @@ fn validate_pairing_address(address: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn read_pairing_profile(path: &std::path::Path) -> anyhow::Result<PairedHost> {
-    use std::io::Read as _;
+    use std::io::IsTerminal as _;
+    if path == std::path::Path::new("-") {
+        let stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            anyhow::bail!(
+                "Pipe a host invitation into the gateway, or pass a private pairing file."
+            );
+        }
+        return read_profile(stdin.lock());
+    }
     let before = std::fs::symlink_metadata(path)?;
     if !before.is_file() {
         anyhow::bail!("Pairing profile must be a private regular file.");
@@ -119,8 +163,15 @@ pub(crate) fn read_pairing_profile(path: &std::path::Path) -> anyhow::Result<Pai
     if metadata.len() > MAX_PAIRING_FILE {
         anyhow::bail!("Pairing profile is too large.");
     }
+    read_profile(file)
+}
+
+fn read_profile(source: impl std::io::Read) -> anyhow::Result<PairedHost> {
+    use std::io::Read as _;
     let mut link = String::new();
-    file.take(MAX_PAIRING_FILE + 1).read_to_string(&mut link)?;
+    source
+        .take(MAX_PAIRING_FILE + 1)
+        .read_to_string(&mut link)?;
     if link.len() as u64 > MAX_PAIRING_FILE {
         anyhow::bail!("Pairing profile is too large.");
     }
@@ -142,11 +193,42 @@ mod tests {
     }
 
     #[test]
+    fn piped_profiles_use_the_same_validation_and_size_limit_as_files() {
+        let mut line = pairing_link(&pairing_value());
+        line.push('\n');
+        assert_eq!(
+            read_profile(line.as_bytes()).unwrap().address,
+            "127.0.0.1:4433"
+        );
+        let oversized = format!("{line}{}", " ".repeat(MAX_PAIRING_FILE as usize));
+        assert!(read_profile(oversized.as_bytes()).is_err());
+        assert!(read_profile("not an invitation".as_bytes()).is_err());
+    }
+
+    #[test]
     fn pairing_file_routes_with_its_own_pin_and_endpoint_credential() {
         let parsed = parse_pairing_profile(&pairing_link(&pairing_value())).unwrap();
         assert_eq!(parsed.address, "127.0.0.1:4433");
-        assert_eq!(parsed.certificate, [1, 2, 3]);
+        assert_eq!(parsed.pin, [1, 2, 3]);
         assert_eq!(parsed.credential.len(), 64);
+    }
+
+    #[test]
+    fn direct_invitation_decodes_its_address_credential_and_exact_pin() {
+        let link = format!(
+            "lumina://pair?n=Office&a=office.local%3A4433&f={}&c={}%2B&d=viewer&p=view%2Cinput",
+            URL_SAFE_NO_PAD.encode([42; 32]),
+            "x".repeat(32)
+        );
+        let host = parse_pairing_profile(&link).unwrap();
+        assert_eq!(host.address, "office.local:4433");
+        assert_eq!(host.pin, [42; 32]);
+        assert!(host.credential.ends_with('+'));
+        assert!(
+            parse_pairing_profile(&link.replace(&URL_SAFE_NO_PAD.encode([42; 32]), "AA")).is_err()
+        );
+        assert!(parse_pairing_profile(&format!("{link}&a=other.local:4433")).is_err());
+        assert!(parse_pairing_profile(&link.replace("view%2Cinput", "input")).is_err());
     }
 
     #[test]

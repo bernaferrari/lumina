@@ -1,5 +1,11 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.res.session_backspace
+import com.lumina.ui.res.session_arrow_right
+import com.lumina.ui.res.session_arrow_left
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -60,6 +66,34 @@ class LiveKeyboardInteractionTest {
     private fun keyboard(batches: MutableList<List<SunshineInputEvent>>) = ImageComposeScene(440, 320, Density(1f)) {
         LuminaTheme { CompanionStreamKeyboard(true, "", {}, {}, {}, onChord = batches::add) }
     }.apply { draw() }
+
+    @Test fun draftArrowsAndBackspaceEditTheSameLocalSelection() {
+        val state = InlineSessionKeyboardState().apply {
+            chooseMode(InlineTypingMode.Draft)
+            draft = TextFieldValue("a😀b", TextRange(4))
+        }
+        val sent = mutableListOf<List<SunshineInputEvent>>()
+        val scene = ImageComposeScene(440, 320, Density(1f)) {
+            LuminaTheme {
+                Column {
+                    InlineSessionKeyboardAccessory(state, enabled = true, active = true, onInput = sent::add, onHide = {})
+                    InlineSessionTypingInput(state, enabled = true, onInput = sent::add, onSendDraft = { null })
+                }
+            }
+        }
+        try {
+            scene.draw()
+            scene.activate(l10n(Res.string.session_arrow_left))
+            assertEquals(TextRange(3), state.draft.selection)
+            scene.activate(l10n(Res.string.session_backspace))
+            assertEquals("ab", state.draft.text)
+            scene.activate(l10n(Res.string.session_arrow_right))
+            assertEquals(TextRange(2), state.draft.selection)
+            assertTrue(sent.isEmpty())
+        } finally {
+            scene.close()
+        }
+    }
 
     @Test fun defaultFieldIsVisibleAndSendsImmediatelyWithoutSendOrLocalHistory() {
         val batches = mutableListOf<List<SunshineInputEvent>>()

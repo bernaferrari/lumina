@@ -12,23 +12,19 @@
   <body>
     <main class="stage">
       <article class="connect-card setup-guide">
-        <p class="eyebrow">Lumina · Setup</p>
-        <h1>Connect with confidence</h1>
-        <p class="lede">Set up the computer you want to control first. Then return here with its address or connection code.</p>
-        <h2>Already using Lumina?</h2>
-        <ol class="install-steps">
-          <li>On the other computer, open <strong>Lumina → Share this computer</strong>.</li>
-          <li>Complete the permission steps. Keep the computer awake and connected.</li>
-          <li>For browser access, use the viewer link supplied by your administrator or the computer’s browser gateway address.</li>
-          <li>Paste the complete pairing invitation in the viewer. A bare 9-digit computer ID and password cannot authenticate a browser session.</li>
-        </ol>
+        <h1>Connect with Lumina</h1>
+        <p class="lede">On the remote computer, open Lumina and choose <strong>Share this computer</strong>.</p>
+        <h2>Have a viewer link?</h2>
+        <p>Open it in your browser, or paste it into the viewer. A relay invitation may also ask for the password from the person sharing.</p>
         <a class="btn primary" href="/">Open viewer</a>
-        <h2>Setting up for the first time?</h2>
-        <p class="setup-note"><strong>Host setup.</strong> Install the host from source or use a matching release package. The browser extension currently builds from source. Remote access outside your network needs a configured connection server or private network.</p>
-        <p><a href="https://github.com/bernaferrari/lumina/blob/main/README.md">Open the host setup guide</a></p>
-        <p>For an existing VNC computer, your administrator can supply a VNC gateway. <a href="/vnc.html">Connect with VNC</a>.</p>
-        <h2>Keep the viewer handy</h2>
-        <p>You can use this page without an extension. If your browser supports app installation, choose <strong>Install app</strong> on the viewer home screen. Otherwise, bookmark it.</p>
+        <h2 id="browser-gateway">Have a direct invitation or QR code?</h2>
+        <p>Open the invitation in the Lumina app, or scan the QR code with Lumina on your phone.</p>
+        <p>For browser access, the person running the gateway can give you its viewer link. To run your own gateway on a trusted computer with the gateway installed and a private pairing file, use:</p>
+        <pre><code>lumina-web-gateway --local-viewer --pairing-file pairing.lumina</code></pre>
+        <p>Open the URL it prints on that same computer. Keep the gateway running while you use the viewer.</p>
+        <p><a href="https://github.com/bernaferrari/lumina/blob/main/docs/DISTRIBUTION.md#browser-gateway-setup">Start from a source checkout or a managed Linux host</a></p>
+        <h2>Other ways to connect</h2>
+        <p><a href="/vnc.html">Open a VNC connection</a> with a gateway supplied by your administrator, or <a href="https://github.com/bernaferrari/lumina/blob/main/README.md">install a Lumina host</a>.</p>
         <details class="advanced">
           <summary>Extension setup for developers</summary>
           <p class="advanced-help">The extension is available as source only. <a href="https://github.com/bernaferrari/lumina/blob/main/app/web/extension/README.md">Follow the extension guide</a>, then set the viewer URL supplied by your administrator. It is not a host installer.</p>

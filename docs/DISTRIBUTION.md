@@ -208,14 +208,23 @@ credentials. Development installs that omit it create an owner-only
 
 For the independently paired local developer demo, see [Local relay demo](RELAY_DEMO.md).
 
-**Web viewer through a trusted local bridge:** export a private pairing profile for an enrolled device, then let the gateway read that file. Its certificate pin and private credential authenticate the native host:
+### Browser gateway setup
+
+On a trusted computer, start the gateway with the private pairing file exported by the host. It accepts the compact QR invitation and the full certificate profile. On Unix, keep the file private (mode 0600).
 
 ```bash
-cargo run -p lumina-web-gateway --manifest-path rust/Cargo.toml -- \
-  --pairing-file "$HOME/.lumina/quick-share/pairing.lumina"
+lumina-web-gateway --local-viewer --pairing-file pairing.lumina
 ```
 
-The browser connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e2ee_mode: gateway-native-fs`). The gateway machine and browser hop must be trusted. Every bind, loopback included, requires an access token: the gateway reads `LUMINA_GATEWAY_ACCESS_TOKEN`, then `--access-token-file` (mode 0600; a missing file receives a generated token), otherwise generates one per run. At startup it prints `<viewer-url>#gateway=<ws url>&gatewayToken=<token>` (`--viewer-url`, default `http://127.0.0.1:8080/`); open that URL. Only the viewer's origin and `--allowed-origin` entries may connect, and the Host header must be localhost, a loopback IP, the bound IP or an `--allowed-host` name. `--access-token` still works but exposes the token to other local users through `ps`.
+Open the viewer link printed in that terminal on the same computer and choose **Connect**. The gateway serves the bundled viewer on a loopback port. Closing the gateway stops both the viewer server and the connection. From a source checkout, substitute `cargo run --locked --manifest-path rust/Cargo.toml -p lumina-web-gateway --` for `lumina-web-gateway`.
+
+On a managed Linux host that already has sharing enabled, you can pair the gateway and start the local viewer in one command:
+
+```bash
+lumina-host-agent share pair --plain | lumina-web-gateway --local-viewer --pairing-file -
+```
+
+For an existing viewer deployment, omit `--local-viewer` and set `--viewer-url` to its URL. The browser connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e2ee_mode: gateway-native-fs`). The gateway machine and browser hop must be trusted. Every bind, loopback included, requires an access token: the gateway reads `LUMINA_GATEWAY_ACCESS_TOKEN`, then `--access-token-file` (mode 0600; a missing file receives a generated token), otherwise generates one per run. At startup it prints `<viewer-url>#gateway=<ws url>&gatewayToken=<token>` (`--viewer-url`, default `http://127.0.0.1:8080/` for an external viewer); open that URL. Only the viewer's origin and `--allowed-origin` entries may connect, and the Host header must be localhost, a loopback IP, the bound IP or an `--allowed-host` name. `--access-token` still works but exposes the token to other local users through `ps`.
 
 **First-run (desktop):** when no saved config exists, the app seeds connectivity from `config/default.yaml` in the working directory (relay URL, STUN/TURN). Export current settings: `ConfigRepository.exportToYaml()` (operators / future UI).
 

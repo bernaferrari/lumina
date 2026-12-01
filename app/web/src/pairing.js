@@ -3,6 +3,15 @@
  * @param {string} raw
  */
 export function parseEndpointPairing(raw) {
+  if (typeof raw === "string" && raw.length <= 16_384 && /^lumina:\/\/pair\?/i.test(raw)) {
+    const invite = new URL(raw);
+    const fields = invite.searchParams;
+    if (invite.hash || !["a", "c", "f", "d", "p"].every(key => fields.getAll(key).length === 1 && fields.get(key))
+        || !/^[A-Za-z0-9_-]{43}$/.test(fields.get("f") || "") || (fields.get("c") || "").length < 32) {
+      throw new Error("Incomplete direct invitation.");
+    }
+    return Object.freeze({ mode: "direct-invitation" });
+  }
   if (typeof raw !== "string" || raw.length > 16_384 || !raw.startsWith("lumina://host?data=")) {
     throw new Error("Use the pairing link from this computer.");
   }
@@ -16,13 +25,16 @@ export function parseEndpointPairing(raw) {
         || typeof payload.deviceId !== "string" || !payload.deviceId || payload.deviceId === "legacy" || payload.deviceId === "anonymous"
         || typeof payload.credential !== "string" || payload.credential.length < 32 || payload.credential.length > 512
         || /[\u0000-\u0020\u007f]/.test(payload.credential)
-        || typeof payload.certificate !== "string"
-        || typeof payload.relayDeviceId !== "string" || !/^\d{9}$/.test(payload.relayDeviceId)) throw new Error();
+        || typeof payload.certificate !== "string") throw new Error();
     const certificate = Uint8Array.from(atob(payload.certificate), c => c.charCodeAt(0));
     if (certificate.length < 64 || certificate.length > 16_384 || certificate[0] !== 0x30) throw new Error();
     if (payload.expiresAtEpochMs !== undefined && (!Number.isSafeInteger(payload.expiresAtEpochMs) || payload.expiresAtEpochMs <= Date.now())) {
       throw new Error("expired invitation");
     }
+    if (payload.relayDeviceId == null && typeof payload.address === "string" && payload.address.trim()) {
+      return Object.freeze({ mode: "direct-invitation" });
+    }
+    if (typeof payload.relayDeviceId !== "string" || !/^\d{9}$/.test(payload.relayDeviceId)) throw new Error();
     let relayUrl;
     if (payload.relayUrl !== undefined) {
       const url = new URL(payload.relayUrl);
