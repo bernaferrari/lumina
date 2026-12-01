@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -63,14 +64,14 @@ fun LuminaRemoteFinderSheet(
 
     if (!visible) return
 
-    LuminaToolSheet(title = stringResource(Res.string.ui_remote_files_86ff18), onDismiss = onDismiss) {
+    LuminaToolSheet(title = stringResource(Res.string.common_remote_files), onDismiss = onDismiss) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!listing?.parentPath.isNullOrBlank()) {
                 IconButton(onClick = onNavigateUp, enabled = !loading) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Back,
                         contentDescription = stringResource(Res.string.ui_go_up_25874e),
-                        Modifier.size(18.dp),
+                        Modifier.size(LuminaIconSize.Medium),
                     )
                 }
             }
@@ -86,14 +87,14 @@ fun LuminaRemoteFinderSheet(
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Refresh,
                     contentDescription = stringResource(Res.string.ui_refresh_56e3ba),
-                    Modifier.size(18.dp),
+                    Modifier.size(LuminaIconSize.Medium),
                 )
             }
             IconButton(onClick = onUploadHere, enabled = !loading && listing != null && listing.error == null) {
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Upload,
                     contentDescription = stringResource(Res.string.ui_upload_here_d075c2),
-                    Modifier.size(18.dp),
+                    Modifier.size(LuminaIconSize.Medium),
                 )
             }
             if (folderTransferSupported && listing?.folderTransfer?.let { it.version == 1 && it.upload } == true) {
@@ -102,7 +103,7 @@ fun LuminaRemoteFinderSheet(
                     enabled = !loading && listing.error == null && listing.currentPath.isNotBlank(),
                     modifier = Modifier.size(48.dp),
                 ) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Folder, localizedUploadFolderHere, Modifier.size(18.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Folder, localizedUploadFolderHere, Modifier.size(LuminaIconSize.Medium))
                 }
             }
         }
@@ -143,7 +144,7 @@ fun LuminaRemoteFinderSheet(
                 listing?.error != null -> {
                     LuminaErrorCard(
                         message = listing.error?.let { finderErrorText(it).asString() } ?: l10nCouldnTOpenFolder,
-                        title = stringResource(Res.string.ui_couldn_t_open_folder_b9332a),
+                        title = stringResource(Res.string.common_couldn_t_open_folder),
                         supportingText = null,
                         retryEnabled = !loading,
                         onRetry = onRefresh,
@@ -198,7 +199,7 @@ fun LuminaRemoteFinderSheet(
                                                 Icon(
                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Download,
                                                     l10nDownloadFolder.fill(entry.name),
-                                                    Modifier.size(18.dp),
+                                                    Modifier.size(LuminaIconSize.Medium),
                                                 )
                                             }
                                         }
@@ -209,7 +210,7 @@ fun LuminaRemoteFinderSheet(
                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Download
                                             },
                                             null,
-                                            Modifier.size(16.dp),
+                                            Modifier.size(LuminaIconSize.Small),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     },
@@ -232,8 +233,8 @@ fun LuminaRemoteFinderSheet(
 
 @Composable
 private fun formatRemoteFileSize(bytes: Long): String = when {
-    bytes >= 1_000_000 -> stringResource(Res.string.sui_size_mb, bytes / 1_000_000)
-    bytes >= 1_000 -> stringResource(Res.string.sui_size_kb, bytes / 1_000)
-    bytes > 0 -> stringResource(Res.string.sui_size_bytes, bytes)
+    bytes >= 1_000_000 -> stringResource(Res.string.msg_mb, bytes / 1_000_000)
+    bytes >= 1_000 -> stringResource(Res.string.msg_kb, bytes / 1_000)
+    bytes > 0 -> stringResource(Res.string.msg_bytes, bytes)
     else -> stringResource(Res.string.sui_empty_file)
 }

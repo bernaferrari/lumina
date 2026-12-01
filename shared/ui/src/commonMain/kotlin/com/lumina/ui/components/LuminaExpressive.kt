@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,7 +53,7 @@ fun LuminaOmarchyBackdrop(modifier: Modifier = Modifier, content: @Composable ()
 fun LuminaExpressiveSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -79,7 +80,7 @@ fun LuminaPathChip(label: String, leadingIcon: ImageVector? = null, modifier: Mo
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(2.dp),
+        shape = LuminaCorners.Control,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = containerColor,
         tonalElevation = 0.dp,
@@ -93,7 +94,7 @@ fun LuminaPathChip(label: String, leadingIcon: ImageVector? = null, modifier: Mo
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(LuminaIconSize.Small),
                     tint = labelColor,
                 )
             }
@@ -139,7 +140,7 @@ fun LuminaGlassMetricsPanel(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
@@ -161,7 +162,7 @@ fun LuminaGlassMetricsPanel(
                 )
             }
             Text(
-                text = stringResource(Res.string.aui_metrics_latency_ms, latencyMs),
+                text = stringResource(Res.string.session_ms, latencyMs),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,

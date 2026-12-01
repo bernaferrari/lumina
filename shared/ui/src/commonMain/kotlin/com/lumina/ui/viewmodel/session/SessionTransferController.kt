@@ -1,9 +1,9 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
-import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
+import com.lumina.domain.security.allowsInput
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
@@ -17,7 +17,6 @@ import com.lumina.ui.res.msg_copied_from_your_computer
 import com.lumina.ui.res.msg_couldn_t_open_received_files_try
 import com.lumina.ui.res.msg_couldn_t_paste_on_the_other
 import com.lumina.ui.res.msg_couldn_t_prepare_that_file_for
-import com.lumina.ui.res.msg_couldn_t_prepare_that_photo_for
 import com.lumina.ui.res.msg_couldn_t_read_the_clipboard_copy
 import com.lumina.ui.res.msg_couldn_t_send_file
 import com.lumina.ui.res.msg_couldn_t_send_photo
@@ -33,6 +32,7 @@ import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.mergeFileTransfers
+import com.lumina.ui.viewmodel.supportsRemoteFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -190,7 +190,15 @@ internal class SessionTransferController(
             engine.isConnected &&
             engine.sessionGeneration == generation &&
             host.container.stateFlow.value.input.permissions.allowsClipboard()
-        val outcome = sessionRemoteIo.sendClipboardToHost(engine, state.input.permissions, ::stillAllowed)
+        val outcome = sessionRemoteIo.sendClipboardToHost(
+            engine,
+            state.input.permissions,
+            ::stillAllowed,
+            canPaste = {
+                val current = host.container.stateFlow.value.input
+                current.permissions.allowsInput() && !current.watchOnlyMode
+            },
+        )
         if (!stillAllowed()) return@intent
         when (outcome) {
             SessionRemoteIo.ClipboardSendOutcome.Interrupted -> Unit
@@ -206,7 +214,7 @@ internal class SessionTransferController(
                         )
                     }
             }
-            is SessionRemoteIo.ClipboardSendOutcome.ImageClipboard -> {
+            is SessionRemoteIo.ClipboardSendOutcome.ClipboardUpdated -> {
                 outcome.result
                     .onSuccess { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_pasted_to_remote_clipboard))) }
                     .onFailure { error ->
@@ -215,23 +223,8 @@ internal class SessionTransferController(
                         )
                     }
             }
-            is SessionRemoteIo.ClipboardSendOutcome.ImageTransfer -> {
-                outcome.result
-                    ?.onSuccess {
-                        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_sending_3, outcome.fileName)))
-                    }?.onFailure { error ->
-                        postSideEffect(
-                            SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_send_photo)),
-                        )
-                    }
-            }
             SessionRemoteIo.ClipboardSendOutcome.ImageTooLarge ->
                 postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.clipboard_image_too_large)))
-            SessionRemoteIo.ClipboardSendOutcome.ImageStageFailed -> {
-                postSideEffect(
-                    SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_prepare_that_photo_for)),
-                )
-            }
         }
     }
 
@@ -256,8 +249,9 @@ internal class SessionTransferController(
     fun currentUploadOwner(): UploadOwner? {
         val foreground = runtime.foregroundLease() ?: return null
         val engine = runtime.engine?.takeIf { it.isConnected } ?: return null
-        if (engine.transport == TransportType.GLIFF) return null
-        if (!host.container.stateFlow.value.input.permissions.allowsFileTransfer()) return null
+        val current = host.container.stateFlow.value
+        if (!current.connection.supportsRemoteFiles(current.transfers)) return null
+        if (!current.input.permissions.allowsFileTransfer()) return null
         return UploadOwner(engine, engine.sessionGeneration, foreground)
     }
 

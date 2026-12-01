@@ -1,11 +1,12 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -141,7 +142,7 @@ internal fun CompanionDesktopPage(
                                             scope.launch { pager.animateScrollToPage(page) }
                                         }
                                     },
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = LuminaCorners.Control,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f),
                                     border = BorderStroke(
                                         1.5.dp,
@@ -212,7 +213,7 @@ private fun WindowStoryStage(
     val colors = MaterialTheme.colorScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(colors.onSurface.copy(alpha = .035f)),
+            Modifier.weight(1f).fillMaxWidth().clip(LuminaCorners.Pane).background(colors.onSurface.copy(alpha = .035f)),
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {
@@ -287,7 +288,7 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
     Box {
         OmarchyTextButton(onClick = { expanded = true }) {
             Text(active?.let { workspaceLabel(it) } ?: l10nWorkspaces, style = MaterialTheme.typography.labelMedium)
-            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, null, Modifier.size(18.dp))
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, null, Modifier.size(LuminaIconSize.Medium))
         }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->

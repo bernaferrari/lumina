@@ -1,5 +1,6 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -40,24 +41,24 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.home.formatFingerprint
 import com.lumina.ui.components.settings.LuminaSwitch
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.platform_connected
+import com.lumina.ui.res.status_connected
 import com.lumina.ui.res.platform_copy
 import com.lumina.ui.res.platform_devices_connecting_for_the_first_time
 import com.lumina.ui.res.platform_lumina_id
 import com.lumina.ui.res.platform_off
 import com.lumina.ui.res.platform_on
 import com.lumina.ui.res.platform_pair_a_device
-import com.lumina.ui.res.platform_password
+import com.lumina.ui.res.auth_password
 import com.lumina.ui.res.platform_set_up
-import com.lumina.ui.res.platform_share_this_computer
+import com.lumina.ui.res.pio_share_this_computer
 import com.lumina.ui.res.platform_sharing_is_off
 import com.lumina.ui.res.platform_sharing_is_on
 import com.lumina.ui.res.platform_show_security_code
-import com.lumina.ui.res.platform_start_sharing_2
+import com.lumina.ui.res.onb_start_sharing
 import com.lumina.ui.res.platform_starting
-import com.lumina.ui.res.platform_stop_sharing
+import com.lumina.ui.res.host_stop_sharing
 import com.lumina.ui.res.platform_stopping
-import com.lumina.ui.res.platform_tailscale
+import com.lumina.ui.res.ux_path_tailscale
 import com.lumina.ui.res.platform_type_this_id_in_add_computer
 import com.lumina.ui.res.platform_visible_nearby
 import org.jetbrains.compose.resources.stringResource
@@ -86,18 +87,18 @@ internal fun DesktopSharingPanel(
     onCopyCode: () -> Unit,
     onStartStop: () -> Unit,
 ) {
-    val l10nShareThisComputer = stringResource(Res.string.platform_share_this_computer)
+    val l10nShareThisComputer = stringResource(Res.string.pio_share_this_computer)
     val l10nStopping = stringResource(Res.string.platform_stopping)
-    val l10nStopSharing = stringResource(Res.string.platform_stop_sharing)
+    val l10nStopSharing = stringResource(Res.string.host_stop_sharing)
     val l10nPairADevice = stringResource(Res.string.platform_pair_a_device)
     val l10nStarting = stringResource(Res.string.platform_starting)
-    val l10nStartSharing = stringResource(Res.string.platform_start_sharing_2)
+    val l10nStartSharing = stringResource(Res.string.onb_start_sharing)
     val l10nVisibleNearby = stringResource(Res.string.platform_visible_nearby)
     val l10nOn = stringResource(Res.string.platform_on)
     val l10nOff = stringResource(Res.string.platform_off)
-    val l10nTailscale = stringResource(Res.string.platform_tailscale)
+    val l10nTailscale = stringResource(Res.string.ux_path_tailscale)
     val l10nCopy = stringResource(Res.string.platform_copy)
-    val l10nConnected = stringResource(Res.string.platform_connected)
+    val l10nConnected = stringResource(Res.string.status_connected)
     val l10nSetUp = stringResource(Res.string.platform_set_up)
     val l10nDevicesConnectingForThe = stringResource(Res.string.platform_devices_connecting_for_the_first_time)
     val l10nShowSecurityCode = stringResource(Res.string.platform_show_security_code)
@@ -115,7 +116,7 @@ internal fun DesktopSharingPanel(
                     }
                     if (onPairDevice != null) {
                         OmarchyButton(onClick = onPairDevice, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Icon(OmarchyHomeIcons.Add, null, Modifier.size(16.dp))
+                            Icon(OmarchyHomeIcons.Add, null, Modifier.size(LuminaIconSize.Small))
                             Text(l10nPairADevice, Modifier.padding(start = 8.dp))
                         }
                     }
@@ -126,7 +127,7 @@ internal fun DesktopSharingPanel(
                         }
                     }
                     OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(16.dp))
+                        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(LuminaIconSize.Small))
                         Text(if (busy) l10nStarting else l10nStartSharing, Modifier.padding(start = 8.dp))
                     }
                 }
@@ -181,10 +182,10 @@ internal fun DesktopSharingPanel(
         }
         error?.let {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = MaterialTheme.colorScheme.error)
+                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 2.dp).size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.error)
                 Text(
                     it,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -196,7 +197,7 @@ internal fun DesktopSharingPanel(
 private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
     val l10nLuminaId = stringResource(Res.string.platform_lumina_id)
     val l10nCopy = stringResource(Res.string.platform_copy)
-    val l10nPassword = stringResource(Res.string.platform_password)
+    val l10nPassword = stringResource(Res.string.auth_password)
     val l10nTypeThisIdIn = stringResource(Res.string.platform_type_this_id_in_add_computer)
     Column(
         Modifier
@@ -212,7 +213,6 @@ private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
                 SelectionContainer {
                     Text(
                         id,
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 30.sp,
                         letterSpacing = 1.sp,
@@ -228,8 +228,7 @@ private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
                 SelectionContainer {
                     Text(
                         password,
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-                        fontSize = 15.sp,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -252,14 +251,14 @@ private fun SharingStatus(running: Boolean) {
         )
         Text(
             if (running) l10nSharingIsOn else l10nSharingIsOff,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
         )
     }
 }
 
 @Composable
 private fun RowLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp))
+    Text(text, modifier, style = MaterialTheme.typography.bodyMedium)
 }
 
 /** A label on the left, its value on the right, and an optional action after it. */
@@ -273,7 +272,7 @@ private fun ValueRow(label: String, value: String, mono: Boolean = false, action
         RowLabel(label, Modifier.weight(1f))
         Text(
             value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.bodyMedium,
             color = if (mono) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
@@ -285,11 +284,7 @@ private fun ValueRow(label: String, value: String, mono: Boolean = false, action
 private fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-            fontSize = 10.sp,
-            letterSpacing = 1.1.sp,
-        ),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -297,7 +292,7 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {
     OmarchyTextButton(onClick = onClick, modifier = Modifier.heightIn(min = 40.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -306,7 +301,7 @@ private fun Note(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier,
-        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

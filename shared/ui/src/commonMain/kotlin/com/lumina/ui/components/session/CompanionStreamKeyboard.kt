@@ -1,10 +1,11 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -119,7 +120,7 @@ internal fun streamKeyboardStateDescription(gate: StreamKeyboardGate): String = 
             null -> Res.string.companion_keyboard_input_unavailable
         },
     )
-    stringResource(Res.string.companion_keyboard_unavailable_state, reason)
+    stringResource(Res.string.common_unavailable, reason)
 }
 
 /** Target context for delivery receipts, kept out of the compact keyboard header. */
@@ -197,7 +198,7 @@ internal fun CompanionStreamKeyboard(
     panelState: StreamKeyboardPanelState = remember(targetKey, visible) { StreamKeyboardPanelState() },
 ) {
     val fineRemoteKeyboard = stringResource(Res.string.fine_remote_keyboard)
-    val fineKeyboard = stringResource(Res.string.fine_keyboard)
+    val fineKeyboard = stringResource(Res.string.common_keyboard)
     val fineHideText = stringResource(Res.string.fine_hide_text)
     val fineComposeText = stringResource(Res.string.fine_compose_text)
     val fineTextToSend = stringResource(Res.string.fine_text_to_send)
@@ -287,7 +288,7 @@ internal fun CompanionStreamKeyboard(
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
             border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.semantics { contentDescription = fineRemoteKeyboard },
         ) {
@@ -295,7 +296,7 @@ internal fun CompanionStreamKeyboard(
                 // The header row stays put: the panel's identity and Close never scroll away.
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(16.dp))
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(LuminaIconSize.Small))
                         Spacer(Modifier.width(6.dp))
                         Text(fineKeyboard, style = MaterialTheme.typography.labelMedium)
                     }
@@ -309,7 +310,7 @@ internal fun CompanionStreamKeyboard(
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Close,
                             stringResource(Res.string.companion_close_keyboard),
-                            Modifier.size(18.dp),
+                            Modifier.size(LuminaIconSize.Medium),
                         )
                     }
                 }
@@ -403,11 +404,11 @@ private fun PendingTextRecords(
     var activityOpen by rememberSaveable(latest.opId) { mutableStateOf(false) }
     var latestRefusal by remember(latest.opId) { mutableStateOf<UiText?>(null) }
     val fineTextPending = stringResource(Res.string.fine_text_pending)
-    val fineTextSending = stringResource(Res.string.fine_text_sending)
+    val fineTextSending = stringResource(Res.string.msg_sending_2)
     val fineTextDelivered = stringResource(Res.string.fine_text_delivered)
     val fineTextFailed = stringResource(Res.string.fine_text_failed)
-    val fineRetrySend = stringResource(Res.string.fine_retry_send)
-    val fineEditPending = stringResource(Res.string.fine_edit_pending)
+    val fineRetrySend = stringResource(Res.string.platform_retry)
+    val fineEditPending = stringResource(Res.string.edit)
     val fineTextActivity = stringResource(Res.string.fine_text_activity)
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
         val failed = latest.state is SessionTextDeliveryState.Failed
@@ -504,16 +505,16 @@ private fun ActivityRecord(
     onDiscardText: (String) -> Unit,
 ) {
     val fineTextPending = stringResource(Res.string.fine_text_pending)
-    val fineTextSending = stringResource(Res.string.fine_text_sending)
+    val fineTextSending = stringResource(Res.string.msg_sending_2)
     val fineTextDelivered = stringResource(Res.string.fine_text_delivered)
     val fineTextFailed = stringResource(Res.string.fine_text_failed)
-    val fineRetrySend = stringResource(Res.string.fine_retry_send)
+    val fineRetrySend = stringResource(Res.string.platform_retry)
     val fineSendAgain = stringResource(Res.string.fine_send_again)
     val fineSendAgainHint = stringResource(Res.string.fine_send_again_hint)
     val fineSendToCurrent = stringResource(Res.string.fine_send_to_current)
-    val fineEditPending = stringResource(Res.string.fine_edit_pending)
+    val fineEditPending = stringResource(Res.string.edit)
     val fineTextCopy = stringResource(Res.string.fine_text_copy)
-    val fineTextDiscard = stringResource(Res.string.fine_text_discard)
+    val fineTextDiscard = stringResource(Res.string.protocol_discard)
     val fineMoreActions = stringResource(Res.string.fine_text_more_actions)
     var actionsOpen by rememberSaveable(submission.opId) { mutableStateOf(false) }
     var refusal by remember(submission.opId) { mutableStateOf<UiText?>(null) }

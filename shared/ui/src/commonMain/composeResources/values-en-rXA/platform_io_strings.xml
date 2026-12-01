@@ -46,7 +46,6 @@
     <string name="pio_macos_screen_recording_body">[ɱåçÖŠ åšķš ţö åļļöŵ šçŕééñ ŕéçöŕđîñĝ ţĥé ƒîŕšţ ţîɱé ýöû šĥåŕé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="pio_permissions">[Þéŕɱîššîöñš öñé]</string>
     <string name="pio_android_screen_capture_body">[Åñđŕöîđ ŵîļļ åšķ ƒöŕ šçŕééñ çåþţûŕé ŵĥéñ šĥåŕîñĝ šţåŕţš. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
-    <string name="pio_open_accessibility_settings">[Öþéñ Åççéššîƀîļîţý šéţţîñĝš öñé ţŵö ţĥŕéé]</string>
     <string name="pio_share_this_screen">[Šĥåŕé ţĥîš šçŕééñ öñé ţŵö]</string>
     <string name="pio_share_this_computer">[Šĥåŕé ţĥîš çöɱþûţéŕ öñé ţŵö]</string>
     <string name="pio_share_this_device">[Šĥåŕé ţĥîš đéṽîçé öñé ţŵö]</string>
@@ -76,7 +75,7 @@
     <string name="pio_lumina_updates">[Ļûɱîñå ûþđåţéš öñé ţŵö]</string>
     <string name="pio_updates_source_build_title">[Ɓûîļţ ƒŕöɱ šöûŕçé öñé ţŵö]</string>
     <string name="pio_updates_source_build_body">[Ûþđåţéš åŕŕîṽé ŵîţĥ îñšţåļļéđ ŕéļéåšéš. Ţĥîš çöþý ŵåš ƀûîļţ ƒŕöɱ šöûŕçé, šö ûþđåţé îţ ţĥé ŵåý ýöû ƀûîļţ îţ: þûļļ åñđ ŕéƀûîļđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
-    <string name="pio_sharing_host_updates">[Šĥåŕîñĝ ĥöšţ ûþđåţéš öñé ţŵö]</string>
+    <string name="pio_sharing_host_updates">[Šĥåŕîñĝ ûþđåţéš öñé ţŵö]</string>
     <string name="pio_installed_version">[Îñšţåļļéđ ṽéŕšîöñ %1$s öñé ţŵö]</string>
     <string name="pio_lumina_version_available">[Ļûɱîñå %1$s îš åṽåîļåƀļé öñé ţŵö]</string>
     <string name="pio_check_for_updates">[Çĥéçķ ƒöŕ ûþđåţéš öñé ţŵö]</string>

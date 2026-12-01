@@ -1,5 +1,7 @@
 package com.lumina.ui.components.settings
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +45,7 @@ internal fun SettingsOverviewPage(
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
 ) {
     val l10nDeveloperToolsAreListed = stringResource(Res.string.settings_developer_tools_are_listed_above)
-    val l10nShowDiagnosticsLogsAnd = stringResource(Res.string.settings_show_diagnostics_logs_and_experimental_features)
+    val l10nShowDiagnosticsLogsAnd = stringResource(Res.string.ui_show_diagnostics_logs_and_experimental_f_5a5157)
     SettingsDirectory(
         onOpenPage = onPageChanged,
         onOpenSavedComputers = onOpenSavedComputers,
@@ -110,9 +111,9 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
     )
     Column(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
+            .clip(LuminaCorners.Pane)
             .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(4.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), LuminaCorners.Pane),
     ) {
         if (onOpenSavedComputers != null) {
             SettingsDestinationRow(
@@ -143,22 +144,22 @@ private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: St
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(icon, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Medium), tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             Text(
                 summary,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Icon(
             OmarchyHomeIcons.Forward,
             contentDescription = null,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(LuminaIconSize.Small),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

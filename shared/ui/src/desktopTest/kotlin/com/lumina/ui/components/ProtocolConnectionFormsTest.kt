@@ -14,13 +14,13 @@ import com.lumina.ui.res.field_name
 import com.lumina.ui.res.field_password_optional
 import com.lumina.ui.res.field_port
 import com.lumina.ui.res.field_username
-import com.lumina.ui.res.protocol_computer_address
+import com.lumina.ui.res.gliff_host
 import com.lumina.ui.res.protocol_discard
 import com.lumina.ui.res.protocol_discard_title
 import com.lumina.ui.res.protocol_invalid_address
 import com.lumina.ui.res.protocol_options
 import com.lumina.ui.res.protocol_ssh_fingerprint
-import com.lumina.ui.res.protocol_ssh_username
+import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_save
 import com.lumina.ui.res.rdp_sftp_title
 import com.lumina.ui.res.rdp_update
@@ -100,7 +100,7 @@ class ProtocolConnectionFormsTest {
                 try {
                     scene.draw()
                     val editorOwnerCount = scene.semanticsOwners.size
-                    if (action != "blankBack") scene.input(l10n(Res.string.protocol_computer_address), "workstation.local")
+                    if (action != "blankBack") scene.input(l10n(Res.string.gliff_host), "workstation.local")
                     scene.toggle(if (action == "discardClose") "Cancel" else "Back")
                     if (action == "blankBack") {
                         assertEquals(1, backs)
@@ -118,7 +118,7 @@ class ProtocolConnectionFormsTest {
                             assertEquals(0, closes)
                             assertEquals(
                                 "workstation.local",
-                                scene.field(l10n(Res.string.protocol_computer_address)).config[SemanticsProperties.EditableText].text,
+                                scene.field(l10n(Res.string.gliff_host)).config[SemanticsProperties.EditableText].text,
                             )
                         } else {
                             scene.click(l10n(Res.string.protocol_discard))
@@ -158,7 +158,7 @@ class ProtocolConnectionFormsTest {
                     "2001:db8::1" to ("2001:db8::1" to 6000),
                     "$protocol://[2001:db8::1]:6003" to ("2001:db8::1" to 6003),
                 )) {
-                    scene.input(l10n(Res.string.protocol_computer_address), input)
+                    scene.input(l10n(Res.string.gliff_host), input)
                     assertFalse(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled), input)
                     scene.click(l10n(Res.string.rdp_save))
                     assertEquals(expected, saved.last(), input)
@@ -173,14 +173,14 @@ class ProtocolConnectionFormsTest {
                     "$protocol://user@pc.local",
                     "$protocol://pc.local/path",
                 )) {
-                    scene.input(l10n(Res.string.protocol_computer_address), invalid)
+                    scene.input(l10n(Res.string.gliff_host), invalid)
                     assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled), invalid)
-                    scene.field(l10n(Res.string.protocol_computer_address)).config[SemanticsActions.OnImeAction].action!!.invoke()
+                    scene.field(l10n(Res.string.gliff_host)).config[SemanticsActions.OnImeAction].action!!.invoke()
                     scene.draw()
                     assertEquals(count, saved.size, invalid)
                     assertTrue(scene.nodes().any { it.text(l10n(Res.string.protocol_invalid_address)) })
                 }
-                scene.input(l10n(Res.string.protocol_computer_address), "recovered.local")
+                scene.input(l10n(Res.string.gliff_host), "recovered.local")
                 scene.click(l10n(Res.string.rdp_save))
                 assertEquals("recovered.local" to 6000, saved.last())
             } finally {
@@ -206,7 +206,7 @@ class ProtocolConnectionFormsTest {
             scene.capture("rdp-default")
             assertEquals(3, scene.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
             assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled))
-            scene.input(l10n(Res.string.protocol_computer_address), "  workstation.local  ")
+            scene.input(l10n(Res.string.gliff_host), "  workstation.local  ")
             scene.input(l10n(Res.string.field_username), "  alice  ")
             scene.input(l10n(Res.string.field_password_optional), " pass with spaces ")
             scene.field(l10n(Res.string.field_password_optional)).config[SemanticsActions.OnImeAction].action!!.invoke()
@@ -235,14 +235,14 @@ class ProtocolConnectionFormsTest {
         }
         try {
             scene.draw()
-            scene.input(l10n(Res.string.protocol_computer_address), "pc.local")
+            scene.input(l10n(Res.string.gliff_host), "pc.local")
             scene.input(l10n(Res.string.field_username), "alice")
             scene.click(l10n(Res.string.protocol_options))
             scene.input(l10n(Res.string.field_port), "0")
             assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled))
             scene.input(l10n(Res.string.field_port), "3390")
             scene.toggle(l10n(Res.string.rdp_sftp_title))
-            scene.input(l10n(Res.string.protocol_ssh_username), "files")
+            scene.input(l10n(Res.string.rdp_ssh_username), "files")
             val fingerprint = "SHA256:${"A".repeat(43)}"
             scene.input(l10n(Res.string.protocol_ssh_fingerprint), "SHA256:short")
             assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled))

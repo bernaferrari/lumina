@@ -1,5 +1,6 @@
 package com.lumina.ui.screens
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,12 +92,12 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = OmarchyHomeIcons.Back,
                                 contentDescription = if (page == SettingsPage.Overview) l10nBack else l10nBackToSettings,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(LuminaIconSize.Medium),
                             )
                         }
                         Text(
                             text = page.localizedTitle(),
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, letterSpacing = (-0.3).sp),
+                            style = MaterialTheme.typography.titleLarge.copy(letterSpacing = (-0.3).sp),
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.semantics { heading() },
                         )
@@ -148,7 +149,7 @@ internal fun SettingsBody(
     /** Window inset under the page's end, added inside the scrolling content. */
     bottomInset: Dp = 0.dp,
 ) {
-    val l10nRemove = stringResource(Res.string.screens_remove_2)
+    val l10nRemove = stringResource(Res.string.remove)
     val state by viewModel.container.stateFlow.collectAsState()
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var allowCidrDraft by remember(state.settings.allowCidrList) { mutableStateOf(state.settings.allowCidrList) }

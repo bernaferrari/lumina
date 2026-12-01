@@ -31,7 +31,7 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_setup
 import com.lumina.ui.res.add_setup_terminal
 import com.lumina.ui.res.common_qr_code
-import com.lumina.ui.res.session_keyboard
+import com.lumina.ui.res.common_keyboard
 import com.lumina.ui.res.session_trackpad
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.SettingsScreen
@@ -556,7 +556,7 @@ class ReviewShotsTest {
             sessionSizes("deck-graphs-$t") { n, w, h, touch -> shot(n, w, h, theme = theme, touch = touch) { LiveDeck(graphs = true) } }
         }
         // The phone's typing strip and trackpad, opened from the thumb keys.
-        for ((name, label) in listOf("deck-typing" to Res.string.session_keyboard, "deck-trackpad" to Res.string.session_trackpad)) {
+        for ((name, label) in listOf("deck-typing" to Res.string.common_keyboard, "deck-trackpad" to Res.string.session_trackpad)) {
             shot("$name-phone", 390, 844, touch = true, actions = { click(l10n(label)) }) { LiveDeck() }
             shot("$name-landscape", 844, 390, touch = true, actions = { click(l10n(label)) }) { LiveDeck() }
         }

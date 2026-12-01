@@ -52,7 +52,7 @@ import com.lumina.ui.components.session.SessionControlDeck
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.common_qr_code
 import com.lumina.ui.res.fine_arrange
-import com.lumina.ui.res.session_keyboard
+import com.lumina.ui.res.common_keyboard
 import com.lumina.ui.res.session_notifications_2
 import com.lumina.ui.res.session_omarchy_menu
 import com.lumina.ui.res.session_open_windows
@@ -235,7 +235,7 @@ class MarketingShotsTest {
                 click(l10n(Res.string.session_open_windows, "Lumina — README"))
             }) { Deck("gruvbox") }
             shot("phone-keyboard", 390, 844, "gruvbox", actions = {
-                click(l10n(Res.string.session_keyboard))
+                click(l10n(Res.string.common_keyboard))
             }) { Deck("gruvbox") }
         } finally {
             landingScreen = null
@@ -391,10 +391,10 @@ class MarketingShotsTest {
         }) { Deck("tokyo-night") }
         shot("phone-deck-spread", 390, 844, actions = { click(l10n(Res.string.sui_workspace_of, "1", "4")) }) { Deck("tokyo-night") }
         shot("phone-deck-ws2", 390, 844) { Deck("tokyo-night", workspace = 2) }
-        shot("phone-deck-keyboard", 390, 844, actions = { click(l10n(Res.string.session_keyboard)) }) { Deck("tokyo-night") }
+        shot("phone-deck-keyboard", 390, 844, actions = { click(l10n(Res.string.common_keyboard)) }) { Deck("tokyo-night") }
         shot("phone-deck-trackpad", 390, 844, actions = { click(l10n(Res.string.session_trackpad)) }) { Deck("tokyo-night") }
         shot("phone-deck-luminakeys", 390, 844, actions = {
-            click(l10n(Res.string.session_keyboard))
+            click(l10n(Res.string.common_keyboard))
             click(l10n(Res.string.session_use_lumina_s_keyboard))
         }) { Deck("tokyo-night") }
     }
@@ -429,7 +429,7 @@ class MarketingShotsTest {
             click(l10n(Res.string.session_windows))
             click(l10n(Res.string.fine_arrange))
         }) { Deck("tokyo-night") }
-        shot("r-keyboard", 1440, 900, actions = { click(l10n(Res.string.session_keyboard)) }) { Deck("tokyo-night") }
+        shot("r-keyboard", 1440, 900, actions = { click(l10n(Res.string.common_keyboard)) }) { Deck("tokyo-night") }
         shot("r-locked", 1440, 900) { Deck("tokyo-night", tweak = { it.copy(locked = true) }) }
         shot("r-palette-empty", 1440, 900, actions = {
             click(l10n(Res.string.session_search_windows_and_actions))

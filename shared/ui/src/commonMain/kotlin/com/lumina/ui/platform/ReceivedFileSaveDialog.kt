@@ -43,7 +43,7 @@ internal fun ReceivedFileSaveDialog(name: String, progress: Float, cancelling: B
 internal fun ReceivedFileActionsDialog(name: String, onSave: () -> Unit, onShare: () -> Unit, onCancel: () -> Unit) {
     OmarchyAlertDialog(
         onDismissRequest = onCancel,
-        title = { Text(stringResource(Res.string.ui_received_file_c23c37)) },
+        title = { Text(stringResource(Res.string.pio_received_file)) },
         text = { Text(name) },
         dismissButton = {
             OmarchyTextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(Res.string.cancel)) }

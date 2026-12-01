@@ -11,7 +11,7 @@ import com.lumina.ui.res.msg_couldn_t_reach
 import com.lumina.ui.res.msg_let_you_in
 import com.lumina.ui.res.msg_no_answer_from
 import com.lumina.ui.res.msg_not_allowed_on
-import com.lumina.ui.res.msg_the_computer
+import com.lumina.ui.res.access_computer
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -70,7 +70,7 @@ internal class SessionAccessAsk(
             if (!ownsRequest()) return@intent
             val address = accessAddress ?: return@intent
             val hostName: UiText = state.connection.hostDisplayName.takeIf { it.isNotBlank() }?.let(::verbatim)
-                ?: uiText(Res.string.msg_the_computer)
+                ?: uiText(Res.string.access_computer)
             reduce {
                 state.copy(
                     connection = state.connection.copy(

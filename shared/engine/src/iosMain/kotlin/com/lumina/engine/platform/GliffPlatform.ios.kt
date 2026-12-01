@@ -60,6 +60,7 @@ actual object GliffPlatform {
                 profile.hostKeyFingerprint,
                 checkedGliffDimension(width),
                 checkedGliffDimension(height),
+                profile.softwareCapture,
                 error,
             )
         }

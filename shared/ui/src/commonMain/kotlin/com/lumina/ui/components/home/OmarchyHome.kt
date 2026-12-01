@@ -1,5 +1,7 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,7 +9,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -54,7 +55,7 @@ import com.lumina.ui.viewmodel.isTailnetCandidate
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-internal val HomeGroupShape = RoundedCornerShape(4.dp)
+internal val HomeGroupShape = LuminaCorners.Pane
 
 /** Where a row sits in the one rounded computer group. */
 internal enum class ComputerGroupRowPosition { ONLY, FIRST, MIDDLE, LAST }
@@ -77,9 +78,9 @@ internal fun Modifier.computerGroupRow(position: ComputerGroupRowPosition): Modi
     val colors = MaterialTheme.colorScheme
     val fill = when (position) {
         ComputerGroupRowPosition.ONLY -> HomeGroupShape
-        ComputerGroupRowPosition.FIRST -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
-        ComputerGroupRowPosition.LAST -> RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)
-        ComputerGroupRowPosition.MIDDLE -> RoundedCornerShape(0.dp)
+        ComputerGroupRowPosition.FIRST -> LuminaCorners.PaneTop
+        ComputerGroupRowPosition.LAST -> LuminaCorners.PaneBottom
+        ComputerGroupRowPosition.MIDDLE -> LuminaCorners.None
     }
     return clip(fill)
         // Same tint as a half-transparent surface, but opaque: the backdrop's pixels
@@ -92,6 +93,9 @@ internal fun Modifier.computerGroupRow(position: ComputerGroupRowPosition): Modi
 
 private val GroupOutlineWidth = 1.dp
 private val GroupCornerRadius = 4.dp
+
+/** Row start padding (16) + icon (20) + gap (14): where [ComputerConnectionRow]'s text begins. */
+private val GroupDividerInset = 50.dp
 
 private fun DrawScope.drawComputerGroupChrome(position: ComputerGroupRowPosition, outline: Color, divider: Color) {
     val stroke = GroupOutlineWidth.toPx()
@@ -109,21 +113,23 @@ private fun DrawScope.drawComputerGroupChrome(position: ComputerGroupRowPosition
         path.lineTo(right - radius, top)
         path.quadraticTo(right, top, right, top + radius)
     }
-    path.moveTo(right, if (roundTop) top + radius else top)
-    path.lineTo(right, if (roundBottom) bottom - radius else bottom)
+    // Square ends run to the row's edge so the outline meets the next row with no gap.
+    path.moveTo(right, if (roundTop) top + radius else 0f)
+    path.lineTo(right, if (roundBottom) bottom - radius else size.height)
     if (roundBottom) {
         path.quadraticTo(right, bottom, right - radius, bottom)
         path.lineTo(left + radius, bottom)
         path.quadraticTo(left, bottom, left, bottom - radius)
     }
-    path.moveTo(left, if (roundBottom) bottom - radius else bottom)
-    path.lineTo(left, if (roundTop) top + radius else top)
+    path.moveTo(left, if (roundBottom) bottom - radius else size.height)
+    path.lineTo(left, if (roundTop) top + radius else 0f)
     if (roundTop) {
         path.quadraticTo(left, top, left + radius, top)
     }
     drawPath(path, outline, style = Stroke(width = stroke))
+    // Inset under the text, not edge to edge: the rows read as one card, not a stack of cards.
     if (position == ComputerGroupRowPosition.FIRST || position == ComputerGroupRowPosition.MIDDLE) {
-        drawLine(divider, Offset(left, bottom), Offset(right, bottom), strokeWidth = stroke)
+        drawLine(divider, Offset(GroupDividerInset.toPx(), bottom), Offset(right, bottom), strokeWidth = stroke)
     }
 }
 
@@ -248,12 +254,7 @@ internal fun OmarchyHome(
                 ) {
                     Text(
                         stringResource(Res.string.ux_computers),
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = if (desktopLayout) 32.sp else 26.sp,
-                            lineHeight = if (desktopLayout) 38.sp else 32.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = if (desktopLayout) (-0.9).sp else (-0.6).sp,
-                        ),
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = if (desktopLayout) (-0.9).sp else (-0.6).sp),
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                     )
@@ -263,7 +264,7 @@ internal fun OmarchyHome(
                             Icon(
                                 OmarchyHomeIcons.Search,
                                 contentDescription = stringResource(Res.string.home_search_computers),
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(LuminaIconSize.Medium),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -272,7 +273,7 @@ internal fun OmarchyHome(
                     if (addPlacement == HomeAddPlacement.Heading) {
                         AddComputerButton(
                             onAdd,
-                            label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add),
+                            label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.add),
                         )
                     }
                 }
@@ -368,7 +369,7 @@ private fun LuminaHostRow(
             }
             if (onSetTransport != null) {
                 ComputerMenuItem(
-                    stringResource(Res.string.ux_connection_method),
+                    stringResource(Res.string.ui_connection_6512ee),
                     OmarchyHomeIcons.Route,
                     trailing = transport.userLabel(),
                 ) { choosingRoute = !choosingRoute }
@@ -407,7 +408,7 @@ internal fun FloatingAddComputerButton(onAdd: () -> Unit, modifier: Modifier = M
             PaddingValues(16.dp)
         },
     ) {
-        Icon(OmarchyHomeIcons.Add, null, Modifier.size(20.dp))
+        Icon(OmarchyHomeIcons.Add, null, Modifier.size(LuminaIconSize.Medium))
         // Folds to its icon while a list moves under it, as Material's extended FAB does.
         androidx.compose.animation.AnimatedVisibility(
             visible = expanded,
@@ -418,11 +419,7 @@ internal fun FloatingAddComputerButton(onAdd: () -> Unit, modifier: Modifier = M
                 Spacer(Modifier.width(10.dp))
                 Text(
                     label,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.sp,
-                    ),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                     maxLines = 1,
                 )
             }
@@ -439,11 +436,11 @@ internal fun AddComputerButton(onAdd: () -> Unit, label: String, modifier: Modif
         modifier = modifier.heightIn(min = 44.dp),
         contentPadding = PaddingValues(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
     ) {
-        Icon(OmarchyHomeIcons.Add, null, Modifier.size(16.dp))
+        Icon(OmarchyHomeIcons.Add, null, Modifier.size(LuminaIconSize.Small))
         Spacer(Modifier.width(8.dp))
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
         )
     }
 }
@@ -473,19 +470,14 @@ private fun LookingHome(onAdd: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         Text(
-            stringResource(Res.string.ui_looking_for_computers_992004),
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = 26.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.6).sp,
-            ),
+            stringResource(Res.string.nearby_searching_title),
+            style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             stringResource(Res.string.ui_on_this_network_and_your_tailnet_they_show_up_d3ded9),
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
@@ -493,7 +485,7 @@ private fun LookingHome(onAdd: () -> Unit) {
         OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 44.dp)) {
             Text(
                 stringResource(Res.string.ui_add_one_by_address_or_id_df7951),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.labelLarge,
             )
         }
     }
@@ -513,23 +505,18 @@ private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, HomeGroupShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(OmarchyHomeIcons.Computer, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(OmarchyHomeIcons.Computer, null, Modifier.size(LuminaIconSize.Hero), tint = MaterialTheme.colorScheme.primary)
         }
         Spacer(Modifier.height(24.dp))
         Text(
             stringResource(Res.string.ux_home_empty_title),
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontSize = 26.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.6).sp,
-            ),
+            style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             stringResource(Res.string.ux_home_empty_subtitle),
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
@@ -540,7 +527,7 @@ private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
             OmarchyTextButton(onClick = onEnterId, modifier = Modifier.heightIn(min = 44.dp)) {
                 Text(
                     stringResource(Res.string.ui_have_a_lumina_id_type_it_in_52e6e3),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.labelLarge,
                 )
             }
         }
@@ -553,11 +540,11 @@ internal fun homeConnectionPathLabel(host: RemoteHost, available: Boolean = fals
         host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.ux_path_nearby
         // Presence, not a route: the device was seen in the tailnet, and Lumina
         // was never verified there.
-        isTailnetCandidate(host) -> Res.string.ux_path_tailnet_candidate
+        isTailnetCandidate(host) -> Res.string.msg_on_your_tailnet
         host.path == ConnectivityPath.TAILSCALE -> Res.string.ux_path_tailscale
         host.path == ConnectivityPath.WIREGUARD -> Res.string.ux_path_private
         host.path == ConnectivityPath.RELAY -> Res.string.ux_path_internet
-        host.path == ConnectivityPath.DIRECT_P2P -> Res.string.ux_path_direct
+        host.path == ConnectivityPath.DIRECT_P2P -> Res.string.settings_quic
         // Beside a green dot, "Saved address" reads as a state; say what the dot means.
         available -> Res.string.ux_status_online
         else -> Res.string.ux_path_saved

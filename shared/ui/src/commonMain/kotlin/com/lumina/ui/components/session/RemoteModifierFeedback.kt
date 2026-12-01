@@ -1,8 +1,8 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,7 +35,7 @@ internal fun RemoteModifierBadge(modifiers: Set<RemoteModifier>, modifier: Modif
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = scheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {

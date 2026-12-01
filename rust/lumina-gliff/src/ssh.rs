@@ -28,6 +28,15 @@ pub struct Config<'a> {
     pub password: &'a str,
     pub host_key_sha256: [u8; 32],
     pub host_key_algorithm: HostKeyAlgorithm,
+    pub software_capture: bool,
+}
+
+fn server_command(software_capture: bool) -> &'static str {
+    if software_capture {
+        "gliff-server --stdio --capture shm --video cpu"
+    } else {
+        "gliff-server --stdio"
+    }
 }
 
 /// The key type belongs with its fingerprint: SSH may otherwise negotiate a
@@ -140,7 +149,7 @@ impl Channel {
         // The binary protocol is stdout; server diagnostics must neither
         // corrupt it nor fill an unread SSH stderr window.
         channel.handle_extended_data(ssh2::ExtendedData::Ignore)?;
-        channel.exec("gliff-server --stdio")?;
+        channel.exec(server_command(config.software_capture))?;
         Ok(Self { channel, session })
     }
 
@@ -168,6 +177,15 @@ impl Write for Channel {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn server_command_selects_opt_in_software_capture() {
+        assert_eq!(server_command(false), "gliff-server --stdio");
+        assert_eq!(
+            server_command(true),
+            "gliff-server --stdio --capture shm --video cpu"
+        );
+    }
 
     #[test]
     fn host_key_algorithm_preferences_match_openssh_names() {
@@ -219,6 +237,7 @@ mod tests {
             password: secret,
             host_key_sha256: [0xAB; 32],
             host_key_algorithm: HostKeyAlgorithm::Ed25519,
+            software_capture: false,
         })
         .err()
         .expect("refused port must fail");
@@ -249,6 +268,7 @@ mod tests {
             password: secret,
             host_key_sha256: [0x11; 32],
             host_key_algorithm: HostKeyAlgorithm::Ed25519,
+            software_capture: false,
         })
         .err()
         .expect("non-SSH banner must fail handshake");

@@ -1,5 +1,7 @@
 package com.lumina.ui.components.settings
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -26,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -76,7 +77,7 @@ import org.jetbrains.compose.resources.stringResource
 // section, rows separated by hairlines. Rows inside a [SettingsGroup] are borderless;
 // a row used on its own draws the group chrome itself, so it never looks unfinished.
 
-private val SettingsShape = RoundedCornerShape(4.dp)
+private val SettingsShape = LuminaCorners.Pane
 private val LocalInSettingsGroup = staticCompositionLocalOf { false }
 
 /** Kept for call sites that still pass a position; groups now draw their own separators. */
@@ -139,18 +140,13 @@ internal fun SettingsSectionHeader(title: String, subtitle: String?, modifier: M
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.sp,
-            ),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (subtitle != null) {
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -174,18 +170,13 @@ internal fun SettingsRowText(title: String, description: String?, modifier: Modi
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             title,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.sp,
-            ),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
         )
         if (!description.isNullOrBlank()) {
             Text(
                 description,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
             )
         }
@@ -210,7 +201,7 @@ internal fun SettingsInfoRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
+        Icon(icon, null, Modifier.size(LuminaIconSize.Medium), tint = iconTint)
         SettingsRowText(title, description, Modifier.weight(1f))
     }
 }
@@ -233,15 +224,15 @@ internal fun SettingsActionRow(
     ) {
         SettingsRowText(title, description, Modifier.weight(1f), enabled)
         if (actionLabel == null) {
-            Icon(OmarchyHomeIcons.Forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text(
                 text = actionLabel,
                 modifier = Modifier
                     .clip(SettingsShape)
                     .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 0.8f else 0.3f), SettingsShape)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
                 color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             )
         }
@@ -331,12 +322,12 @@ internal fun LuminaSwitch(checked: Boolean, enabled: Boolean = true, modifier: M
     Box(
         modifier
             .size(width = 38.dp, height = 20.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(LuminaCorners.Control)
             .background(track)
-            .border(1.dp, if (checked && enabled) Color.Transparent else colors.outline.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
-            .padding(3.dp),
+            .border(1.dp, if (checked && enabled) Color.Transparent else colors.outline.copy(alpha = 0.5f), LuminaCorners.Control)
+            .padding(4.dp),
     ) {
-        Box(Modifier.offset(x = knobOffset).size(14.dp).clip(RoundedCornerShape(2.dp)).background(knob))
+        Box(Modifier.offset(x = knobOffset).size(14.dp).clip(LuminaCorners.Control).background(knob))
     }
 }
 
@@ -391,7 +382,7 @@ internal fun <T> ConnectedChoiceRow(
 }
 
 @Composable
-private fun settingsChoiceTextStyle() = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp)
+private fun settingsChoiceTextStyle() = MaterialTheme.typography.labelLarge
 
 @Composable
 private fun settingsChoiceMinimumWidth(labels: List<String>): Dp {
@@ -495,13 +486,13 @@ internal fun SettingsDisclosure(label: String, expanded: Boolean, onToggle: () -
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
         Icon(
             OmarchyHomeIcons.ChevronDown,
             null,
-            Modifier.size(14.dp).graphicsLayer { rotationZ = rotation },
+            Modifier.size(LuminaIconSize.Small).graphicsLayer { rotationZ = rotation },
             tint = MaterialTheme.colorScheme.primary,
         )
     }
@@ -538,12 +529,7 @@ internal fun SettingsInputRow(
             } else {
                 androidx.compose.ui.text.input.VisualTransformation.None
             },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.sp,
-                letterSpacing = 0.sp,
-                color = colors.onSurface,
-                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-            ),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
             cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.primary),
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSubmit?.invoke() }),
@@ -552,7 +538,7 @@ internal fun SettingsInputRow(
                 .semantics { contentDescription = label },
             decorationBox = { inner ->
                 Box(
-                    Modifier.clip(RoundedCornerShape(3.dp))
+                    Modifier.clip(LuminaCorners.Control)
                         .background(colors.onSurface.copy(alpha = if (focused) 0.07f else 0.045f))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart,
@@ -560,11 +546,7 @@ internal fun SettingsInputRow(
                     if (value.isEmpty()) {
                         Text(
                             placeholder,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.sp,
-                                letterSpacing = 0.sp,
-                                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-                            ),
+                            style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant.copy(alpha = 0.6f),
                             maxLines = 1,
                         )
@@ -616,7 +598,7 @@ internal fun SettingsInputRow(
                 Text(
                     error,
                     Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.error,
                 )
             }
@@ -630,8 +612,8 @@ internal fun SettingsRowAction(label: String, onClick: () -> Unit, destructive: 
     Text(
         label,
         Modifier.clip(SettingsShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 9.dp),
-        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelLarge,
         color = when {
             !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
             destructive -> MaterialTheme.colorScheme.error
@@ -663,7 +645,7 @@ internal fun <T> SettingsDropdown(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     selectedLabel,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Icon(
@@ -676,14 +658,14 @@ internal fun <T> SettingsDropdown(
                 options.forEach { (value, optionLabel) ->
                     OmarchyDropdownMenuItem(
                         text = {
-                            Text(optionLabel, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+                            Text(optionLabel, style = MaterialTheme.typography.bodyMedium)
                         },
                         trailingIcon = if (value == selected) {
                             {
                                 Icon(
                                     com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                                     null,
-                                    Modifier.size(16.dp),
+                                    Modifier.size(LuminaIconSize.Small),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }

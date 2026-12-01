@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,7 +14,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -63,7 +64,7 @@ internal fun LiteralInputInterruptionLine(
     // the line from composition, so the next notice starts closed.
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = colors.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = modifier.padding(8.dp).widthIn(max = 440.dp),
@@ -96,7 +97,7 @@ internal fun LiteralInputInterruptionLine(
                     interruption.details.asReversed().forEach { detail ->
                         Text(
                             detail.asString(),
-                            Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -133,13 +134,13 @@ internal fun FineControlDockButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = if (compact) 56.dp else 48.dp),
-        shape = RoundedCornerShape(3.dp),
+        shape = LuminaCorners.Control,
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
     ) {
         if (compact) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(icon, null, Modifier.size(18.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(icon, null, Modifier.size(LuminaIconSize.Medium))
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
@@ -148,8 +149,8 @@ internal fun FineControlDockButton(
                 )
             }
         } else {
-            Icon(icon, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(7.dp))
+            Icon(icon, null, Modifier.size(LuminaIconSize.Medium))
+            Spacer(Modifier.width(8.dp))
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
@@ -196,12 +197,12 @@ internal fun BoxScope.LiftHint(visible: Boolean, lifting: Boolean) {
     ) {
         Surface(
             onClick = ::dismiss,
-            shape = RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         ) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(18.dp))
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(LuminaIconSize.Medium))
                 Text(
                     stringResource(Res.string.ui_touch_and_hold_a_window_to_pick_it_up_drop_it_2e89d4),
                     Modifier.padding(start = 10.dp),
@@ -218,7 +219,7 @@ internal fun ThumbButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = colors.surfaceContainerHigh.copy(alpha = 0.94f),
         // Unavailable (view only, no input) reads as such, not as a key that silently does nothing.
         contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
@@ -227,7 +228,7 @@ internal fun ThumbButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
         modifier = Modifier.size(56.dp).semantics { contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(24.dp))
+            Icon(icon, null, Modifier.size(LuminaIconSize.Large))
         }
     }
 }
@@ -258,7 +259,7 @@ internal fun CompanionRemoteDock(
     onHideControls: () -> Unit,
 ) {
     val l10nWindows = stringResource(Res.string.session_windows)
-    val l10nKeyboard = stringResource(Res.string.session_keyboard)
+    val l10nKeyboard = stringResource(Res.string.common_keyboard)
     val l10nHide = stringResource(Res.string.session_hide)
     val colors = MaterialTheme.colorScheme
     val localizedWindows = stringResource(Res.string.ux_windows)

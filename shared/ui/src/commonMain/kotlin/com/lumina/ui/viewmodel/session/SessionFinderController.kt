@@ -20,6 +20,7 @@ import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.supportsRemoteFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import org.orbitmvi.orbit.OrbitContainerHost
@@ -59,6 +60,7 @@ class SessionFinderController(
         val listing = current.transfers.finderListing ?: return null
         if (!current.transfers.finderVisible ||
             current.transfers.finderLoading ||
+            !current.connection.supportsRemoteFiles(current.transfers) ||
             !current.input.permissions.allowsFileTransfer() ||
             listing.error != null ||
             listing.folderTransfer?.let { it.version == 1 && it.upload } != true ||
@@ -150,7 +152,7 @@ class SessionFinderController(
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
     fun openRemoteFinder() = host.intent {
-        if (state.connection.isGliffSession) return@intent
+        if (!state.connection.supportsRemoteFiles(state.transfers)) return@intent
         interactionLogger.action("screen.session", "finder.open")
         reduce {
             state.copy(
@@ -227,6 +229,7 @@ class SessionFinderController(
         val listing = current.transfers.finderListing ?: return null
         if (!current.transfers.finderVisible ||
             current.transfers.finderLoading ||
+            !current.connection.supportsRemoteFiles(current.transfers) ||
             !current.input.permissions.allowsFileTransfer() ||
             listing.error != null ||
             listing.currentPath.isBlank()
@@ -302,7 +305,7 @@ class SessionFinderController(
     }
 
     private suspend fun Syntax<SessionUiState, SessionSideEffect>.loadRemoteFinderPath(path: String) {
-        if (state.connection.isGliffSession) return
+        if (!state.connection.supportsRemoteFiles(state.transfers)) return
         val generation = ++requestGeneration
         val engine = engineProvider()
         val hostId = state.connection.hostId

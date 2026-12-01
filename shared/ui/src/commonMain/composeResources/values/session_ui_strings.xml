@@ -13,37 +13,29 @@
     <string name="sui_perf_place_bottom_left">Bottom left</string>
     <string name="sui_perf_place_bottom">Bottom</string>
     <string name="sui_perf_place_bottom_right">Bottom right</string>
-    <string name="sui_perf_value_ms">%1$s ms</string>
     <!-- SessionDeckPolicy / NativeDeckVideo / CompanionMenu -->
     <string name="sui_deck_view_only_actions_disabled">View-only mode. Desktop actions are disabled.</string>
     <string name="sui_deck_could_not_update_controls">Couldn’t update desktop controls. Try again.</string>
     <string name="sui_connecting_to_your_computer">Connecting to your computer…</string>
     <string name="sui_deck_controls_not_supported">Desktop controls aren’t supported on this computer.</string>
-    <string name="sui_substate_video_interrupted">Video interrupted</string>
     <string name="sui_substate_video_off">Video off</string>
     <string name="sui_substate_video_unavailable">Video unavailable</string>
     <string name="sui_substate_stream_stopped">Stream stopped</string>
-    <string name="sui_substate_connection_interrupted">Connection interrupted</string>
     <string name="sui_substate_pairing_required">Pairing required to continue</string>
     <string name="sui_substate_ready_to_connect">Ready to connect</string>
-    <string name="sui_native_video_updating">Updating video…</string>
     <string name="sui_native_video_turned_off">Video is turned off</string>
-    <string name="sui_native_video_connecting">Connecting video…</string>
     <string name="sui_back_to_folder">Back to %1$s</string>
     <!-- SessionVideoCanvas -->
     <string name="sui_video_state_disconnected">Unavailable: Session is disconnected.</string>
     <string name="sui_video_state_connecting">Connecting to the remote desktop.</string>
     <string name="sui_video_state_reconnecting">Reconnecting to the remote desktop.</string>
-    <string name="sui_video_state_error">Unavailable: The remote desktop connection has an error.</string>
+    <string name="sui_video_state_error">The connection to the computer has an error.</string>
     <string name="sui_video_state_waiting_first_frame">Connected; waiting for the first video frame.</string>
     <string name="sui_video_state_view_only">View-only remote desktop. Remote input is disabled.</string>
     <string name="sui_video_state_direct_touch">Interactive remote desktop. Direct touch input is enabled.</string>
     <string name="sui_video_state_trackpad">Interactive remote desktop. Trackpad input is enabled.</string>
     <!-- SessionQualityBar -->
     <string name="sui_quality_preset_auto">Auto</string>
-    <string name="sui_quality_preset_quality">Quality</string>
-    <string name="sui_quality_preset_balanced">Balanced</string>
-    <string name="sui_quality_preset_data_saver">Data Saver</string>
     <string name="sui_quality_level_excellent">Excellent</string>
     <string name="sui_quality_level_good">Good</string>
     <string name="sui_quality_level_fair">Fair</string>
@@ -57,8 +49,8 @@
     </plurals>
     <!-- SessionOverlays / LuminaSessionFloatingToolbar -->
     <string name="sui_dev_frames_line">Frames · %1$s delivered · %2$s decoded · %3$s presented</string>
-    <string name="sui_pointer_trackpad">Trackpad</string>
-    <string name="sui_pointer_tap_to_click">Tap to click</string>
+    <string name="sui_pointer_mode">Pointer mode</string>
+    <string name="sui_pointer_tap_to_click">Direct touch</string>
     <string name="sui_tool_group_input">Input</string>
     <string name="sui_tool_group_screen">Screen</string>
     <string name="sui_tool_group_files">Files and sharing</string>
@@ -67,9 +59,6 @@
     <string name="sui_paste">Paste</string>
     <string name="sui_type">Type</string>
     <!-- File sizes, finder, display picker -->
-    <string name="sui_size_mb">%1$s MB</string>
-    <string name="sui_size_kb">%1$s KB</string>
-    <string name="sui_size_bytes">%1$s B</string>
     <string name="sui_empty_file">Empty file</string>
     <string name="sui_name_detail">%1$s, %2$s</string>
     <string name="sui_display_size">%1$s × %2$s</string>
@@ -83,14 +72,11 @@
     <!-- CompanionCommandPalette -->
     <string name="sui_palette_kind_window">Window</string>
     <string name="sui_palette_kind_workspace">Workspace</string>
-    <string name="sui_palette_kind_action">Action</string>
-    <string name="sui_palette_kind_shortcut">Shortcut</string>
     <string name="sui_palette_kind_keys">Keys</string>
     <string name="sui_palette_screen_off_detail">Remove the screen made for this device</string>
     <string name="sui_palette_screen_on_title">Make a screen for this device</string>
     <string name="sui_palette_screen_on_detail">A %1$s screen on the computer</string>
     <string name="sui_workspace_named">Workspace %1$s · %2$s</string>
-    <string name="sui_palette_workspace_empty">Empty</string>
     <plurals name="sui_palette_window_count">
         <item quantity="one">%1$s window</item>
         <item quantity="other">%1$s windows</item>
@@ -98,6 +84,7 @@
     <!-- RemoteSpecialKeys (key cap labels; codes sent to the remote stay in code) -->
     <string name="sui_key_esc">Esc</string>
     <string name="sui_key_tab">Tab</string>
+    <string name="sui_key_enter">Enter</string>
     <string name="sui_key_space">Space</string>
     <string name="sui_key_ctrl">Ctrl</string>
     <string name="sui_key_super">Super</string>
@@ -108,16 +95,12 @@
     <string name="sui_key_volume_down">Vol −</string>
     <string name="sui_key_volume_up">Vol +</string>
     <string name="sui_key_mute">Mute</string>
-    <string name="sui_key_media_play">Play</string>
-    <string name="sui_key_media_pause">Pause</string>
     <string name="sui_key_media_prev">Prev</string>
     <string name="sui_key_media_next">Next</string>
     <!-- HyprlandKeys (readable names for host bindings; xkb names stay as wire values) -->
     <string name="sui_hypr_key_enter">Enter</string>
     <string name="sui_hypr_key_volume_up">Volume up</string>
     <string name="sui_hypr_key_volume_down">Volume down</string>
-    <string name="sui_hypr_key_mute">Mute</string>
-    <string name="sui_hypr_key_play">Play</string>
     <string name="sui_hypr_key_next_track">Next track</string>
     <string name="sui_hypr_key_previous_track">Previous track</string>
     <string name="sui_hypr_key_print_screen">Print Screen</string>
@@ -158,17 +141,17 @@
     <string name="sui_arrange_reorder_other_workspace">Tile reorder only targets another window in the current workspace.</string>
     <string name="sui_arrange_reorder_committed_before">Release committed: place %1$s before %2$s.</string>
     <string name="sui_arrange_reorder_committed_after">Release committed: place %1$s after %2$s.</string>
-    <string name="sui_arrange_resize_cancelled_outside">Resize cancelled; release on the resize handle to commit.</string>
+    <string name="sui_arrange_resize_cancelled_outside">Resize cancelled. Release inside the layout to apply it.</string>
     <string name="sui_arrange_resize_needs_window">Resize needs the current window identity.</string>
-    <string name="sui_arrange_resize_no_geometry">Resize is unavailable until this host reports window geometry.</string>
+    <string name="sui_arrange_resize_no_geometry">Resize will be ready once the computer reports its window sizes.</string>
     <string name="sui_arrange_resize_cancelled_unchanged">Resize cancelled; release after changing the tile size.</string>
     <string name="sui_arrange_resize_committed">Release committed: resize %1$s.</string>
     <string name="sui_arrange_fullscreen_cancelled">Fullscreen cancelled; release the window in the center target.</string>
     <string name="sui_arrange_fullscreen_needs_window">Fullscreen needs a current window in the active workspace.</string>
     <string name="sui_arrange_fullscreen_committed">Release committed: fullscreen %1$s.</string>
     <string name="sui_arrange_controls_disabled">Desktop arrangement is unavailable in view-only or disconnected mode.</string>
-    <string name="sui_arrange_no_resize_dispatcher">This host has no validated Hyprland resize dispatcher; no keyboard chord was guessed.</string>
-    <string name="sui_arrange_no_tile_reorder_dispatcher">This host has no validated Hyprland tile reorder dispatcher; no keyboard chord was guessed.</string>
+    <string name="sui_arrange_no_resize_dispatcher">Can’t resize windows on this computer. Update Lumina on it to turn this on.</string>
+    <string name="sui_arrange_no_tile_reorder_dispatcher">Can’t reorder tiles on this computer. Update Lumina on it to turn this on.</string>
     <string name="sui_arrange_fullscreen_toggle_committed">Fullscreen toggle committed for %1$s.</string>
     <string name="sui_arrange_float_toggle_committed">Float/tile toggle committed for %1$s.</string>
     <string name="sui_resize_wider">Wider</string>
@@ -176,7 +159,6 @@
     <string name="sui_resize_taller">Taller</string>
     <string name="sui_resize_shorter">Shorter</string>
     <!-- CompanionLiveRemote / CompanionLiveRemoteParts -->
-    <string name="sui_your_computer">your computer</string>
     <string name="sui_sunshine_pin_where_host">On %1$s, open Sunshine’s page and enter this PIN under PIN:</string>
     <string name="sui_sunshine_pin_where">On that computer, open Sunshine’s page and enter this PIN under PIN:</string>
     <string name="sui_video_off_body_companion">You can still switch windows, use desktop actions, and type.</string>
@@ -203,4 +185,7 @@
     <string name="sui_app_terminal">Terminal</string>
     <!-- SessionDeckHeader -->
     <string name="sui_notifications_count">Notifications · %1$s</string>
+    <string name="sui_show_screen_sizes">Show screen sizes</string>
+    <string name="sui_start_recording">Start recording</string>
+    <string name="sui_stop_recording">Stop recording</string>
 </resources>

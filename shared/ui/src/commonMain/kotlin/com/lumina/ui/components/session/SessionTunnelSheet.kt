@@ -42,7 +42,7 @@ internal fun SessionTunnelSheet(
 ) {
     if (!visible) return
     var port by remember { mutableStateOf("") }
-    LuminaConnectionDialog(title = stringResource(Res.string.session_tunnels), onDismiss = onDismiss) {
+    LuminaConnectionDialog(title = stringResource(Res.string.common_tunnels), onDismiss = onDismiss) {
         Column(
             modifier = Modifier.fillMaxWidth(),
         ) {

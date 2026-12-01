@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -267,7 +268,7 @@ internal fun CompanionMenu(
                                     },
                                     contentDescription = null,
                                     tint = accent,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(LuminaIconSize.Medium),
                                 )
                             }
                         }
@@ -275,7 +276,6 @@ internal fun CompanionMenu(
                             Text(
                                 displayLabel,
                                 style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                                 ),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,

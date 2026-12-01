@@ -18,7 +18,7 @@ import com.lumina.ui.res.msg_finishing
 import com.lumina.ui.res.received_files_load_failed
 import com.lumina.ui.res.received_files_loading
 import com.lumina.ui.res.session_save_file
-import com.lumina.ui.res.session_try_again_2
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.ui_no_received_files_260dc5
 import com.lumina.ui.res.ui_received_files_0d5314
 import com.lumina.ui.res.ui_remove_from_history_5c3f6c
@@ -43,7 +43,7 @@ class ReceivedFilesHistoryRecoveryDialogTest {
         ).use { fixture ->
             assertTrue(fixture.hasText(l10n(Res.string.received_files_load_failed)))
             assertFalse(fixture.hasText(l10n(Res.string.ui_no_received_files_260dc5)))
-            fixture.tap(fixture.button(l10n(Res.string.session_try_again_2)))
+            fixture.tap(fixture.button(l10n(Res.string.ux_try_again)))
             assertEquals(listOf("recover"), fixture.actions)
             fixture.update(ReceivedCatalogRecovery(loading = true))
             assertTrue(fixture.hasText(l10n(Res.string.received_files_loading)))
@@ -57,8 +57,8 @@ class ReceivedFilesHistoryRecoveryDialogTest {
         Fixture(ReceivedCatalogRecovery(loading = false, pendingCount = 1, retryableCount = 1)).use { fixture ->
             assertTrue(fixture.hasText(l10n(Res.string.ui_some_downloads_didn_t_finish_8084f8)))
             assertFalse(fixture.hasText(l10n(Res.string.msg_finishing, "1 downloads")))
-            fixture.assertVisibleTarget(fixture.button(l10n(Res.string.session_try_again_2)))
-            fixture.tap(fixture.button(l10n(Res.string.session_try_again_2)))
+            fixture.assertVisibleTarget(fixture.button(l10n(Res.string.ux_try_again)))
+            fixture.tap(fixture.button(l10n(Res.string.ux_try_again)))
             assertEquals(listOf("retry-finishing"), fixture.actions)
             fixture.update(ReceivedCatalogRecovery(loading = false, pendingCount = 1, retryableCount = 0))
             assertTrue(fixture.hasText(l10n(Res.string.msg_finishing, "1 downloads")))
@@ -75,7 +75,7 @@ class ReceivedFilesHistoryRecoveryDialogTest {
             ReceivedCatalogRecovery(loading = false, pendingCount = 2, retryableCount = 2),
             listOf(ReceivedFileHistoryEntry("fresh-token", "", "Computer", "notes.txt", 3)),
         ).use { fixture ->
-            val retry = fixture.button(l10n(Res.string.session_try_again_2))
+            val retry = fixture.button(l10n(Res.string.ux_try_again))
             val save = fixture.button(l10n(Res.string.session_save_file))
             val remove = fixture.removeButton()
             listOf(retry, save, remove).forEach(fixture::assertVisibleTarget)

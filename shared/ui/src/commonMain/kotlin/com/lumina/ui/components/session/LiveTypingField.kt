@@ -1,8 +1,9 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +51,10 @@ internal fun LiveTypingField(
     modifier: Modifier = Modifier,
     showSoftwareKeyboard: Boolean = true,
     autoFocus: Boolean = true,
+    hint: String? = null,
+    onFocusChanged: (Boolean) -> Unit = {},
+    heldProvider: () -> Set<Int> = { held },
+    filled: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val localizedTypeOnTheComputer = stringResource(Res.string.ui_type_on_the_computer_1ebff1)
@@ -86,8 +91,12 @@ internal fun LiveTypingField(
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics(mergeDescendants = true) { contentDescription = localizedTypeOnTheComputer }
                 .focusRequester(focus)
-                .onFocusChanged { focused = it.isFocused }
-                .border(1.dp, if (focused && enabled) colors.primary else colors.outlineVariant, RoundedCornerShape(4.dp))
+                .onFocusChanged {
+                    focused = it.isFocused
+                    onFocusChanged(it.isFocused)
+                }
+                .then(if (filled) Modifier.background(colors.surfaceContainerHigh, LuminaCorners.Pane) else Modifier)
+                .border(1.dp, if (focused && enabled) colors.primary else colors.outlineVariant, LuminaCorners.Pane)
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .onPreviewKeyEvent { event ->
                     val code = sunshineVirtualKeyFor(event.key)
@@ -109,6 +118,18 @@ internal fun LiveTypingField(
                                 )
                     }
                     if (!enabled || field.composition != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val printable = event.remoteHardwarePrintable()
+                    val currentHeld = heldProvider()
+                    if (printable != null &&
+                        !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
+                        (currentHeld - TYPING_SHIFT).isEmpty()
+                    ) {
+                        val emission = typingCommit(printable, currentHeld)
+                        emission.events.chunked(32).forEach(onInput)
+                        onHeld(emission.modifiers)
+                        interceptedKeys.add(code)
+                        return@onPreviewKeyEvent true
+                    }
                     val physicalModifiers = buildSet {
                         if (event.isCtrlPressed) add(KEY_CTRL)
                         if (event.isAltPressed) add(KEY_ALT)
@@ -124,7 +145,7 @@ internal fun LiveTypingField(
                     ) {
                         return@onPreviewKeyEvent false
                     }
-                    onInput(streamKeyChord(code, physicalModifiers + held))
+                    onInput(streamKeyChord(code, physicalModifiers + currentHeld))
                     onHeld(emptySet())
                     interceptedKeys.add(code)
                     true
@@ -139,7 +160,7 @@ internal fun LiveTypingField(
                 Box {
                     if (field.text == TYPING_SENTINEL) {
                         Text(
-                            stringResource(Res.string.keyboard_live_hint),
+                            hint ?: stringResource(Res.string.keyboard_live_hint),
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.onSurfaceVariant,
                         )
@@ -167,3 +188,6 @@ private object LiveTypingVisualTransformation : VisualTransformation {
         )
     }
 }
+
+/** Hardware key text is platform-specific; software IME commits remain edit-based. */
+internal expect fun KeyEvent.remoteHardwarePrintable(): String?

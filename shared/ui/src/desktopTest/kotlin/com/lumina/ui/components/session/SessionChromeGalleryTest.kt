@@ -63,7 +63,7 @@ class SessionChromeGalleryTest {
                             LuminaSessionFloatingToolbar(
                                 onDisconnect = {}, onCycleDisplay = {}, onToggleViewport = {},
                                 onClipboard = {}, onRemoteFinder = {}, onFileTransfer = {}, onToggleCollab = {}, onToggleAudio = {},
-                                onToggleWatchOnly = {}, onTogglePointerMode = {}, pointerMode = RemotePointerMode.TRACKPAD,
+                                onToggleWatchOnly = {}, onSelectPointerMode = {}, pointerMode = RemotePointerMode.TRACKPAD,
                                 collaborationSupported = true, collaborationEnabled = false, audioSupported = true, audioEnabled = true,
                                 watchOnlyMode = false, viewportBarVisible = false, onToggleKeyboard = {},
                                 recordingSupported = true, onToggleRecording = {},
@@ -72,7 +72,7 @@ class SessionChromeGalleryTest {
                             )
                         }
                         SessionHeaderBar(
-                            title = "Studio", pathLabel = "On this network · 12 ms", connectionStatus = ConnectionStatus.CONNECTED,
+                            title = "Studio", connectionStatus = ConnectionStatus.CONNECTED,
                             onBack = {}, onToggleToolbar = {}, toolbarVisible = true, companionAvailable = true,
                             tools = if (desktop) ({ tools(SessionToolbarPlacement.Header, Modifier) }) else null,
                             modifier = Modifier.align(Alignment.TopCenter),

@@ -1,12 +1,12 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,15 +52,15 @@ import com.lumina.ui.res.session_diagnostic_frame_fresh
 import com.lumina.ui.res.session_diagnostic_frame_stale
 import com.lumina.ui.res.session_diagnostic_frame_unknown
 import com.lumina.ui.res.session_diagnostic_implementation_unknown
-import com.lumina.ui.res.session_diagnostic_label_codec
+import com.lumina.ui.res.settings_codec
 import com.lumina.ui.res.session_diagnostic_label_decoder
 import com.lumina.ui.res.session_diagnostic_label_encoder
-import com.lumina.ui.res.session_diagnostic_label_frame_age
+import com.lumina.ui.res.session_frame_age
 import com.lumina.ui.res.session_diagnostic_label_recovery
 import com.lumina.ui.res.session_diagnostic_label_remedy
 import com.lumina.ui.res.session_diagnostic_label_resolution
 import com.lumina.ui.res.session_diagnostic_label_route
-import com.lumina.ui.res.session_diagnostic_reconnect
+import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_diagnostic_recovery_none
 import com.lumina.ui.res.session_diagnostic_recovery_pairing
 import com.lumina.ui.res.session_diagnostic_recovery_permission
@@ -70,19 +70,16 @@ import com.lumina.ui.res.session_diagnostic_recovery_retry
 import com.lumina.ui.res.session_diagnostic_remedy_choose_codec
 import com.lumina.ui.res.session_diagnostic_remedy_grant_permission
 import com.lumina.ui.res.session_diagnostic_remedy_pairing
-import com.lumina.ui.res.session_diagnostic_remedy_reconnect
-import com.lumina.ui.res.session_diagnostic_remedy_retry
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.session_diagnostic_remedy_supported_platform
 import com.lumina.ui.res.session_diagnostic_remedy_update
 import com.lumina.ui.res.session_diagnostic_resolution
 import com.lumina.ui.res.session_diagnostic_resolution_unknown
-import com.lumina.ui.res.session_diagnostic_retry
 import com.lumina.ui.res.session_diagnostic_route_lan
 import com.lumina.ui.res.session_diagnostic_route_manual
-import com.lumina.ui.res.session_diagnostic_route_relay
-import com.lumina.ui.res.session_diagnostic_route_tailnet
+import com.lumina.ui.res.ui_connection_server_d15504
+import com.lumina.ui.res.ux_path_private
 import com.lumina.ui.res.session_diagnostic_route_unknown
-import com.lumina.ui.res.session_diagnostic_route_wireguard
 import com.lumina.ui.res.session_diagnostic_title
 import com.lumina.ui.res.session_playback_available
 import com.lumina.ui.res.session_recovered_parity_packets
@@ -186,7 +183,7 @@ internal fun SessionDiagnosticsPanel(
         modifier = modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(3.dp),
+        shape = LuminaCorners.Control,
         color = if (hasFailure) {
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f)
         } else {
@@ -217,7 +214,7 @@ internal fun SessionDiagnosticsPanel(
                 diagnosticRouteLabel(report.route.kind),
             )
             DiagnosticRow(
-                stringResource(Res.string.session_diagnostic_label_codec),
+                stringResource(Res.string.settings_codec),
                 diagnosticCodecLabel(report),
             )
             DiagnosticRow(
@@ -233,7 +230,7 @@ internal fun SessionDiagnosticsPanel(
                 diagnosticResolutionLabel(report),
             )
             DiagnosticRow(
-                stringResource(Res.string.session_diagnostic_label_frame_age),
+                stringResource(Res.string.session_frame_age),
                 diagnosticFrameLabel(report),
             )
             DiagnosticRow(
@@ -247,12 +244,12 @@ internal fun SessionDiagnosticsPanel(
             when (remedy) {
                 DiagnosticRemedy.RETRY -> onRetry?.let {
                     OmarchyButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Text(stringResource(Res.string.session_diagnostic_retry))
+                        Text(stringResource(Res.string.ux_try_again))
                     }
                 }
                 DiagnosticRemedy.RECONNECT -> onReconnect?.let {
                     OmarchyTextButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
-                        Text(stringResource(Res.string.session_diagnostic_reconnect))
+                        Text(stringResource(Res.string.session_reconnect))
                     }
                 }
                 else -> Unit
@@ -275,10 +272,10 @@ private fun diagnosticRouteLabel(kind: HostRouteKind): String = when (kind) {
     HostRouteKind.TAILNET_DIRECT,
     HostRouteKind.TAILNET_RELAYED,
     HostRouteKind.TAILNET_UNKNOWN,
-    -> stringResource(Res.string.session_diagnostic_route_tailnet)
-    HostRouteKind.PRODUCT_RELAY -> stringResource(Res.string.session_diagnostic_route_relay)
+    -> stringResource(Res.string.ux_path_private)
+    HostRouteKind.PRODUCT_RELAY -> stringResource(Res.string.ui_connection_server_d15504)
     HostRouteKind.MANUAL -> stringResource(Res.string.session_diagnostic_route_manual)
-    HostRouteKind.WIREGUARD -> stringResource(Res.string.session_diagnostic_route_wireguard)
+    HostRouteKind.WIREGUARD -> stringResource(Res.string.ux_path_private)
     HostRouteKind.UNKNOWN -> stringResource(Res.string.session_diagnostic_route_unknown)
 }
 
@@ -337,8 +334,8 @@ private fun diagnosticRecoveryLabel(state: DiagnosticRecoveryState): String = wh
 @Composable
 private fun diagnosticRemedyLabel(remedy: DiagnosticRemedy?): String = when (remedy) {
     null -> stringResource(Res.string.session_diagnostic_recovery_none)
-    DiagnosticRemedy.RETRY -> stringResource(Res.string.session_diagnostic_remedy_retry)
-    DiagnosticRemedy.RECONNECT -> stringResource(Res.string.session_diagnostic_remedy_reconnect)
+    DiagnosticRemedy.RETRY -> stringResource(Res.string.ux_try_again)
+    DiagnosticRemedy.RECONNECT -> stringResource(Res.string.session_reconnect)
     DiagnosticRemedy.REPAIR_PAIRING -> stringResource(Res.string.session_diagnostic_remedy_pairing)
     DiagnosticRemedy.GRANT_PERMISSION -> stringResource(Res.string.session_diagnostic_remedy_grant_permission)
     DiagnosticRemedy.CHOOSE_SUPPORTED_CODEC -> stringResource(Res.string.session_diagnostic_remedy_choose_codec)

@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,16 +72,12 @@ internal fun ComputerDetailsPane(
                         .border(1.dp, colors.primary.copy(alpha = 0.35f), HomeGroupShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(host.homeDeviceIcon(), null, Modifier.size(28.dp), tint = colors.primary)
+                    Icon(host.homeDeviceIcon(), null, Modifier.size(LuminaIconSize.Hero), tint = colors.primary)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         com.lumina.ui.text.computerDisplayName(host.displayName),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 26.sp,
-                            lineHeight = 32.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
+                        style = MaterialTheme.typography.headlineMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -98,13 +95,13 @@ internal fun ComputerDetailsPane(
             Spacer(Modifier.size(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OmarchyButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(OmarchyHomeIcons.Forward, null, Modifier.size(18.dp))
+                    Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Medium))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(Res.string.connect))
                 }
                 if (onOpenCompanion != null) {
                     OmarchyOutlinedButton(onClick = onOpenCompanion, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(OmarchyHomeIcons.Remote, null, Modifier.size(18.dp))
+                        Icon(OmarchyHomeIcons.Remote, null, Modifier.size(LuminaIconSize.Medium))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(Res.string.home_details_controls))
                     }
@@ -123,7 +120,7 @@ internal fun ComputerDetailsPane(
             val address = host.address?.let { "$it:${host.port}" }
             if (address != null) Fact(stringResource(Res.string.home_details_address), address)
             Fact(stringResource(Res.string.home_details_reached), homeConnectionPathLabel(host, available))
-            Fact(stringResource(Res.string.ux_connection_method), transport.userLabel())
+            Fact(stringResource(Res.string.ui_connection_6512ee), transport.userLabel())
             pairedSecurityCode(host.id)?.let { Fact(stringResource(Res.string.home_details_security_code), it, mono = true) }
             Fact(
                 stringResource(Res.string.home_details_last_connected),
@@ -156,7 +153,7 @@ internal fun ComputerDetailsPane(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Icon(other.homeDeviceIcon(), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                            Icon(other.homeDeviceIcon(), null, Modifier.size(LuminaIconSize.Medium), tint = colors.onSurfaceVariant)
                             Text(
                                 com.lumina.ui.text.computerDisplayName(other.displayName),
                                 Modifier.weight(1f),

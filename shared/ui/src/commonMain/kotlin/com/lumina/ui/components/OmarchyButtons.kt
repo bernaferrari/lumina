@@ -1,11 +1,11 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -25,7 +25,7 @@ fun OmarchyButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = LuminaCorners.Pane,
     colors: ButtonColors = ButtonDefaults.buttonColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
@@ -35,7 +35,7 @@ fun OmarchyButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.footerAction(),
         enabled = enabled,
         shape = shape,
         colors = colors,
@@ -52,7 +52,7 @@ fun OmarchyTextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = LuminaCorners.Pane,
     colors: ButtonColors = ButtonDefaults.textButtonColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
@@ -62,7 +62,7 @@ fun OmarchyTextButton(
 ) {
     TextButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.footerAction(),
         enabled = enabled,
         shape = shape,
         colors = colors,
@@ -79,7 +79,7 @@ fun OmarchyFilledTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = LuminaCorners.Pane,
     colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
@@ -89,7 +89,7 @@ fun OmarchyFilledTonalButton(
 ) {
     FilledTonalButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.footerAction(),
         enabled = enabled,
         shape = shape,
         colors = colors,
@@ -106,7 +106,7 @@ fun OmarchyOutlinedButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = LuminaCorners.Pane,
     colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
@@ -116,34 +116,7 @@ fun OmarchyOutlinedButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        shape = shape,
-        colors = colors,
-        elevation = elevation,
-        border = border,
-        contentPadding = contentPadding,
-        interactionSource = interactionSource,
-        content = content,
-    )
-}
-
-@Composable
-fun OmarchyElevatedButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    shape: Shape = RoundedCornerShape(4.dp),
-    colors: ButtonColors = ButtonDefaults.elevatedButtonColors(),
-    elevation: ButtonElevation? = null,
-    border: BorderStroke? = null,
-    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
-    interactionSource: MutableInteractionSource? = null,
-    content: @Composable RowScope.() -> Unit,
-) {
-    ElevatedButton(
-        onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.footerAction(),
         enabled = enabled,
         shape = shape,
         colors = colors,
@@ -160,3 +133,6 @@ fun OmarchyElevatedButton(
  * Cancel beside it line up, and a phone's thumb gets a full 48dp target.
  */
 fun Modifier.modalAction(): Modifier = heightIn(min = 48.dp)
+
+@Composable
+private fun Modifier.footerAction(): Modifier = if (LocalModalFooter.current) modalAction() else this

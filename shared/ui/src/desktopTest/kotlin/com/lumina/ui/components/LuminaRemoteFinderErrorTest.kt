@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.common_couldn_t_open_folder
-import com.lumina.ui.res.ui_dismiss_48845b
-import com.lumina.ui.res.ui_remote_files_86ff18
+import com.lumina.ui.res.dismiss
+import com.lumina.ui.res.common_remote_files
 import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
@@ -71,10 +71,10 @@ class LuminaRemoteFinderErrorTest {
             it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
         }
         fun bounds() = mapOf(
-            "panel_title" to text(l10n(Res.string.ui_remote_files_86ff18)).boundsInRoot,
+            "panel_title" to text(l10n(Res.string.common_remote_files)).boundsInRoot,
             "error_title" to text(l10n(Res.string.common_couldn_t_open_folder)).boundsInRoot,
             "retry" to button(l10n(Res.string.ux_try_again)).boundsInRoot,
-            "dismiss" to button(l10n(Res.string.ui_dismiss_48845b)).boundsInRoot,
+            "dismiss" to button(l10n(Res.string.dismiss)).boundsInRoot,
         )
         fun tap(node: SemanticsNode) {
             val point = node.boundsInRoot.center

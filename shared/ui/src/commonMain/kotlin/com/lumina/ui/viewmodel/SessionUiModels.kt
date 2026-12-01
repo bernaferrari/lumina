@@ -77,7 +77,13 @@ data class SessionConnectionState(
 ) {
     val supportsCompanionDeck: Boolean
         get() = !isVncSession && !isRdpSession && !isGliffSession && !browserScreenViewOnly
+
+    val supportsLuminaTools: Boolean
+        get() = !isVncSession && !isRdpSession && !isGliffSession && !sunshineOnly && !browserScreenViewOnly
 }
+
+fun SessionConnectionState.supportsRemoteFiles(transfers: SessionTransferState): Boolean =
+    !isGliffSession && !sunshineOnly && !browserScreenViewOnly && (!isVncSession || transfers.vncSftpAvailable)
 
 /** How this viewer may drive the remote computer, and the input surfaces it has open. */
 data class SessionInputState(

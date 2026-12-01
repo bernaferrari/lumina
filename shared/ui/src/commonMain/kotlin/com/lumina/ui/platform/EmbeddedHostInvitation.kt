@@ -51,7 +51,7 @@ import kotlin.time.Clock
 internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
     val l10nSharedDevice = stringResource(Res.string.platform_shared_device)
     val l10nCouldnTCopyAn = stringResource(Res.string.platform_couldn_t_copy_an_invitation_check)
-    val l10nPreparing = stringResource(Res.string.platform_preparing)
+    val l10nPreparing = stringResource(Res.string.session_preparing)
     val l10nCopyInvitation = stringResource(Res.string.platform_copy_invitation)
     val l10nThisDeviceSAddress = stringResource(Res.string.platform_this_device_s_address)
     val l10nCouldnTRevokeAccess = stringResource(Res.string.platform_couldn_t_revoke_access_stop_sharing)
@@ -129,13 +129,13 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
             ) { Text(if (busy) l10nPreparing else l10nCopyInvitation) }
         },
     ) {
-        LuminaDialogText(stringResource(Res.string.ui_on_the_other_device_choose_add_computer_address__584132))
+        LuminaDialogText(stringResource(Res.string.platform_on_the_other_device_choose_add))
         if (!viewOnly) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = !allowControl, onClick = { allowControl = false }, enabled = !busy)
                 OmarchyTextButton(onClick = {
                     allowControl = false
-                }, enabled = !busy) { Text(stringResource(Res.string.ui_view_only_9b4c6c)) }
+                }, enabled = !busy) { Text(stringResource(Res.string.common_view_only)) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = allowControl, onClick = { allowControl = true }, enabled = !busy)

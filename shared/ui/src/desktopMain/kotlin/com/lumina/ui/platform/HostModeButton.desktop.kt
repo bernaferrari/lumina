@@ -62,9 +62,9 @@ actual fun HostModeButton(modifier: Modifier) {
             ) {
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare,
-                    contentDescription = stringResource(Res.string.host_start_sharing),
+                    contentDescription = stringResource(Res.string.onb_start_sharing),
                 )
-                Text(stringResource(Res.string.host_start_sharing), modifier = Modifier.padding(start = 8.dp))
+                Text(stringResource(Res.string.onb_start_sharing), modifier = Modifier.padding(start = 8.dp))
             }
         }
         Text(

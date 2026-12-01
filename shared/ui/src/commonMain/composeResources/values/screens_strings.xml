@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="screens_done">Done</string>
-    <string name="screens_couldn_t_open_received_files_check">Couldn’t open received files. Check your file manager and try again.</string>
     <string name="screens_remove">Remove %1$s?</string>
-    <string name="screens_remove_2">Remove</string>
     <string name="screens_connect_to">Connect to %1$s?</string>
-    <string name="screens_connect">Connect</string>
-    <string name="screens_copied">Copied</string>
     <string name="screens_invitation_link_copied">Invitation link copied</string>
     <string name="screens_vnc">VNC · %1$s:%2$s</string>
     <string name="screens_rdp">RDP · %1$s:%2$s</string>

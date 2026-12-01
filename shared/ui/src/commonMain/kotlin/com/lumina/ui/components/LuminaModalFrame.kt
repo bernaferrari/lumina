@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateContentSize
@@ -192,7 +194,7 @@ private fun LuminaCenteredFrame(
                             false
                         }
                     }.focusable(),
-                    shape = RoundedCornerShape(4.dp),
+                    shape = LuminaCorners.Pane,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -206,7 +208,7 @@ private fun LuminaCenteredFrame(
                             if (onBack != null) FrameBackButton(onBack, busy)
                             Box(Modifier.weight(1f)) { title() }
                             IconButton(onClick = onDismiss, enabled = !busy) {
-                                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp))
+                                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(LuminaIconSize.Medium))
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -265,13 +267,24 @@ private fun FrameFooter(footer: (@Composable () -> Unit)?, divider: Boolean) {
                 },
             ),
         contentAlignment = Alignment.CenterEnd,
-    ) { footer?.invoke() }
+    ) {
+        // Every action in a footer gets the shared 48dp height, whoever built the footer.
+        if (footer != null) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalModalFooter provides true) { footer() }
+        }
+    }
 }
+
+/** True inside a modal footer; [OmarchyButton] and friends apply [modalAction] there. */
+internal val LocalModalFooter = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** A confirmation is narrower than a form: short copy reads better in a tighter column. */
+internal val ConfirmationPanelWidth = 440.dp
 
 @Composable
 private fun FrameBackButton(onBack: () -> Unit, busy: Boolean) {
     IconButton(onClick = onBack, enabled = !busy) {
-        Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(18.dp))
+        Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(LuminaIconSize.Medium))
     }
 }
 
@@ -354,7 +367,7 @@ private fun LuminaSheetFrame(
                                 Modifier.size(30.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(14.dp))
+                                Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(LuminaIconSize.Small))
                             }
                         }
                     }
@@ -369,7 +382,7 @@ private fun LuminaSheetFrame(
                     if (onBack != null) FrameBackButton(onBack, busy)
                     Box(Modifier.weight(1f)) { title() }
                     IconButton(onClick = ::close, enabled = !busy) {
-                        Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp))
+                        Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(LuminaIconSize.Medium))
                     }
                 }
             }
@@ -410,7 +423,7 @@ internal fun LuminaInlinePanel(
 ) {
     Surface(
         modifier.widthIn(max = maxWidth).fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -430,12 +443,7 @@ internal fun LuminaInlinePanel(
 
 /** Every modal's title: one size and weight, whichever frame draws it. */
 @Composable
-internal fun modalTitleStyle() = MaterialTheme.typography.titleMedium.copy(
-    fontSize = 15.sp,
-    lineHeight = 20.sp,
-    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-    letterSpacing = 0.sp,
-)
+internal fun modalTitleStyle() = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
 
 /** The platform sheet's top corners, for the few sheets that build their own content. */
 @Composable

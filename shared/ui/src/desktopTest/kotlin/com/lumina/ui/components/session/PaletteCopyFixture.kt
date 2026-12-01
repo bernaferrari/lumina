@@ -11,7 +11,7 @@ import com.lumina.ui.res.sui_palette_screen_off_detail
 import com.lumina.ui.res.sui_palette_screen_on_detail
 import com.lumina.ui.res.sui_palette_screen_on_title
 import com.lumina.ui.res.sui_palette_window_count
-import com.lumina.ui.res.sui_palette_workspace_empty
+import com.lumina.ui.res.session_empty
 import com.lumina.ui.res.sui_value_pair
 import com.lumina.ui.res.sui_workspace_named
 import com.lumina.ui.testing.l10n
@@ -26,7 +26,7 @@ internal fun resolvedPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     workspace = l10n(Res.string.session_workspace),
     workspaceNamed = l10n(Res.string.sui_workspace_named),
     valuePair = l10n(Res.string.sui_value_pair),
-    emptyWorkspace = l10n(Res.string.sui_palette_workspace_empty),
+    emptyWorkspace = l10n(Res.string.session_empty),
     windowCounts = snapshot.workspaces.map { it.windows }.filter { it > 0 }.distinct()
         .associateWith { l10n(Res.plurals.sui_palette_window_count, it, it) },
     keyNames = hyprlandKeyNames.mapValues { l10n(it.value) },

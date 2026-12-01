@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +51,8 @@ internal fun CompanionTrackpadPanel(
     modifier: Modifier = Modifier,
     onKeyboard: (() -> Unit)? = null,
 ) {
-    val localizedCompanionPointerTrackpad = stringResource(Res.string.companion_pointer_trackpad)
-    val localizedKeyboard = stringResource(Res.string.ui_keyboard_6662c4)
+    val localizedCompanionPointerTrackpad = stringResource(Res.string.session_trackpad)
+    val localizedKeyboard = stringResource(Res.string.common_keyboard)
     val localizedHideTrackpad = stringResource(Res.string.ui_hide_trackpad_478c72)
 
     val colors = MaterialTheme.colorScheme
@@ -69,25 +70,25 @@ internal fun CompanionTrackpadPanel(
             .border(width = 0.5.dp, color = colors.outlineVariant),
     ) {
         Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(OmarchyHomeIcons.Trackpad, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            Icon(OmarchyHomeIcons.Trackpad, null, Modifier.size(LuminaIconSize.Small), tint = colors.onSurfaceVariant)
             Text(
-                stringResource(Res.string.companion_pointer_trackpad),
+                stringResource(Res.string.session_trackpad),
                 Modifier.padding(start = 8.dp).weight(1f),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
             )
             if (onKeyboard != null) {
-                IconButton(onClick = onKeyboard) { Icon(OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(20.dp)) }
+                IconButton(onClick = onKeyboard) { Icon(OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(LuminaIconSize.Medium)) }
             }
-            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.ChevronDown, localizedHideTrackpad, Modifier.size(20.dp)) }
+            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.ChevronDown, localizedHideTrackpad, Modifier.size(LuminaIconSize.Medium)) }
         }
         Box(
             Modifier
                 .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
                 .fillMaxWidth()
                 .height(padHeight)
-                .background(colors.onSurface.copy(alpha = 0.04f), RoundedCornerShape(4.dp))
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(4.dp))
+                .background(colors.onSurface.copy(alpha = 0.04f), LuminaCorners.Pane)
+                .border(1.dp, colors.outlineVariant, LuminaCorners.Pane)
                 .onSizeChanged { padSize = Size(it.width.toFloat(), it.height.toFloat()) }
                 .semantics { contentDescription = localizedCompanionPointerTrackpad }
                 .then(
@@ -113,7 +114,7 @@ internal fun CompanionTrackpadPanel(
             Text(
                 stringResource(Res.string.ui_drag_to_move_tap_to_click_two_fingers_to_scro_1c36f2),
                 Modifier.padding(horizontal = 24.dp),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,
             )

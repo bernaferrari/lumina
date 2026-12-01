@@ -2,7 +2,6 @@
     <string name="perf_frame_rate">Frame rate</string>
     <string name="perf_received_frame_rate">Received frame rate</string>
     <string name="perf_network_latency">Network latency</string>
-    <string name="perf_fps_value">%1$s fps</string>
     <string name="perf_recent_activity">Last 30 seconds</string>
     <string name="perf_desktop_idle">Idle</string>
     <string name="perf_move_panel">Move</string>

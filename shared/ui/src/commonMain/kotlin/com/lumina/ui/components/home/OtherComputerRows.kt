@@ -18,7 +18,7 @@ internal fun VncMachineRow(
     onRemove: () -> Unit,
     desktopLayout: Boolean,
 ) {
-    val l10nVnc = stringResource(Res.string.home_vnc)
+    val l10nVnc = stringResource(Res.string.ux_vnc)
     ComputerConnectionRow(
         title = machine.name,
         badge = l10nVnc,

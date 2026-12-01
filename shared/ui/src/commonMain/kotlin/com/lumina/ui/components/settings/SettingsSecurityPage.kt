@@ -26,7 +26,7 @@ internal fun SettingsSecurityPage(
     val l10nNothing = stringResource(Res.string.settings_nothing)
     val l10nLock = stringResource(Res.string.settings_lock)
     val l10nSleep = stringResource(Res.string.settings_sleep)
-    val l10nShutDown = stringResource(Res.string.settings_shut_down)
+    val l10nShutDown = stringResource(Res.string.power_shutdown)
     if (supportsHostAccessPolicies) {
         val cidrError = HostAccessPolicyValidation.error(settings.allowCidrList)
         // Ranges save themselves once they are valid and typing pauses, like every other

@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -30,6 +31,7 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
     var host by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var username by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var softwareCapture by rememberSaveable { mutableStateOf(false) }
     var key by remember { mutableStateOf<GliffHostKey?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
@@ -45,7 +47,7 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
                     val target = address ?: return@OmarchyButton
                     val verified = key
                     if (verified != null) {
-                        onSave(GliffProfile(target.host, target.port, username.trim(), verified.algorithm, verified.fingerprint), password)
+                        onSave(GliffProfile(target.host, target.port, username.trim(), verified.algorithm, verified.fingerprint, softwareCapture = softwareCapture), password)
                     } else {
                         busy = true
                         error = false
@@ -64,7 +66,7 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
                         }
                     }
                 },
-                enabled = !busy && address != null && username.isNotBlank() && password.isNotEmpty(),
+                enabled = !busy && address != null && (key == null || (username.isNotBlank() && password.isNotEmpty())),
                 modifier = Modifier.modalAction(),
             ) {
                 Text(
@@ -76,7 +78,7 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
                         ) {
                             Res.string.gliff_review
                         } else if (saveOnly) {
-                            Res.string.app_save
+                            Res.string.common_save
                         } else {
                             Res.string.connect
                         },
@@ -93,7 +95,7 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
         }, stringResource(Res.string.gliff_host), Modifier.fillMaxWidth(), enabled = !busy)
         ConnectionFormField(username, {
             username = it
-        }, stringResource(Res.string.gliff_username), Modifier.fillMaxWidth(), enabled = !busy)
+        }, stringResource(Res.string.field_username), Modifier.fillMaxWidth(), enabled = !busy)
         ConnectionFormField(
             password,
             {
@@ -104,6 +106,13 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
             enabled = !busy,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        com.lumina.ui.components.settings.LuminaSwitchRow(
+            title = stringResource(Res.string.gliff_software_capture),
+            description = stringResource(Res.string.gliff_software_capture_help),
+            checked = softwareCapture,
+            onCheckedChange = { softwareCapture = it },
+            enabled = !busy,
         )
         if (error) Text(stringResource(Res.string.gliff_unavailable), color = MaterialTheme.colorScheme.error)
         key?.let {

@@ -240,7 +240,7 @@ private fun PinKeypad(onDigit: (String) -> Unit, onBackspace: () -> Unit) {
                             IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
                                 Icon(
                                     com.lumina.ui.components.home.OmarchyHomeIcons.Backspace,
-                                    contentDescription = stringResource(Res.string.ui_backspace_88d130),
+                                    contentDescription = stringResource(Res.string.session_backspace),
                                 )
                             }
                         else ->

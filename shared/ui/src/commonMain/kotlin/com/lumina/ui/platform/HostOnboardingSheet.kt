@@ -125,7 +125,7 @@ fun HostOnboardingSheet(
 
     val locked = relayApplyBusy || startBusy
     LuminaConnectionDialog(
-        title = stringResource(Res.string.ui_share_this_computer_9c11f3),
+        title = stringResource(Res.string.pio_share_this_computer),
         onDismiss = { if (!locked) onDismiss() },
         onBack = if (stepIndex > 0 && !locked && !isRegisteringRelay) {
             { currentStep = HostOnboardingPolicy.previousBefore(step, steps) }
@@ -354,13 +354,12 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
             Text(
                 text = relayDeviceId,
                 style = MaterialTheme.typography.headlineSmall,
-                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
         else -> {
             Text(
-                text = stringResource(Res.string.ui_connecting_to_the_server_674f18),
+                text = stringResource(Res.string.onb_registering),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

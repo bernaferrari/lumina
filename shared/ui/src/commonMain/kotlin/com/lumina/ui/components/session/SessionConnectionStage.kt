@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -68,10 +69,10 @@ internal fun SessionConnectionStage(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 headline = when {
                     awaitingAuthentication -> stringResource(Res.string.session_waiting_for_sign_in)
-                    status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.session_reconnecting)
+                    status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.status_reconnecting)
                     status == ConnectionStatus.NEGOTIATING -> stringResource(Res.string.session_securing_the_connection)
                     ended -> stringResource(Res.string.session_session_ended)
-                    else -> stringResource(Res.string.session_connecting)
+                    else -> stringResource(Res.string.common_connecting)
                 },
                 detail = when {
                     awaitingAuthentication -> null
@@ -104,13 +105,13 @@ private fun ConnectionStatusBlock(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.size(20.dp), tint = tint)
-            Text(headline, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, letterSpacing = 0.sp))
+            Icon(icon, null, Modifier.size(LuminaIconSize.Medium), tint = tint)
+            Text(headline, style = MaterialTheme.typography.titleMedium)
         }
         if (detail != null) {
             Text(
                 detail,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -167,7 +168,7 @@ internal fun SessionConnectDialog(
                 } else if (failed) {
                     OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.ab_back_cd)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.modalAction()) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(16.dp))
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(LuminaIconSize.Small))
                         Text(stringResource(Res.string.ux_try_again), Modifier.padding(start = 8.dp))
                     }
                 } else {
@@ -190,11 +191,11 @@ internal fun SessionConnectDialog(
             headline = when {
                 pictureUnavailable -> stringResource(Res.string.session_screen_sharing_unavailable)
                 unpaired -> stringResource(Res.string.session_pair_with_this_computer_first)
-                failed -> stringResource(Res.string.access_could_not_connect)
+                failed -> stringResource(Res.string.status_error)
                 waitingForPicture -> stringResource(Res.string.session_starting_screen_sharing)
-                status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.session_reconnecting)
+                status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.status_reconnecting)
                 status == ConnectionStatus.NEGOTIATING -> stringResource(Res.string.session_securing_the_connection)
-                else -> stringResource(Res.string.session_connecting)
+                else -> stringResource(Res.string.common_connecting)
             },
             detail = when {
                 failed -> errorMessage ?: stringResource(Res.string.session_check_that_the_computer_is_awake)
@@ -283,7 +284,7 @@ private fun AskToConnectDialog(
             tint = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             headline = when {
                 refused && access.declined == true -> stringResource(Res.string.access_not_allowed)
-                refused -> stringResource(Res.string.access_could_not_connect)
+                refused -> stringResource(Res.string.status_error)
                 access?.code == null -> stringResource(Res.string.access_asking, name)
                 else -> stringResource(Res.string.access_waiting, name)
             },
@@ -300,10 +301,7 @@ private fun AskToConnectDialog(
                         code,
                         softWrap = false,
                         maxLines = 1,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                            letterSpacing = 2.sp,
-                        ),
+                        style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 2.sp),
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(vertical = 4.dp).semantics { contentDescription = securityCodeDescription },
                     )

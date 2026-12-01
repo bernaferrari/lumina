@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,7 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val ChipShape = RoundedCornerShape(3.dp)
+private val ChipShape = LuminaCorners.Control
 
 /**
  * A square, outlined choice. Selected chips take the accent for border, tint, and text,
@@ -71,10 +72,10 @@ fun LuminaChip(
             .border(1.dp, border, ChipShape)
             .indication(interaction, LocalIndication.current)
             .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        leadingIcon?.let { Icon(it, null, Modifier.size(16.dp), tint = content) }
+        leadingIcon?.let { Icon(it, null, Modifier.size(LuminaIconSize.Small), tint = content) }
         Text(label, color = content, style = chipTextStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -95,10 +96,10 @@ fun LuminaKeyCap(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
-        icon?.let { Icon(it, null, Modifier.size(16.dp), tint = tint) }
+        icon?.let { Icon(it, null, Modifier.size(LuminaIconSize.Small), tint = tint) }
         Text(label, color = tint, style = chipTextStyle(), maxLines = 1)
     }
 }
 
 @Composable
-private fun chipTextStyle() = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp)
+private fun chipTextStyle() = MaterialTheme.typography.labelMedium

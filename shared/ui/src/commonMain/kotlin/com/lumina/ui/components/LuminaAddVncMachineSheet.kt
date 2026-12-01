@@ -22,21 +22,21 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.protocol_auth_auto
 import com.lumina.ui.res.protocol_auth_mac
 import com.lumina.ui.res.protocol_auth_none
-import com.lumina.ui.res.protocol_auth_password
+import com.lumina.ui.res.ux_vnc
 import com.lumina.ui.res.protocol_authentication
 import com.lumina.ui.res.protocol_files_only
 import com.lumina.ui.res.protocol_files_only_hint
 import com.lumina.ui.res.protocol_key_path
 import com.lumina.ui.res.protocol_mac_example
-import com.lumina.ui.res.protocol_name
-import com.lumina.ui.res.protocol_port
+import com.lumina.ui.res.field_name
+import com.lumina.ui.res.field_port
 import com.lumina.ui.res.protocol_ssh
 import com.lumina.ui.res.protocol_ssh_destination
 import com.lumina.ui.res.protocol_ssh_hint
-import com.lumina.ui.res.protocol_ssh_host
-import com.lumina.ui.res.protocol_ssh_password
-import com.lumina.ui.res.protocol_ssh_port
-import com.lumina.ui.res.protocol_ssh_username
+import com.lumina.ui.res.rdp_ssh_host
+import com.lumina.ui.res.rdp_ssh_password
+import com.lumina.ui.res.rdp_ssh_port
+import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.protocol_tls
 import com.lumina.ui.res.protocol_tls_fingerprint
 import com.lumina.ui.res.protocol_tls_fingerprint_hint
@@ -102,17 +102,17 @@ fun LuminaAddVncMachineSheet(
             defaultPort = 5900,
             description = stringResource(Res.string.protocol_vnc_description),
             hostPlaceholder = stringResource(Res.string.protocol_vnc_host_example),
-            nameLabel = stringResource(Res.string.protocol_name),
-            portLabel = stringResource(Res.string.protocol_port),
+            nameLabel = stringResource(Res.string.field_name),
+            portLabel = stringResource(Res.string.field_port),
             wakeMacLabel = stringResource(Res.string.protocol_wake_mac),
             wakeMacPlaceholder = stringResource(Res.string.protocol_mac_example),
             sshTitle = sshLabel,
             sshHint = stringResource(Res.string.protocol_ssh_hint),
-            sshHostLabel = stringResource(Res.string.protocol_ssh_host),
+            sshHostLabel = stringResource(Res.string.rdp_ssh_host),
             sshHostPlaceholder = null,
-            sshPortLabel = stringResource(Res.string.protocol_ssh_port),
-            sshUsernameLabel = stringResource(Res.string.protocol_ssh_username),
-            sshPasswordLabel = stringResource(Res.string.protocol_ssh_password),
+            sshPortLabel = stringResource(Res.string.rdp_ssh_port),
+            sshUsernameLabel = stringResource(Res.string.rdp_ssh_username),
+            sshPasswordLabel = stringResource(Res.string.rdp_ssh_password),
             sshKeyPathLabel = stringResource(Res.string.protocol_key_path),
             filesOnlyTitle = filesLabel,
             filesOnlyHint = stringResource(Res.string.protocol_files_only_hint),
@@ -141,7 +141,7 @@ fun LuminaAddVncMachineSheet(
                         onClick = { authMode = mode },
                         label = when (mode) {
                             VncAuthMode.AUTO -> stringResource(Res.string.protocol_auth_auto)
-                            VncAuthMode.VNC_PASSWORD -> stringResource(Res.string.protocol_auth_password)
+                            VncAuthMode.VNC_PASSWORD -> stringResource(Res.string.ux_vnc)
                             VncAuthMode.MACOS_LOGIN -> stringResource(Res.string.protocol_auth_mac)
                             VncAuthMode.NONE -> stringResource(Res.string.protocol_auth_none)
                         },

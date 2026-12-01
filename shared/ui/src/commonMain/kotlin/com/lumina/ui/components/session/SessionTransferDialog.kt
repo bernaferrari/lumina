@@ -42,7 +42,7 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                     autoFocus = true,
                     value = targetDeviceId,
                     onValueChange = { targetDeviceId = it },
-                    label = stringResource(Res.string.ux_transfer_device),
+                    label = stringResource(Res.string.platform_lumina_id),
                     placeholder = { Text(stringResource(Res.string.ui_9_digit_id_a9701f)) },
                     supportingText = { FormFieldHint(stringResource(Res.string.ux_transfer_helper)) },
                 )

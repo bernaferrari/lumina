@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,7 +76,7 @@ internal fun LuminaPaletteFrame(
                     // gesture detector, not a clickable: the panel is not a button.
                     .pointerInput(Unit) { detectTapGestures { } }
                     .onPreviewKeyEvent(onKeyEvent),
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
@@ -88,7 +88,7 @@ internal fun LuminaPaletteFrame(
                         Text(
                             footer,
                             Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -132,7 +132,7 @@ internal fun LuminaPaletteRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 highlighted(title, highlight, colors.primary),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                style = MaterialTheme.typography.bodyMedium,
                 color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.5f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -140,7 +140,7 @@ internal fun LuminaPaletteRow(
             detail?.let {
                 Text(
                     it,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -149,7 +149,7 @@ internal fun LuminaPaletteRow(
         }
         Text(
             trailing,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            style = MaterialTheme.typography.labelSmall,
             color = if (trailingAccent) colors.primary else colors.onSurfaceVariant,
         )
     }

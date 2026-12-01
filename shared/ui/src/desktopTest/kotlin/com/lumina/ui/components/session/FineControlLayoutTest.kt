@@ -24,9 +24,9 @@ import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.companion_close_keyboard
-import com.lumina.ui.res.companion_deck_layout_selected
+import com.lumina.ui.res.settings_selected
 import com.lumina.ui.res.fine_controls_unavailable
-import com.lumina.ui.res.fine_keyboard
+import com.lumina.ui.res.common_keyboard
 import com.lumina.ui.res.fine_windows
 import com.lumina.ui.res.on_screen_keyboard
 import com.lumina.ui.res.session_arrow_down
@@ -35,14 +35,14 @@ import com.lumina.ui.res.session_arrow_right
 import com.lumina.ui.res.session_arrow_up
 import com.lumina.ui.res.session_choose_a_window
 import com.lumina.ui.res.session_close_menu
-import com.lumina.ui.res.session_diagnostic_reconnect
+import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_enter
 import com.lumina.ui.res.session_escape
 import com.lumina.ui.res.session_exit_full_screen
 import com.lumina.ui.res.session_full_screen
 import com.lumina.ui.res.session_hide
-import com.lumina.ui.res.session_live_video_is_not_streaming
-import com.lumina.ui.res.session_mode
+import com.lumina.ui.res.companion_video_not_streaming
+import com.lumina.ui.res.msg_mode
 import com.lumina.ui.res.session_open
 import com.lumina.ui.res.session_options_for
 import com.lumina.ui.res.session_session_tools
@@ -53,7 +53,7 @@ import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.sui_key_super
 import com.lumina.ui.res.ui_capture_share_3da814
 import com.lumina.ui.res.ui_copy_screenshot_b4de2a
-import com.lumina.ui.res.ui_disconnect_ed28e0
+import com.lumina.ui.res.common_disconnect
 import com.lumina.ui.res.ui_fit_desktop_264c45
 import com.lumina.ui.res.ui_menu_57f5f5
 import com.lumina.ui.res.ui_pinned_f93121
@@ -61,7 +61,7 @@ import com.lumina.ui.res.ui_pointer_bc5de0
 import com.lumina.ui.res.ui_refresh_controls_24873c
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_save_screenshot_e56ce5
-import com.lumina.ui.res.ui_settings_c7f73b
+import com.lumina.ui.res.settings_title
 import com.lumina.ui.res.ui_view_69bd4e
 import com.lumina.ui.res.ux_more
 import com.lumina.ui.testing.l10n
@@ -92,7 +92,7 @@ class FineControlLayoutTest {
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.text(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true ||
         (
-            value in setOf(l10n(Res.string.fine_windows), "Tools", l10n(Res.string.fine_keyboard)) &&
+            value in setOf(l10n(Res.string.fine_windows), "Tools", l10n(Res.string.common_keyboard)) &&
                 descendants(this).any { it.named(if (value == "Tools") "Omarchy menu" else value) }
             )
     private fun SemanticsNode.named(value: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
@@ -633,7 +633,7 @@ class FineControlLayoutTest {
             settle()
         }
         fun clickText(label: String) {
-            if (label == l10n(Res.string.fine_keyboard)) {
+            if (label == l10n(Res.string.common_keyboard)) {
                 clickText(l10n(Res.string.ux_more))
                 clickText(l10n(Res.string.ui_view_69bd4e))
                 clickText(l10n(Res.string.on_screen_keyboard))
@@ -662,7 +662,7 @@ class FineControlLayoutTest {
                 "A leaf refusal does not require reconnecting controls",
             )
             click(scene.nodes().single { it.named(l10n(Res.string.session_close_menu)) })
-            clickText(l10n(Res.string.fine_keyboard))
+            clickText(l10n(Res.string.common_keyboard))
             // Dismissing the modal restores hover at the cursor; keyboard keycaps themselves must not steer/click the remote.
             input.clear()
             click(
@@ -709,7 +709,7 @@ class FineControlLayoutTest {
             }
             assertFalse(
                 scene.nodes().any {
-                    it.text(l10n(Res.string.session_mode, "Trackpad"))
+                    it.text(l10n(Res.string.msg_mode, "Trackpad"))
                 },
                 "Pointer choices stay inside their section",
             )
@@ -717,18 +717,18 @@ class FineControlLayoutTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("overflow-pointer")
             val trackpad = scene.nodes().single {
-                it.text(l10n(Res.string.session_mode, "Trackpad")) &&
+                it.text(l10n(Res.string.msg_mode, "Trackpad")) &&
                     it.config.getOrNull(SemanticsProperties.Selected) != null
             }
             val touch = scene.nodes().single {
-                it.text(l10n(Res.string.session_mode, "Touch")) &&
+                it.text(l10n(Res.string.msg_mode, "Touch")) &&
                     it.config.getOrNull(SemanticsProperties.Selected) != null
             }
             assertTrue(trackpad.config[SemanticsProperties.Selected])
             assertFalse(touch.config[SemanticsProperties.Selected])
             assertFalse(
                 scene.nodes().any {
-                    it.named(l10n(Res.string.companion_deck_layout_selected))
+                    it.named(l10n(Res.string.settings_selected))
                 },
                 "A decorative check must not be exposed as an unrelated row",
             )
@@ -745,8 +745,8 @@ class FineControlLayoutTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(start + frame * 16_000_000L)
             }
-            assertFalse(scene.nodes().any { it.text(l10n(Res.string.session_mode, "Trackpad")) }, "Escape returns to the parent menu")
-            assertTrue(scene.nodes().any { it.text(l10n(Res.string.ui_settings_c7f73b)) }, "The parent menu remains open")
+            assertFalse(scene.nodes().any { it.text(l10n(Res.string.msg_mode, "Trackpad")) }, "Escape returns to the parent menu")
+            assertTrue(scene.nodes().any { it.text(l10n(Res.string.settings_title)) }, "The parent menu remains open")
             scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
             repeat(60) { frame ->
@@ -755,7 +755,7 @@ class FineControlLayoutTest {
             }
             assertFalse(
                 scene.nodes().any {
-                    it.text(l10n(Res.string.ui_settings_c7f73b))
+                    it.text(l10n(Res.string.settings_title))
                 },
                 "A second Escape closes the menu before reaching the remote",
             )
@@ -800,9 +800,9 @@ class FineControlLayoutTest {
                 l10n(Res.string.ui_view_69bd4e),
                 l10n(Res.string.ui_capture_share_3da814),
                 l10n(Res.string.ui_pointer_bc5de0),
-                l10n(Res.string.ui_settings_c7f73b),
-                l10n(Res.string.session_diagnostic_reconnect),
-                l10n(Res.string.ui_disconnect_ed28e0),
+                l10n(Res.string.settings_title),
+                l10n(Res.string.session_reconnect),
+                l10n(Res.string.common_disconnect),
             ).forEach { label ->
                 assertTrue(scene.nodes().any { it.text(label) }, "Root contains $label")
             }
@@ -838,7 +838,7 @@ class FineControlLayoutTest {
             assertTrue(save.config.getOrNull(SemanticsProperties.Disabled) != null, "Stalled capture remains disabled")
             assertTrue(
                 scene.nodes().any {
-                    it.text(l10n(Res.string.session_live_video_is_not_streaming))
+                    it.text(l10n(Res.string.companion_video_not_streaming))
                 },
                 "The unavailable reason is visible",
             )
@@ -853,7 +853,7 @@ class FineControlLayoutTest {
             activate(l10n(Res.string.ui_fit_desktop_264c45))
             assertEquals(1, fits)
             activate(l10n(Res.string.ux_more))
-            activate(l10n(Res.string.ui_settings_c7f73b))
+            activate(l10n(Res.string.settings_title))
             assertEquals(1, settings)
             assertTrue(actions.isEmpty(), "Menu navigation must not send remote commands")
             assertEquals(bounds, scene.nodes().single { it.named(l10n(Res.string.ui_remote_desktop_video_3d41ec)) }.boundsInRoot)

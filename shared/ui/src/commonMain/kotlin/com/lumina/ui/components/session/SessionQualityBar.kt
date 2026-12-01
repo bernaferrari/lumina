@@ -2,6 +2,7 @@
 
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LocalContentColor
@@ -41,9 +41,9 @@ import com.lumina.ui.res.sui_quality_level_fair
 import com.lumina.ui.res.sui_quality_level_good
 import com.lumina.ui.res.sui_quality_level_poor
 import com.lumina.ui.res.sui_quality_preset_auto
-import com.lumina.ui.res.sui_quality_preset_balanced
-import com.lumina.ui.res.sui_quality_preset_data_saver
-import com.lumina.ui.res.sui_quality_preset_quality
+import com.lumina.ui.res.msg_balanced
+import com.lumina.ui.res.msg_data_saver
+import com.lumina.ui.res.msg_quality
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import org.jetbrains.compose.resources.stringResource
 
@@ -73,7 +73,7 @@ internal fun SessionQualityBar(
         modifier = modifier,
     ) {
         Surface(
-            shape = RoundedCornerShape(3.dp),
+            shape = LuminaCorners.Control,
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
 
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
@@ -105,7 +105,7 @@ private fun QualityLevelBadge(level: AdaptiveQualityLevel) {
         contentColor = level.contentColor(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -166,9 +166,9 @@ private val QUALITY_PRESETS =
 internal fun QualityPreset.displayLabel(): String = stringResource(
     when (this) {
         QualityPreset.AUTO -> Res.string.sui_quality_preset_auto
-        QualityPreset.QUALITY -> Res.string.sui_quality_preset_quality
-        QualityPreset.BALANCED -> Res.string.sui_quality_preset_balanced
-        QualityPreset.LOW_BANDWIDTH -> Res.string.sui_quality_preset_data_saver
+        QualityPreset.QUALITY -> Res.string.msg_quality
+        QualityPreset.BALANCED -> Res.string.msg_balanced
+        QualityPreset.LOW_BANDWIDTH -> Res.string.msg_data_saver
     },
 )
 

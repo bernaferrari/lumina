@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +60,7 @@ internal fun ReceivedFilesHistoryDialog(
     onRetryFinishing: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
-    val l10nTryAgain = stringResource(Res.string.session_try_again_2)
+    val l10nTryAgain = stringResource(Res.string.ux_try_again)
     val l10nSomeFilesCouldnT = stringResource(Res.string.session_some_files_couldn_t_be_listed)
     val localizedSomeDownloadsDidnTFinish = stringResource(Res.string.ui_some_downloads_didn_t_finish_8084f8)
     val localizedTryAgainToFinishThem = stringResource(Res.string.ui_try_again_to_finish_them_47bf96)
@@ -78,7 +79,7 @@ internal fun ReceivedFilesHistoryDialog(
             {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     OmarchyOutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(OmarchyHomeIcons.Folder, null, Modifier.size(16.dp))
+                        Icon(OmarchyHomeIcons.Folder, null, Modifier.size(LuminaIconSize.Small))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(Res.string.ui_open_received_folder_f23ca5))
                     }
@@ -141,7 +142,7 @@ internal fun ReceivedFilesHistoryDialog(
                 val newestFirst = entries.asReversed()
                 LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = 380.dp)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(4.dp)),
+                        .border(1.dp, colors.outlineVariant, LuminaCorners.Pane),
                 ) {
                     itemsIndexed(newestFirst, key = { _, entry -> entry.token }) { index, entry ->
                         if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
@@ -174,7 +175,7 @@ private fun CenteredState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(icon, null, Modifier.size(28.dp), tint = colors.onSurfaceVariant)
+        Icon(icon, null, Modifier.size(LuminaIconSize.Hero), tint = colors.onSurfaceVariant)
         Text(title, style = MaterialTheme.typography.titleSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         body?.let {
             Text(
@@ -187,7 +188,7 @@ private fun CenteredState(
         if (progress) LinearProgressIndicator(Modifier.padding(top = 8.dp).width(160.dp))
         action?.let { (label, run) ->
             Spacer(Modifier.size(4.dp))
-            OmarchyButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(4.dp)) {
+            OmarchyButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp), shape = LuminaCorners.Pane) {
                 Text(label)
             }
         }
@@ -204,7 +205,7 @@ private fun Notice(message: String, progress: Boolean = false, action: Pair<Stri
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (!progress) Icon(OmarchyHomeIcons.Warning, null, Modifier.size(16.dp), tint = colors.error)
+            if (!progress) Icon(OmarchyHomeIcons.Warning, null, Modifier.size(LuminaIconSize.Small), tint = colors.error)
             Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             action?.let { (label, run) -> OmarchyTextButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) } }
         }
@@ -231,13 +232,13 @@ private fun ReceivedFileRow(
     val folder = entry.itemKind == TransferItemKind.Folder
     val details: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(if (folder) OmarchyHomeIcons.Folder else OmarchyHomeIcons.File, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+            Icon(if (folder) OmarchyHomeIcons.Folder else OmarchyHomeIcons.File, null, Modifier.size(LuminaIconSize.Medium), tint = colors.onSurfaceVariant)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(entry.displayFileName(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     stringResource(
                         Res.string.sui_value_pair,
-                        entry.hostName.ifBlank { stringResource(Res.string.session_computer) },
+                        entry.hostName.ifBlank { stringResource(Res.string.home_computer) },
                         if (entry.receiptUnavailable) l10nSaveDidnTFinish else receivedFileSize(entry.size),
                     ),
                     style = MaterialTheme.typography.bodySmall,
@@ -267,7 +268,7 @@ private fun ReceivedFileRow(
             }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-            Icon(OmarchyHomeIcons.Close, localizedRemoveFromHistory, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            Icon(OmarchyHomeIcons.Close, localizedRemoveFromHistory, Modifier.size(LuminaIconSize.Small), tint = colors.onSurfaceVariant)
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -296,7 +297,7 @@ private fun ReceivedFileRow(
 
 @Composable
 private fun receivedFileSize(bytes: Long): String = when {
-    bytes >= 1_000_000 -> stringResource(Res.string.sui_size_mb, bytes / 1_000_000)
-    bytes >= 1_000 -> stringResource(Res.string.sui_size_kb, bytes / 1_000)
-    else -> stringResource(Res.string.sui_size_bytes, bytes)
+    bytes >= 1_000_000 -> stringResource(Res.string.msg_mb, bytes / 1_000_000)
+    bytes >= 1_000 -> stringResource(Res.string.msg_kb, bytes / 1_000)
+    else -> stringResource(Res.string.msg_bytes, bytes)
 }

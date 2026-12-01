@@ -1,8 +1,9 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -44,8 +45,7 @@ fun LuminaConnectionDialog(
     title = {
         Text(
             title,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-            fontWeight = FontWeight.Medium,
+            style = modalTitleStyle(),
             maxLines = 2,
         )
     },
@@ -89,7 +89,7 @@ fun ConnectionFormField(
             modifier = inputModifier.then(fieldModifier),
             leadingIcon = leadingIcon, trailingIcon = trailingIcon,
             placeholder = besideCaret(placeholder), singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
-            textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
+            textStyle = formFieldTextStyle(), shape = LuminaCorners.Pane, colors = colors,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
             visualTransformation = visualTransformation,
@@ -124,7 +124,7 @@ fun ConnectionFormField(
             modifier = inputModifier.then(fieldModifier),
             placeholder = besideCaret(placeholder), leadingIcon = leadingIcon, trailingIcon = trailingIcon,
             singleLine = true, readOnly = !enabled,
-            textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
+            textStyle = formFieldTextStyle(), shape = LuminaCorners.Pane, colors = colors,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
         )
@@ -161,7 +161,7 @@ fun LuminaSearchField(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
         focusRequester = focus,
-        leadingIcon = { Icon(OmarchyHomeIcons.Search, null, Modifier.size(18.dp)) },
+        leadingIcon = { Icon(OmarchyHomeIcons.Search, null, Modifier.size(LuminaIconSize.Medium)) },
         trailingIcon = if (query.isEmpty()) {
             null
         } else {
@@ -169,7 +169,7 @@ fun LuminaSearchField(
                 IconButton(onClick = {
                     onQueryChange("")
                     focus.requestFocus()
-                }) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear), Modifier.size(18.dp)) }
+                }) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear), Modifier.size(LuminaIconSize.Medium)) }
             }
         },
         showLabel = false,
@@ -184,7 +184,7 @@ fun LuminaSearchField(
 fun FormFieldHint(text: String, isError: Boolean = false) {
     Text(
         text,
-        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
+        style = MaterialTheme.typography.bodySmall,
         color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -195,11 +195,11 @@ fun FormFieldHint(text: String, isError: Boolean = false) {
  */
 private fun besideCaret(placeholder: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
     val hint = placeholder ?: return null
-    return { Box(Modifier.padding(start = 3.dp)) { hint() } }
+    return { Box(Modifier.padding(start = 4.dp)) { hint() } }
 }
 
 @Composable
-private fun formFieldTextStyle() = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp)
+private fun formFieldTextStyle() = MaterialTheme.typography.bodyMedium
 
 // Inline so the field is composed exactly as if written in place: no separately
 // remembered lambda that could hold on to a caller's earlier callbacks.
@@ -226,11 +226,11 @@ private inline fun FormFieldFrame(
             }
         }
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showLabel) {
             Text(
                 label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 // Activating the caption moves focus into its field.
                 modifier = Modifier.clickable(enabled = enabled, role = Role.Button) { focus.requestFocus() },

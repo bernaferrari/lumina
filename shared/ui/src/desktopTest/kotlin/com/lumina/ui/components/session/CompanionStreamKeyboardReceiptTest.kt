@@ -10,13 +10,13 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.fine_compose_text
-import com.lumina.ui.res.fine_edit_pending
-import com.lumina.ui.res.fine_retry_send
+import com.lumina.ui.res.edit
+import com.lumina.ui.res.platform_retry
 import com.lumina.ui.res.fine_send_again
 import com.lumina.ui.res.fine_send_text
 import com.lumina.ui.res.fine_send_to_current
 import com.lumina.ui.res.fine_text_copy
-import com.lumina.ui.res.fine_text_discard
+import com.lumina.ui.res.protocol_discard
 import com.lumina.ui.res.fine_text_failed
 import com.lumina.ui.res.fine_text_pending
 import com.lumina.ui.res.msg_text_is_too_long_to_type
@@ -212,8 +212,8 @@ class CompanionStreamKeyboardReceiptTest {
             scene.draw()
             assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.fine_text_copy)) })
             assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.fine_send_again)) })
-            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.fine_edit_pending)) })
-            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.fine_text_discard)) })
+            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.edit)) })
+            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.protocol_discard)) })
             assertFalse(
                 scene.nodes().any { it.hasText(l10n(Res.string.fine_send_to_current)) },
                 "an unbound record never offers the explicit opt-in",
@@ -258,7 +258,7 @@ class CompanionStreamKeyboardReceiptTest {
             scene.nodes().filter { it.hasContentDescription("More message actions") }
                 .first().config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
-            scene.nodes().single { it.hasText(l10n(Res.string.fine_retry_send)) }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.nodes().single { it.hasText(l10n(Res.string.platform_retry)) }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             assertEquals("op-failed", retryReported)
             assertTrue(scene.nodes().any { it.hasText(runBlocking { refusal.resolve() }) }, "the refused retry shows its reason")
@@ -357,7 +357,7 @@ class CompanionStreamKeyboardReceiptTest {
             assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.fine_text_failed)) })
             assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.msg_the_destination_changed_is_focused_now, "0xdef")) })
             assertTrue(scene.nodes().any { it.hasText("the failed text") })
-            scene.nodes().single { it.hasText(l10n(Res.string.fine_retry_send)) }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.nodes().single { it.hasText(l10n(Res.string.platform_retry)) }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             assertEquals("op-latest", retried)
         } finally {

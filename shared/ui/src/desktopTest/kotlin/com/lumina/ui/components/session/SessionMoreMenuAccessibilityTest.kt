@@ -21,11 +21,11 @@ import androidx.compose.ui.unit.Density
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_back_to_session_menu
-import com.lumina.ui.res.session_unavailable
-import com.lumina.ui.res.ui_disconnect_ed28e0
+import com.lumina.ui.res.common_unavailable
+import com.lumina.ui.res.common_disconnect
 import com.lumina.ui.res.ui_pointer_bc5de0
-import com.lumina.ui.res.ui_reconnect_6988b1
-import com.lumina.ui.res.ui_settings_c7f73b
+import com.lumina.ui.res.session_reconnect
+import com.lumina.ui.res.settings_title
 import com.lumina.ui.res.ui_undo_39fc72
 import com.lumina.ui.res.ui_view_69bd4e
 import com.lumina.ui.testing.l10n
@@ -47,9 +47,9 @@ class SessionMoreMenuAccessibilityTest {
                 "Capture",
                 l10n(Res.string.ui_pointer_bc5de0),
                 l10n(Res.string.ui_undo_39fc72),
-                l10n(Res.string.ui_settings_c7f73b),
-                l10n(Res.string.ui_reconnect_6988b1),
-                l10n(Res.string.ui_disconnect_ed28e0),
+                l10n(Res.string.settings_title),
+                l10n(Res.string.session_reconnect),
+                l10n(Res.string.common_disconnect),
             )) {
                 assertEquals(
                     Role.Button,
@@ -77,7 +77,7 @@ class SessionMoreMenuAccessibilityTest {
             assertEquals(false, unavailable.config.getOrNull(SemanticsProperties.Selected))
             assertNotNull(unavailable.config.getOrNull(SemanticsProperties.Disabled))
             assertEquals(
-                l10n(Res.string.session_unavailable, "This mode is not supported."),
+                l10n(Res.string.common_unavailable, "This mode is not supported."),
                 unavailable.config.getOrNull(SemanticsProperties.StateDescription),
             )
             assertTrue(menu.events.isEmpty())
@@ -96,7 +96,7 @@ class SessionMoreMenuAccessibilityTest {
             assertEquals(listOf("remote:mode"), menu.events)
             assertFalse(menu.hasAction("Selected mode"), "An enabled action must dismiss its menu")
             menu.open()
-            menu.pointerClick(l10n(Res.string.ui_settings_c7f73b))
+            menu.pointerClick(l10n(Res.string.settings_title))
             assertEquals(listOf("remote:mode", "local:settings"), menu.events)
             assertFalse(menu.hasAction("Settings"))
         }

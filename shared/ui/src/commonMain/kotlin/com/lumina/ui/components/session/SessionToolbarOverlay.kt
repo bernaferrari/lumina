@@ -2,6 +2,8 @@
 
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,10 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,7 +40,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,8 +50,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -67,6 +86,7 @@ import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
 import com.lumina.ui.viewmodel.SessionTransferState
 import com.lumina.ui.viewmodel.SessionViewModel
+import com.lumina.ui.viewmodel.supportsRemoteFiles
 import com.lumina.ui.viewmodel.formatFileTransferProgress
 import org.jetbrains.compose.resources.stringResource
 
@@ -87,7 +107,6 @@ internal fun sessionControlUnavailableReason(connected: Boolean, decision: Permi
 @Composable
 internal fun SessionHeaderBar(
     title: String,
-    pathLabel: String?,
     connectionStatus: ConnectionStatus,
     onBack: () -> Unit,
     onToggleToolbar: () -> Unit,
@@ -99,6 +118,7 @@ internal fun SessionHeaderBar(
     awaitingAuthentication: Boolean = false,
     companionAvailable: Boolean = true,
     tools: (@Composable () -> Unit)? = null,
+    trailingTools: (@Composable () -> Unit)? = null,
     fullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -113,47 +133,44 @@ internal fun SessionHeaderBar(
     val connected = connectionStatus == ConnectionStatus.CONNECTED
     // A slim edge-to-edge bar, like a window title bar: identity on the left, tools on the right.
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
-            .background(colors.surface.copy(alpha = 0.94f))
+        modifier = modifier.fillMaxWidth()
+            .background(colors.surface)
             .drawBehind { drawLine(colors.outlineVariant, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f) }
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+            .heightIn(min = 52.dp)
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, stringResource(Res.string.session_leave_cd), onBack)
-        Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                style = MaterialTheme.typography.titleSmall,
                 color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(
-                    Modifier.size(6.dp).background(
-                        when {
-                            connected -> colors.primary
-                            connectionStatus == ConnectionStatus.ERROR -> colors.error
-                            else -> colors.tertiary
-                        },
-                        CircleShape,
-                    ),
-                )
-                Text(
-                    text = if (awaitingAuthentication) l10nSignInRequired else pathLabel ?: sessionStatusHint(connectionStatus),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (!connected || awaitingAuthentication) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier.size(6.dp).background(
+                            if (connectionStatus == ConnectionStatus.ERROR) colors.error else colors.tertiary,
+                            CircleShape,
+                        ),
+                    )
+                    Text(
+                        text = if (awaitingAuthentication) l10nSignInRequired else sessionStatusHint(connectionStatus),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
-        if (connected && tools != null) {
-            tools()
-            Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 20.dp).background(colors.outlineVariant))
-        }
-        SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, l10nConnectionDetails, onConnectionDetails)
+        if (connected) tools?.invoke()
+        SessionHeaderIcon(if (connected) com.lumina.ui.components.home.OmarchyHomeIcons.Performance else com.lumina.ui.components.home.OmarchyHomeIcons.Info, l10nConnectionDetails, onConnectionDetails)
         if (connected) {
             if (companionAvailable) {
                 SessionHeaderIcon(
@@ -174,19 +191,30 @@ internal fun SessionHeaderBar(
                     if (fullscreen) l10nExitFullScreenCtrl else l10nFullScreenCtrlAlt,
                     onToggleFullscreen,
                 )
+            } else if (prefersOnScreenKeyboard && trailingTools != null) {
+                trailingTools()
             } else {
-                SessionHeaderIcon(
-                    com.lumina.ui.components.home.OmarchyHomeIcons.HideControls,
-                    if (toolbarVisible) {
-                        stringResource(
-                            Res.string.session_hide_controls_cd,
-                        )
-                    } else {
-                        stringResource(Res.string.session_show_controls_cd)
+                val controlsAction = if (toolbarVisible) {
+                    stringResource(Res.string.session_hide_controls_cd)
+                } else {
+                    stringResource(Res.string.session_show_controls_cd)
+                }
+                TextButton(
+                    onClick = onToggleToolbar,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = controlsAction
+                        selected = toolbarVisible
                     },
-                    onToggleToolbar,
-                    selected = !toolbarVisible,
-                )
+                ) {
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.HideControls,
+                        contentDescription = null,
+                        modifier = Modifier.size(LuminaIconSize.Medium),
+                        tint = if (!toolbarVisible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(Res.string.session_controls_label), maxLines = 1)
+                }
             }
         }
     }
@@ -204,7 +232,7 @@ private fun SessionHeaderIcon(
             Icon(
                 icon,
                 contentDescription = label,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(LuminaIconSize.Medium),
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -225,7 +253,7 @@ internal fun SessionErrorOverlay(
             .padding(24.dp)
             .widthIn(max = 480.dp)
             .fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -237,7 +265,7 @@ internal fun SessionErrorOverlay(
             ConnectionFailedIllustration()
             Text(
                 text = stringResource(
-                    if (previouslyConnected) Res.string.session_connection_interrupted else Res.string.session_couldnt_connect,
+                    if (previouslyConnected) Res.string.session_connection_interrupted else Res.string.status_error,
                 ),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -263,10 +291,10 @@ internal fun SessionErrorOverlay(
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Refresh,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(LuminaIconSize.Medium),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(Res.string.session_try_again))
+                    Text(stringResource(Res.string.ux_try_again))
                 }
             }
         }
@@ -280,6 +308,7 @@ internal fun SessionFloatingToolbar(
     pickFile: () -> Unit,
     developerMode: Boolean = false,
     placement: com.lumina.ui.components.SessionToolbarPlacement = com.lumina.ui.components.SessionToolbarPlacement.Dock,
+    inlineKeyboardState: InlineSessionKeyboardState? = null,
     modifier: Modifier = Modifier,
 ) {
     val l10nSessionIsNotConnected = stringResource(Res.string.session_session_is_not_connected)
@@ -290,6 +319,7 @@ internal fun SessionFloatingToolbar(
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
     val media by viewModel.mediaState.collectAsState()
+    val transfers by viewModel.transferState.collectAsState()
     val tools by viewModel.toolsState.collectAsState()
     val companion by viewModel.companionState.collectAsState()
     val peerCapabilities = companion.companionSnapshot?.takeIf { it.supported }?.capabilities.orEmpty()
@@ -299,7 +329,7 @@ internal fun SessionFloatingToolbar(
     val fileTransferReason = sessionControlUnavailableReason(
         connected,
         SessionPermissionPolicy.checkFileTransfer(input.permissions),
-        supported = !connection.isGliffSession,
+        supported = connection.supportsRemoteFiles(transfers),
     )
     val clipboardReason = sessionControlUnavailableReason(
         connected,
@@ -309,6 +339,15 @@ internal fun SessionFloatingToolbar(
         connected,
         SessionPermissionPolicy.checkInput(input.permissions),
     )
+    val chatReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkChat(input.permissions),
+    )
+    val tunnelReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkTunnel(input.permissions),
+    )
+    val remoteFilesSupported = connection.supportsRemoteFiles(transfers)
     val screenshotReason = when {
         !connected -> l10nSessionIsNotConnected
         media.screenshotBusy -> l10nAScreenshotIsAlready
@@ -320,8 +359,54 @@ internal fun SessionFloatingToolbar(
     var powerMenuVisible by remember { mutableStateOf(false) }
     var transferDialogVisible by remember { mutableStateOf(false) }
     var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val inlineState = inlineKeyboardState.takeIf {
+        placement == com.lumina.ui.components.SessionToolbarPlacement.Dock && prefersOnScreenKeyboard && !connection.browserScreenViewOnly
+    }
+    val typingModeState = inlineKeyboardState.takeIf {
+        placement == com.lumina.ui.components.SessionToolbarPlacement.MobileMore && prefersOnScreenKeyboard && !connection.browserScreenViewOnly
+    }
+    if (inlineState != null) {
+        LaunchedEffect(imeOpen, keyboardEnabled, windowFocused, input.watchOnlyMode, connected) {
+            if (!imeOpen || !keyboardEnabled || !windowFocused || input.watchOnlyMode || !connected) {
+                inlineState.accessory.selection = inlineState.accessory.selection.copy(modifiers = emptySet())
+            }
+        }
+    }
+    val inlineKeyboard: (@Composable (Modifier) -> Unit)? = inlineState?.let { state ->
+        { slotModifier: Modifier ->
+            InlineSessionTypingInput(
+                state = state,
+                enabled = keyboardEnabled && !input.watchOnlyMode,
+                onInput = { events -> viewModel.sendLiteralInput(inlineKeyboardBatch(events, connection.isVncSession)) },
+                onSendDraft = { viewModel.sendInlineDraft(it) },
+                modifier = slotModifier.fillMaxWidth(),
+            )
+        }
+    }
+    val inlineKeyboardAccessory: (@Composable () -> Unit)? = if (inlineState != null && imeOpen && inlineState.focused) {
+        {
+            InlineSessionKeyboardAccessory(
+                state = inlineState,
+                enabled = keyboardEnabled && !input.watchOnlyMode,
+                active = true,
+                onInput = { events -> viewModel.sendLiteralInput(inlineKeyboardBatch(events, connection.isVncSession)) },
+                onHide = {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else {
+        null
+    }
     AnimatedVisibility(
-        visible = display.toolbarVisible && connected,
+        visible = connected && (placement == com.lumina.ui.components.SessionToolbarPlacement.MobileMore || display.toolbarVisible),
         enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
         exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(effectsSpec),
         modifier = modifier,
@@ -337,17 +422,21 @@ internal fun SessionFloatingToolbar(
             onFileTransfer = pickFile,
             fileTransferEnabled = fileTransferReason == null,
             fileTransferDisabledReason = fileTransferReason,
+            showClipboardAction = inlineState?.mode != InlineTypingMode.Draft,
             clipboardEnabled = clipboardReason == null,
             clipboardDisabledReason = clipboardReason,
+            clipboardInOverflow = placement != com.lumina.ui.components.SessionToolbarPlacement.MobileMore ||
+                !display.toolbarVisible || connection.browserScreenViewOnly,
             remoteFinderEnabled = fileTransferReason == null,
             remoteFinderDisabledReason = fileTransferReason,
+            remoteFilesSupported = remoteFilesSupported,
             fileTransferLabel =
             if (prefersOnScreenKeyboard) {
                 stringResource(
-                    Res.string.session_send_photo,
+                    Res.string.sui_send_file,
                 )
             } else {
-                stringResource(Res.string.session_send_file)
+                stringResource(Res.string.sui_send_file)
             },
             // It pastes whatever the clipboard holds, text or a picture: "Paste" in the dock, the
             // title bar, and the menu alike.
@@ -359,13 +448,14 @@ internal fun SessionFloatingToolbar(
             recordingEnabled = media.recordingEnabled,
             onToggleRecording = { viewModel.toggleRecording() },
             onToggleWatchOnly = { viewModel.toggleWatchOnlyMode() },
-            onTogglePointerMode = { viewModel.togglePointerMode() },
+            onSelectPointerMode = { viewModel.setPointerMode(it) },
             pointerMode = input.pointerMode,
             collaborationSupported = media.collaborationSupported,
             collaborationEnabled = media.collaborationEnabled,
             audioEnabled = media.audioEnabled,
             watchOnlyMode = input.watchOnlyMode,
             browserScreenViewOnly = connection.browserScreenViewOnly,
+            inputDisabledReason = inputReason,
             viewportBarVisible = display.viewportPresetBarVisible,
             keyboardVisible = input.keyboardSheetVisible,
             onToggleKeyboard =
@@ -387,8 +477,10 @@ internal fun SessionFloatingToolbar(
             },
             touchBarEnabled = touchBarEnabled,
             touchBarDisabledReason = inputReason ?: l10nTouchBarIsUnavailable,
-            onChat = { viewModel.toggleChat() },
+            onChat = if (connection.supportsLuminaTools) ({ viewModel.toggleChat() }) else null,
             chatVisible = tools.chatVisible,
+            chatEnabled = chatReason == null,
+            chatDisabledReason = chatReason,
             onScreenshot = { viewModel.takeScreenshot() },
             screenshotEnabled = screenshotReason == null,
             screenshotDisabledReason = screenshotReason,
@@ -396,10 +488,13 @@ internal fun SessionFloatingToolbar(
             switchSidesSupported = com.lumina.engine.protocol.SWITCH_SIDES_CAPABILITY in peerCapabilities,
             onToggleReverseScroll = { viewModel.toggleReverseScroll() },
             reverseScroll = input.reverseScroll,
-            onTunnels = { viewModel.toggleTunnelSheet() },
+            onTunnels = if (connection.supportsLuminaTools) ({ viewModel.toggleTunnelSheet() }) else null,
+            tunnelEnabled = tunnelReason == null,
+            tunnelDisabledReason = tunnelReason,
             powerActionsSupported =
             !connection.isVncSession &&
                 !connection.isRdpSession &&
+                !connection.isGliffSession &&
                 input.permissions.allowPowerActions,
             onPower = { powerMenuVisible = true },
             onTransferSession = if (com.lumina.engine.protocol.SESSION_TRANSFER_CAPABILITY in peerCapabilities) {
@@ -409,6 +504,17 @@ internal fun SessionFloatingToolbar(
             },
             developerMode = developerMode,
             placement = placement,
+            keyboardInput = inlineKeyboard,
+            keyboardAccessory = inlineKeyboardAccessory,
+            typingModeChoice = if (placement == com.lumina.ui.components.SessionToolbarPlacement.MobileMore &&
+                typingModeState != null && !connection.browserScreenViewOnly
+            ) {
+                { InlineTypingModeChoice(typingModeState, enabled = keyboardEnabled && !input.watchOnlyMode) }
+            } else {
+                null
+            },
+            toolbarVisible = display.toolbarVisible,
+            onToggleToolbar = { viewModel.toggleToolbar() },
         )
     }
 
@@ -453,6 +559,7 @@ internal fun SessionBottomBar(
     pickFile: () -> Unit,
     developerMode: Boolean = false,
     showDock: Boolean = true,
+    inlineKeyboardState: InlineSessionKeyboardState? = null,
     modifier: Modifier = Modifier,
 ) {
     val connection by viewModel.connectionState.collectAsState()
@@ -487,6 +594,7 @@ internal fun SessionBottomBar(
                 viewModel = viewModel,
                 pickFile = pickFile,
                 developerMode = developerMode,
+                inlineKeyboardState = inlineKeyboardState,
             )
         }
     }

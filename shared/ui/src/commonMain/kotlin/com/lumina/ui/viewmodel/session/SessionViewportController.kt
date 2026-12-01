@@ -100,23 +100,27 @@ class SessionViewportController(
         transformSink.value = SessionViewportTransform()
     }
 
-    fun togglePointerMode() = host.intent {
-        val next =
-            when (state.input.pointerMode) {
-                RemotePointerMode.TRACKPAD -> RemotePointerMode.ABSOLUTE
-                RemotePointerMode.ABSOLUTE -> RemotePointerMode.TRACKPAD
-            }
+    fun togglePointerMode() {
+        val next = when (host.container.stateFlow.value.input.pointerMode) {
+            RemotePointerMode.TRACKPAD -> RemotePointerMode.ABSOLUTE
+            RemotePointerMode.ABSOLUTE -> RemotePointerMode.TRACKPAD
+        }
+        setPointerMode(next)
+    }
+
+    fun setPointerMode(mode: RemotePointerMode) = host.intent {
+        if (state.input.pointerMode == mode) return@intent
         reduce {
             state.copy(
                 input = state.input.copy(
-                    pointerMode = next,
+                    pointerMode = mode,
                 ),
             )
         }
         resetPointer()
-        persistPointerMode(next)
-        interactionLogger.action("screen.session", "pointer_mode.change", mapOf("mode" to next.id))
-        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_mode, next.label)))
+        persistPointerMode(mode)
+        interactionLogger.action("screen.session", "pointer_mode.change", mapOf("mode" to mode.id))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_mode, mode.label)))
     }
 
     private suspend fun persistViewportPreset(presetId: String) {

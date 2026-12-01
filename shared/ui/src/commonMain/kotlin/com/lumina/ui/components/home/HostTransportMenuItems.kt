@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -27,7 +28,7 @@ internal fun HostTransportMenuItems(selected: TransportPreference, onSelect: (Tr
             text = {
                 Text(
                     preference.userLabel(),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
             },
@@ -38,7 +39,7 @@ internal fun HostTransportMenuItems(selected: TransportPreference, onSelect: (Tr
             contentPadding = PaddingValues(start = 46.dp, end = 12.dp),
             trailingIcon = {
                 if (isSelected) {
-                    Icon(OmarchyHomeIcons.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                    Icon(OmarchyHomeIcons.Check, null, Modifier.size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.primary)
                 } else {
                     Spacer(Modifier.size(16.dp))
                 }

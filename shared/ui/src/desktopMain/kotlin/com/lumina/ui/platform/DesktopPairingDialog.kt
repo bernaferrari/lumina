@@ -14,13 +14,13 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.pio_save_pairing_file
 import com.lumina.ui.res.platform_anyone_with_this_invitation_can_connect
-import com.lumina.ui.res.platform_computer_address
+import com.lumina.ui.res.gliff_host
 import com.lumina.ui.res.platform_copy_invitation
 import com.lumina.ui.res.platform_couldn_t_save_pairing_file
 import com.lumina.ui.res.platform_invitation_copied
 import com.lumina.ui.res.platform_on_the_other_device_choose_add
 import com.lumina.ui.res.platform_pair_a_device
-import com.lumina.ui.res.platform_preparing
+import com.lumina.ui.res.session_preparing
 import com.lumina.ui.res.platform_save_as_file
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,10 +42,10 @@ import kotlin.coroutines.resume
 internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismiss: () -> Unit) {
     val l10nPairADevice = stringResource(Res.string.platform_pair_a_device)
     val l10nCouldnTSavePairing = stringResource(Res.string.platform_couldn_t_save_pairing_file)
-    val l10nPreparing = stringResource(Res.string.platform_preparing)
+    val l10nPreparing = stringResource(Res.string.session_preparing)
     val l10nCopyInvitation = stringResource(Res.string.platform_copy_invitation)
     val l10nOnTheOtherDevice = stringResource(Res.string.platform_on_the_other_device_choose_add)
-    val l10nComputerAddress = stringResource(Res.string.platform_computer_address)
+    val l10nComputerAddress = stringResource(Res.string.gliff_host)
     val l10nAnyoneWithThisInvitation = stringResource(Res.string.platform_anyone_with_this_invitation_can_connect)
     val l10nSaveAsFile = stringResource(Res.string.platform_save_as_file)
     val l10nInvitationCopied = stringResource(Res.string.platform_invitation_copied)

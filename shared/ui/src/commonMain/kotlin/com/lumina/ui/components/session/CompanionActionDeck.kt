@@ -1,5 +1,8 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.components.modalAction
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -9,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -135,7 +137,7 @@ internal fun CompanionActionDeck(
                 )
             }
             OmarchyTextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null, Modifier.size(18.dp))
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null, Modifier.size(LuminaIconSize.Medium))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(Res.string.edit))
             }
@@ -209,7 +211,7 @@ internal fun CompanionActionDeck(
             if (!enabled && unavailableReason != null) {
                 Text(unavailableReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (onRetry != null) {
-                    OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.companion_deck_try_again)) }
+                    OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.ux_try_again)) }
                 }
             }
         }
@@ -250,7 +252,7 @@ private fun DeckPad(
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberLuminaHaptics()
     val colors = MaterialTheme.colorScheme
-    val unavailableState = status?.let { stringResource(Res.string.companion_deck_unavailable_state, it) }
+    val unavailableState = status?.let { stringResource(Res.string.common_unavailable, it) }
     // Direct press feedback stays instantaneous for frequently repeated controls.
     Surface(
         onClick = {
@@ -266,7 +268,7 @@ private fun DeckPad(
             role = Role.Button
             unavailableState?.let { stateDescription = it }
         },
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = colors.primary.copy(
             alpha = if (pressed) {
                 0.22f
@@ -321,7 +323,7 @@ private fun DeckPad(
                         },
                     )
                 } else {
-                    Icon(deckIcon(favorite), null, Modifier.size(22.dp), tint = iconTint)
+                    Icon(deckIcon(favorite), null, Modifier.size(LuminaIconSize.Large), tint = iconTint)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(favorite.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
@@ -347,7 +349,7 @@ private fun DeckPad(
                         },
                     )
                 } else {
-                    Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = iconTint)
+                    Icon(deckIcon(favorite), null, Modifier.size(LuminaIconSize.Hero), tint = iconTint)
                 }
                 Spacer(Modifier.weight(1f))
                 Text(favorite.label, style = MaterialTheme.typography.titleMedium)
@@ -378,7 +380,6 @@ private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DeckEditor(
     catalog: List<CompanionFavorite>,
@@ -389,16 +390,16 @@ private fun DeckEditor(
     onLayoutChange: (CompanionDeckLayout) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        shape = com.lumina.ui.components.luminaSheetShape(),
-        tonalElevation = 0.dp,
-        onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(
-            initialValue = SheetValue.Hidden,
-            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        ),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        dragHandle = { com.lumina.ui.components.LuminaSheetDragHandle() },
+    // The same frame as every other modal: platform sheet on phones, pinned dialog elsewhere.
+    com.lumina.ui.components.LuminaDialogFrame(
+        title = { Text(stringResource(Res.string.companion_deck_editor_title), style = com.lumina.ui.components.modalTitleStyle()) },
+        onDismiss = onDismiss,
+        scrollContent = false,
+        footer = {
+            com.lumina.ui.components.OmarchyButton(onClick = onDismiss, modifier = Modifier.modalAction()) {
+                Text(stringResource(Res.string.done))
+            }
+        },
     ) {
         DeckEditorContent(
             catalog = catalog,
@@ -409,6 +410,7 @@ private fun DeckEditor(
             modifier = Modifier.imePadding(),
             onMove = onMove,
             onLayoutChange = onLayoutChange,
+            framed = true,
         )
     }
 }
@@ -424,13 +426,19 @@ internal fun DeckEditorContent(
     onMove: (String, Int) -> Unit = { _, _ -> },
     layout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
     onLayoutChange: (CompanionDeckLayout) -> Unit = {},
+    framed: Boolean = false,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val selected = favorites.map { it.key }.toSet()
     val available = catalog.map { it.key }.toSet()
     val choices = (favorites.filter { it.key !in available } + catalog).filter { it.label.contains(query.trim(), ignoreCase = true) }
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item(key = "heading") {
+    LazyColumn(
+        modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(if (framed) 0.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Inside a modal frame the frame draws the title and close button.
+        if (!framed) item(key = "heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(Res.string.companion_deck_editor_title),
@@ -462,9 +470,9 @@ internal fun DeckEditorContent(
                         val layoutContentDescription = stringResource(Res.string.companion_deck_layout_content_description, optionLabel)
                         val layoutStateDescription = stringResource(
                             if (layout == option) {
-                                Res.string.companion_deck_layout_selected
+                                Res.string.settings_selected
                             } else {
-                                Res.string.companion_deck_layout_not_selected
+                                Res.string.settings_not_selected
                             },
                         )
                         LuminaChip(
@@ -497,13 +505,13 @@ internal fun DeckEditorContent(
                 onCheckedChange = { onToggle(favorite) },
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
             ) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(deckIcon(favorite), null, Modifier.padding(end = 14.dp).size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                    Icon(deckIcon(favorite), null, Modifier.padding(end = 14.dp).size(LuminaIconSize.Large), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f)) {
                         Text(favorite.label, style = MaterialTheme.typography.bodyLarge)
                         Text(
@@ -550,7 +558,7 @@ internal fun DeckEditorContent(
 @Composable
 private fun companionDeckLayoutLabel(layout: CompanionDeckLayout): String = stringResource(
     when (layout) {
-        CompanionDeckLayout.AUTO -> Res.string.companion_deck_layout_auto
+        CompanionDeckLayout.AUTO -> Res.string.aui_transport_label_auto
         CompanionDeckLayout.ONE_COLUMN -> Res.string.companion_deck_layout_one_column
         CompanionDeckLayout.TWO_COLUMNS -> Res.string.companion_deck_layout_two_columns
         CompanionDeckLayout.THREE_COLUMNS -> Res.string.companion_deck_layout_three_columns

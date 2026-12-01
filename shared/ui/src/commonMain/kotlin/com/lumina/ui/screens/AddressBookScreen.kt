@@ -1,5 +1,7 @@
 package com.lumina.ui.screens
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -242,7 +243,7 @@ fun AddressBookScreen(
                             LuminaSearchField(
                                 query = query,
                                 onQueryChange = { query = it },
-                                label = stringResource(Res.string.ui_find_a_computer_8d3410),
+                                label = stringResource(Res.string.home_search_computers),
                                 modifier = Modifier.weight(1f),
                             )
                             if (pageAdd == SavedComputersAddPlacement.Header) {
@@ -332,7 +333,7 @@ fun AddressBookScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDeleteId = null },
-            title = stringResource(Res.string.ab_remove_title, com.lumina.ui.text.computerDisplayName(host.displayName)),
+            title = stringResource(Res.string.screens_remove, com.lumina.ui.text.computerDisplayName(host.displayName)),
             confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
@@ -353,7 +354,7 @@ fun AddressBookScreen(
             visible = true,
             onDismiss = { pendingDeleteVncId = null },
             title = stringResource(Res.string.screens_remove).fill(machine.name),
-            confirmLabel = stringResource(Res.string.screens_remove_2),
+            confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
                 viewModel.deleteVncMachine(machine)
@@ -369,7 +370,7 @@ fun AddressBookScreen(
             visible = true,
             onDismiss = { pendingDeleteRdpId = null },
             title = stringResource(Res.string.screens_remove).fill(machine.name),
-            confirmLabel = stringResource(Res.string.screens_remove_2),
+            confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
                 viewModel.deleteRdpMachine(machine)
@@ -391,13 +392,13 @@ private fun SavedComputersEmpty(onAdd: () -> Unit, modifier: Modifier = Modifier
     ) {
         Box(
             Modifier.size(56.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, LuminaCorners.Pane),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
                 contentDescription = null,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(LuminaIconSize.Large),
                 tint = MaterialTheme.colorScheme.primary,
             )
         }
@@ -491,8 +492,8 @@ internal fun AddressBookEntryDialog(
                 onClick = { onConfirm(name.trim(), platform, notes.trim()) },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.heightIn(min = 48.dp),
-                shape = RoundedCornerShape(4.dp),
-            ) { Text(stringResource(Res.string.save)) }
+                shape = LuminaCorners.Pane,
+            ) { Text(stringResource(Res.string.common_save)) }
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -519,10 +520,10 @@ internal fun AddressBookEntryDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     stringResource(Res.string.ab_platform),
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FlowRow(
@@ -541,10 +542,10 @@ internal fun AddressBookEntryDialog(
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
                                 },
-                                RoundedCornerShape(4.dp),
+                                LuminaCorners.Pane,
                             ),
                         ) {
-                            Text(friendlyPlatformLabel(p).asString(), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp))
+                            Text(friendlyPlatformLabel(p).asString(), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

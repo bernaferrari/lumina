@@ -31,7 +31,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
     val l10nPinMustBeAt = stringResource(Res.string.app_pin_must_be_at_least_4)
     val l10nEnterThePinAgain = stringResource(Res.string.app_enter_the_pin_again)
     val l10nPinsDoNotMatch = stringResource(Res.string.app_pins_do_not_match)
-    val l10nSave = stringResource(Res.string.app_save)
+    val l10nSave = stringResource(Res.string.common_save)
     var pin by remember(visible) { mutableStateOf("") }
     var confirm by remember(visible) { mutableStateOf("") }
     var validationRequested by remember(visible) { mutableStateOf(false) }

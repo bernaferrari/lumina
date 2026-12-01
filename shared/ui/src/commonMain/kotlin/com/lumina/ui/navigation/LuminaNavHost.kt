@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -26,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
@@ -40,6 +42,7 @@ import com.lumina.ui.components.home.AddComputerFlow
 import com.lumina.ui.components.home.AddComputerOutcome
 import com.lumina.ui.components.home.rememberAddComputerFlowState
 import com.lumina.ui.platform.LuminaBackHandler
+import com.lumina.ui.platform.PictureInPicture
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.luminaPlatformBackShortcuts
 import com.lumina.ui.platform.writeClipboardText
@@ -67,6 +70,7 @@ import org.koin.compose.koinInject
 fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, homeViewModel: HomeViewModel = koinInject()) {
     val l10nCouldnTOpenThis = stringResource(Res.string.app_couldn_t_open_this_computer_try)
     val l10nConnectivitySettingsCopied = stringResource(Res.string.app_connectivity_settings_copied)
+    val pictureInPictureActive = PictureInPicture.active
     val homeResume = remember { HomeResumeSignal() }
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
@@ -300,6 +304,10 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         androidx.compose.runtime.CompositionLocalProvider(
             com.lumina.ui.components.LocalSnackbarClearance provides snackbarClearance,
         ) {
+            if (pictureInPictureActive && backStack.lastOrNull() !is LuminaSessionRoute) {
+                Box(Modifier.fillMaxSize().background(Color.Black))
+                return@CompositionLocalProvider
+            }
             NavDisplay(
                 backStack = backStack,
                 onBack = navigateBack,
@@ -361,7 +369,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                         if (!route.admittedInThisProcess) return@entry
                         val overHome = establishedSession != route && !route.companionMode
                         Box(Modifier.fillMaxSize()) {
-                            if (overHome) {
+                            if (overHome && !pictureInPictureActive) {
                                 // The same home, still visible behind the connection dialog. It
                                 // never handles a resume: that would reset Home mid-connect.
                                 HomeScreen(viewModel = homeViewModel)
@@ -384,12 +392,12 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             val top = backStack.lastOrNull()
             val homeAlreadyShowsDialogs = top == LuminaHomeRoute ||
                 (top is LuminaSessionRoute && top != establishedSession && !top.companionMode)
-            if (!homeAlreadyShowsDialogs) {
+            if (!homeAlreadyShowsDialogs && !pictureInPictureActive) {
                 val homeState by homeViewModel.container.stateFlow.collectAsState()
                 AddComputerFlow(rememberAddComputerFlowState(), homeViewModel, AddComputerOutcome.Open)
                 PendingRelayInvitation(homeState, homeViewModel)
             }
-            launchGate.pending?.let { pending ->
+            if (!pictureInPictureActive) launchGate.pending?.let { pending ->
                 when (pending.kind) {
                     SessionCredentialKind.VNC -> LuminaVncPasswordDialog(
                         visible = true,
@@ -414,10 +422,12 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 }
             }
         }
-        com.lumina.ui.components.LuminaSnackbarHost(
-            snackbarHostState,
-            Modifier.align(Alignment.BottomCenter),
-            clearance = snackbarClearance.value,
-        )
+        if (!pictureInPictureActive) {
+            com.lumina.ui.components.LuminaSnackbarHost(
+                snackbarHostState,
+                Modifier.align(Alignment.BottomCenter),
+                clearance = snackbarClearance.value,
+            )
+        }
     }
 }

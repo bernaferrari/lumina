@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,7 +75,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
         }
     }
     LuminaConnectionDialog(
-        title = stringResource(Res.string.session_chat),
+        title = stringResource(Res.string.common_chat),
         onDismiss = onDismiss,
         footer = {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,7 +94,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
                 OmarchyButton(onClick = ::send, enabled = draft.isNotBlank() && !sending, modifier = Modifier.heightIn(min = 56.dp)) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Send,
-                        contentDescription = stringResource(Res.string.session_send_cd),
+                        contentDescription = stringResource(Res.string.send),
                     )
                 }
             }
@@ -147,7 +148,7 @@ private fun ChatBubble(message: ChatMessage) {
     ) {
         Surface(
             color = container,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
             modifier = Modifier.widthIn(max = 420.dp),
         ) {
             Text(

@@ -1,5 +1,7 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,16 +47,16 @@ internal fun NearbyComputerResults(
         verticalAlignment = Alignment.Top,
     ) {
         if (discovering) {
-            com.lumina.ui.components.LuminaLoadingIndicator(Modifier.padding(top = 1.dp), size = 16.dp)
+            com.lumina.ui.components.LuminaLoadingIndicator(Modifier.padding(top = 2.dp), size = 16.dp)
         } else {
             Icon(
                 if (error != null) OmarchyHomeIcons.Warning else OmarchyHomeIcons.Nearby,
                 null,
-                Modifier.padding(top = 1.dp).size(16.dp),
+                Modifier.padding(top = 2.dp).size(LuminaIconSize.Small),
                 tint = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 stringResource(
                     when {
@@ -64,12 +66,12 @@ internal fun NearbyComputerResults(
                         else -> Res.string.nearby_results_title
                     },
                 ),
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             if (!discovering && (error != null || hosts.isEmpty())) {
                 Text(
                     error ?: stringResource(Res.string.nearby_empty_help),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -93,17 +95,17 @@ internal fun NearbyComputerResults(
             onClick = onRetry,
             enabled = !discovering,
             modifier = Modifier.heightIn(min = 44.dp),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
         ) {
             Text(
                 stringResource(Res.string.nearby_search_again),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.labelLarge,
             )
         }
         OmarchyTextButton(onClick = onAddress, modifier = Modifier.heightIn(min = 44.dp)) {
             Text(
                 stringResource(Res.string.nearby_use_address),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.labelLarge,
             )
         }
     }

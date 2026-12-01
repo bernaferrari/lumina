@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +51,7 @@ internal fun NativeVideoInterruptionOverlay(
 ) {
     val colors = MaterialTheme.colorScheme
     val l10nConnectionInterrupted = stringResource(Res.string.session_connection_interrupted)
-    val l10nVideoIsTurnedOff2 = stringResource(Res.string.session_video_is_turned_off_2)
+    val l10nVideoIsTurnedOff2 = stringResource(Res.string.sui_native_video_turned_off)
     val l10nVideoInterrupted = stringResource(Res.string.session_video_interrupted)
     val l10nUpdatingVideo = stringResource(Res.string.session_updating_video)
     val l10nTurnVideoOn = stringResource(Res.string.session_turn_video_on)
@@ -90,7 +91,7 @@ internal fun NativeVideoInterruptionOverlay(
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                 } else {
                     OmarchyButton(onClick = onRetryVideo ?: onRetry) {
-                        Text(stringResource(Res.string.session_diagnostic_reconnect))
+                        Text(stringResource(Res.string.session_reconnect))
                     }
                 }
                 if (!nativeVideo.connected && onLeave != null) {
@@ -140,9 +141,9 @@ internal fun SoftwareVideoPlaceholderOverlay(
             val failure = error ?: stream.error
             when {
                 videoStalled -> {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(LuminaIconSize.Hero))
                     Text(
-                        stringResource(Res.string.ui_video_interrupted_7a669f),
+                        stringResource(Res.string.session_video_interrupted),
                         style = MaterialTheme.typography.titleMedium,
                         textAlign = TextAlign.Center,
                     )
@@ -169,7 +170,7 @@ internal fun SoftwareVideoPlaceholderOverlay(
                     }
                 }
                 !videoWanted -> {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(LuminaIconSize.Hero))
                     Text(stringResource(Res.string.ui_video_is_off_78d58e), style = MaterialTheme.typography.titleMedium)
                     Text(
                         stringResource(videoOffEmptyStateBody(companionSupported)),
@@ -185,7 +186,7 @@ internal fun SoftwareVideoPlaceholderOverlay(
                     Text(stringResource(Res.string.ui_waiting_for_pairing_ddef1c))
                 }
                 failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(LuminaIconSize.Hero))
                     Text(
                         if (videoOnly) l10nScreenConnectionUnavailable else l10nVideoInterrupted,
                         style = MaterialTheme.typography.titleMedium,
@@ -219,7 +220,7 @@ internal fun SoftwareVideoPlaceholderOverlay(
                 }
                 // Not paired yet is a step to take, not a failure.
                 !paired -> {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(LuminaIconSize.Hero))
                     Text(
                         if (videoOnly) l10nPairWithSunshine else stringResource(Res.string.ux_screen_setup),
                         style = MaterialTheme.typography.titleMedium,
@@ -265,7 +266,7 @@ internal fun BoxScope.CollapsedRemoteControlsOverlay(
     Surface(
         onClick = onOpenKeyboard,
         enabled = keyboardGate.enabled,
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = colors.surface.copy(alpha = .94f),
         border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
@@ -273,7 +274,7 @@ internal fun BoxScope.CollapsedRemoteControlsOverlay(
         },
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(22.dp))
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(LuminaIconSize.Large))
         }
     }
     // Controls open OVER the picture (RVW-T): immersive survives them,
@@ -284,7 +285,7 @@ internal fun BoxScope.CollapsedRemoteControlsOverlay(
     ) {
         Surface(
             onClick = onExpandControls,
-            shape = RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
             color = colors.surface.copy(alpha = .94f),
             border = BorderStroke(1.dp, colors.outlineVariant),
             modifier = Modifier.size(48.dp),
@@ -293,14 +294,14 @@ internal fun BoxScope.CollapsedRemoteControlsOverlay(
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp,
                     l10nShowWindowControls,
-                    Modifier.size(22.dp),
+                    Modifier.size(LuminaIconSize.Large),
                 )
             }
         }
         if (immersive) {
             Surface(
                 onClick = onExitImmersive,
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 color = colors.surface.copy(alpha = .94f),
                 border = BorderStroke(1.dp, colors.outlineVariant),
                 modifier = Modifier.size(48.dp),
@@ -309,7 +310,7 @@ internal fun BoxScope.CollapsedRemoteControlsOverlay(
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit,
                         l10nExitFullScreen,
-                        Modifier.size(22.dp),
+                        Modifier.size(LuminaIconSize.Large),
                     )
                 }
             }
@@ -360,7 +361,7 @@ internal fun SunshinePairingDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (pairingPin == null) {
-                    Text(stringResource(Res.string.ux_screen_pair_body, host ?: stringResource(Res.string.sui_your_computer)))
+                    Text(stringResource(Res.string.ux_screen_pair_body, host ?: stringResource(Res.string.msg_your_computer)))
                 } else {
                     // Say exactly where the PIN goes: Sunshine's own web page, on the other computer.
                     Text(

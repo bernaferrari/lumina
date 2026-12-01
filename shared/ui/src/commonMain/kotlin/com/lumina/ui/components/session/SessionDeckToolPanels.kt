@@ -1,4 +1,5 @@
 package com.lumina.ui.components.session
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Box
@@ -114,7 +115,7 @@ internal fun SessionDeckToolPanels(
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Close,
                             l10nCloseMenu,
-                            Modifier.size(20.dp),
+                            Modifier.size(LuminaIconSize.Medium),
                             tint = fg,
                         )
                     }
@@ -214,7 +215,7 @@ internal fun SessionDeckToolPanels(
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Back,
                             l10nBackToWindows,
-                            Modifier.size(20.dp),
+                            Modifier.size(LuminaIconSize.Medium),
                             tint = fg,
                         )
                     }
@@ -227,7 +228,7 @@ internal fun SessionDeckToolPanels(
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Close,
                             l10nClose,
-                            Modifier.size(20.dp),
+                            Modifier.size(LuminaIconSize.Medium),
                             tint = fg,
                         )
                     }

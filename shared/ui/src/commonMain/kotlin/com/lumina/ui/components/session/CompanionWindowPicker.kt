@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -7,7 +8,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
@@ -288,8 +289,8 @@ internal fun CompanionWindowPicker(
                 Text(
                     snapshot.windows.distinctBy { it.address }.size.toString(),
                     Modifier.padding(start = 8.dp)
-                        .background(colors.surfaceContainerHighest, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                        .background(colors.surfaceContainerHighest, LuminaCorners.Pane)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -300,13 +301,13 @@ internal fun CompanionWindowPicker(
                             with(com.lumina.ui.components.home.OmarchyHomeIcons) { if (pinned) PinFilled else Pin },
                             if (pinned) l10nUnpinWindowsPanel else l10nPinWindowsPanelTo,
                             // Upright and solid when pinned, tilted outline when loose: the usual pin convention.
-                            Modifier.size(18.dp).rotate(if (pinned) 0f else 45f),
+                            Modifier.size(LuminaIconSize.Medium).rotate(if (pinned) 0f else 45f),
                             tint = if (pinned) colors.primary else colors.onSurfaceVariant,
                         )
                     }
                 }
                 IconButton(onClick = onClose) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows, Modifier.size(20.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows, Modifier.size(LuminaIconSize.Medium))
                 }
             }
             LuminaSearchField(
@@ -364,7 +365,7 @@ internal fun CompanionWindowPicker(
                     Text(
                         text,
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = when {
                             error -> colors.error
                             lifted != null -> colors.primary
@@ -478,7 +479,19 @@ internal fun CompanionWindowPicker(
             }
             if (onArrange != null) {
                 HorizontalDivider()
-                OmarchyTextButton(onClick = onArrange, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(fineArrange) }
+                // Arranging is the sheet's second job, so it reads as a real action, not a link.
+                com.lumina.ui.components.OmarchyOutlinedButton(
+                    onClick = onArrange,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+                ) {
+                    androidx.compose.material3.Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
+                        null,
+                        Modifier.size(LuminaIconSize.Small),
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                    Text(fineArrange)
+                }
             }
         }
         if (arrange.dragging && lifted != null) WindowDragGhost(arrange, lifted, reducedMotion)

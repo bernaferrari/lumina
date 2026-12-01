@@ -91,14 +91,14 @@ internal fun sunshineDeckSubstate(
 ): StringResource? = when {
     // A live stall needs feedback even though the transport is still connected.
     phase == SunshineStreamPhase.STREAMING && videoStalled ->
-        Res.string.sui_substate_video_interrupted
+        Res.string.session_video_interrupted
     phase == SunshineStreamPhase.STREAMING -> null
     companionControls && !videoEnabled -> Res.string.sui_substate_video_off
     companionControls && (error != null || phase == SunshineStreamPhase.FAILED) ->
         Res.string.sui_substate_video_unavailable
     !videoOnly -> null
     !videoEnabled -> Res.string.sui_substate_stream_stopped
-    error != null || phase == SunshineStreamPhase.FAILED -> Res.string.sui_substate_connection_interrupted
+    error != null || phase == SunshineStreamPhase.FAILED -> Res.string.session_connection_interrupted
     !identityAvailable -> Res.string.sui_substate_pairing_required
     else -> Res.string.sui_substate_ready_to_connect
 }

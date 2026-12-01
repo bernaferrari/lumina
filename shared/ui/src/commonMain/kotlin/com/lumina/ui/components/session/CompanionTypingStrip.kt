@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,8 +69,8 @@ internal fun CompanionTypingStrip(
     val l10nTab = stringResource(Res.string.session_tab)
     val l10nUseThePhoneS = stringResource(Res.string.session_use_the_phone_s_keyboard)
     val l10nUseLuminaSKeyboard = stringResource(Res.string.session_use_lumina_s_keyboard)
-    val localizedCompanionPointerTrackpad = stringResource(Res.string.companion_pointer_trackpad)
-    val localizedHideKeyboard = stringResource(Res.string.ui_hide_keyboard_a4f903)
+    val localizedCompanionPointerTrackpad = stringResource(Res.string.session_trackpad)
+    val localizedHideKeyboard = stringResource(Res.string.inline_keyboard_hide)
 
     val colors = MaterialTheme.colorScheme
     val send by rememberUpdatedState(onInput)
@@ -158,19 +159,19 @@ internal fun CompanionTypingStrip(
                     Icon(
                         if (luminaKeys) OmarchyHomeIcons.Keyboard else OmarchyHomeIcons.Grid,
                         if (luminaKeys) l10nUseThePhoneS else l10nUseLuminaSKeyboard,
-                        Modifier.size(20.dp),
+                        Modifier.size(LuminaIconSize.Medium),
                     )
                 }
                 if (onTrackpad != null) {
                     IconButton(onClick = onTrackpad) {
-                        Icon(OmarchyHomeIcons.Trackpad, localizedCompanionPointerTrackpad, Modifier.size(20.dp))
+                        Icon(OmarchyHomeIcons.Trackpad, localizedCompanionPointerTrackpad, Modifier.size(LuminaIconSize.Medium))
                     }
                 }
                 IconButton(onClick = {
                     keyboard?.hide()
                     onClose()
                 }) {
-                    Icon(OmarchyHomeIcons.Close, localizedHideKeyboard, Modifier.size(20.dp))
+                    Icon(OmarchyHomeIcons.Close, localizedHideKeyboard, Modifier.size(LuminaIconSize.Medium))
                 }
             }
         }
@@ -263,17 +264,14 @@ private fun androidx.compose.foundation.layout.RowScope.VirtualKey(
         Modifier
             .weight(weight)
             .height(42.dp)
-            .background(if (latched) colors.primary else colors.surfaceContainerHighest, RoundedCornerShape(4.dp))
+            .background(if (latched) colors.primary else colors.surfaceContainerHighest, LuminaCorners.Pane)
             .semantics { selected = latched }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = if (small) 12.sp else 16.sp,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            ),
+            style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,
             color = if (latched) colors.onPrimary else colors.onSurface,
             maxLines = 1,
         )
@@ -297,13 +295,13 @@ private fun StripKey(label: String, enabled: Boolean, latched: Boolean = false, 
             Modifier
                 .heightIn(min = 36.dp)
                 .widthIn(min = 36.dp)
-                .background(if (latched) colors.primary else colors.surfaceContainerHighest, RoundedCornerShape(4.dp))
+                .background(if (latched) colors.primary else colors.surfaceContainerHighest, LuminaCorners.Pane)
                 .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 label,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                 color = if (latched) colors.onPrimary else colors.onSurface,
             )
         }

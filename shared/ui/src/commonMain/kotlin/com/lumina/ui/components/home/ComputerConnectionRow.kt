@@ -1,5 +1,7 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -89,7 +91,7 @@ internal fun ComputerConnectionRow(
             .onFocusChanged { rowFocused = it.isFocused }
             .hoverable(rowInteraction)
             .clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onConnect)
-            .padding(start = if (desktopLayout) 20.dp else 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -100,7 +102,7 @@ internal fun ComputerConnectionRow(
             Icon(
                 icon,
                 null,
-                Modifier.size(20.dp),
+                Modifier.size(LuminaIconSize.Medium),
                 tint = if (active) colors.primary else colors.onSurfaceVariant,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -108,23 +110,19 @@ internal fun ComputerConnectionRow(
                     Text(
                         title,
                         Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.sp,
-                        ),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     badge?.let { ComputerBadge(it) }
                 }
                 if (subtitle.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        StatusDot(tone)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // A dot only when it says something: reachable now, or needs attention.
+                        if (tone != ComputerRowTone.Quiet) StatusDot(tone)
                         Text(
                             subtitle,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+                            style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -140,18 +138,18 @@ internal fun ComputerConnectionRow(
                 ) {
                     Text(
                         stringResource(Res.string.connect),
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, letterSpacing = 0.sp),
+                        style = MaterialTheme.typography.labelMedium,
                         color = colors.primary,
                     )
-                    Icon(OmarchyHomeIcons.Forward, null, Modifier.size(14.dp), tint = colors.primary)
+                    Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Small), tint = colors.primary)
                 }
             }
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         OmarchyHomeIcons.More,
-                        stringResource(Res.string.ux_computer_options_for, title),
-                        Modifier.size(20.dp),
+                        stringResource(Res.string.session_options_for, title),
+                        Modifier.size(LuminaIconSize.Medium),
                         tint = colors.onSurfaceVariant,
                     )
                 }
@@ -164,7 +162,7 @@ internal fun ComputerConnectionRow(
                     Text(
                         title,
                         Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
-                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
+                        style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -201,13 +199,13 @@ internal fun ComputerMenuItem(
 ) {
     val tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     OmarchyDropdownMenuItem(
-        text = { Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp)) },
-        leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
+        text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
+        leadingIcon = { Icon(icon, null, Modifier.size(LuminaIconSize.Medium)) },
         trailingIcon = trailing?.let {
             {
                 Text(
                     it,
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -237,8 +235,8 @@ private fun ComputerBadge(label: String) {
         label,
         Modifier
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f), MaterialTheme.shapes.extraSmall)
-            .padding(horizontal = 6.dp, vertical = 1.dp),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 0.4.sp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
     )

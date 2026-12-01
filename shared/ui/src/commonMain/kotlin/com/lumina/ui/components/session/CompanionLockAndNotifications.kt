@@ -1,5 +1,8 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -27,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -104,7 +106,7 @@ internal fun CompanionLockScreen(
     }
     Surface(
         modifier.widthIn(max = 380.dp).fillMaxWidth().padding(16.dp),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -114,7 +116,7 @@ internal fun CompanionLockScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Icon(OmarchyHomeIcons.Lock, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(OmarchyHomeIcons.Lock, null, Modifier.size(LuminaIconSize.Hero), tint = MaterialTheme.colorScheme.primary)
             Text(
                 stringResource(Res.string.sui_host_is_locked, hostName),
                 style = MaterialTheme.typography.titleMedium,
@@ -252,7 +254,7 @@ private fun CompanionNotificationIndicator(count: Int, available: Boolean, onTog
     Surface(
         // The click area is the 48dp minimum; the chip itself stays compact inside it.
         Modifier.clickable(role = Role.Button, onClick = onToggle).minimumInteractiveComponentSize(),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         // An empty inbox stays findable but recedes; it floats over the remote's own bar.
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (quiet) 0.72f else 1f),
         border = BorderStroke(1.dp, if (available) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error),
@@ -265,7 +267,7 @@ private fun CompanionNotificationIndicator(count: Int, available: Boolean, onTog
             Icon(
                 if (available) OmarchyHomeIcons.Bell else OmarchyHomeIcons.Warning,
                 if (available) l10nNotifications else l10nNotificationsUnavailable,
-                Modifier.size(15.dp),
+                Modifier.size(LuminaIconSize.Small),
                 tint = when {
                     !available -> MaterialTheme.colorScheme.error
                     quiet -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -301,13 +303,13 @@ private fun CompanionNotificationInbox(
     val l10nPopUpNewOnes = stringResource(Res.string.session_pop_up_new_ones)
     Surface(
         Modifier.width(320.dp),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(Res.string.ui_notifications_788011), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(Res.string.session_notifications), style = MaterialTheme.typography.titleSmall)
             when {
                 !available -> Text(
                     stringResource(Res.string.ui_the_computer_s_notifications_couldn_t_be_read_2e4500),
@@ -354,7 +356,7 @@ internal fun NotificationPreferenceRow(title: String, checked: Boolean, onChecke
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(LuminaCorners.Pane)
             .background(if (hovered || focused || pressed) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
             .hoverable(interaction)
             .toggleable(
@@ -382,7 +384,7 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
     val l10nNotification = stringResource(Res.string.session_notification)
     Surface(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -392,7 +394,7 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
                 if (notification.app.isNotBlank()) {
                     Text(
                         notification.app,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -400,14 +402,14 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
                     notification.summary.ifBlank {
                         l10nNotification
                     },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (notification.body.isNotBlank()) {
                     Text(
                         notification.body,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -439,7 +441,7 @@ internal fun CompanionNotificationBell(
                     count > 0 -> l10nNotifications.fill(count)
                     else -> l10nNotifications2
                 },
-                Modifier.size(20.dp),
+                Modifier.size(LuminaIconSize.Medium),
                 tint = when {
                     !available -> MaterialTheme.colorScheme.error
                     open || count > 0 -> MaterialTheme.colorScheme.primary

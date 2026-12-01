@@ -10,4 +10,5 @@ data class GliffProfile(
     val username: String,
     val hostKeyAlgorithm: String,
     val hostKeyFingerprint: String,
+    val softwareCapture: Boolean = false,
 )

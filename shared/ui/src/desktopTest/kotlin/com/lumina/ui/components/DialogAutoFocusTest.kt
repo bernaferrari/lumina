@@ -10,7 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.components.session.SessionTransferDialog
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.protocol_computer_address
+import com.lumina.ui.res.gliff_host
 import com.lumina.ui.res.ui_pin_3adadd
 import com.lumina.ui.security.SetPinDialog
 import com.lumina.ui.testing.l10n
@@ -48,7 +48,7 @@ class DialogAutoFocusTest {
     )
 
     @Test fun addVncFocusesTheAddress() = assertEquals(
-        l10n(Res.string.protocol_computer_address),
+        l10n(Res.string.gliff_host),
         focusedField {
             LuminaAddVncMachineSheet(true, {}, {})
         },

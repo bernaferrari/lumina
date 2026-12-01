@@ -1,10 +1,10 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,14 +58,12 @@ fun LuminaRelayConnectCard(
                     Text(
                         text = myDeviceId,
                         style = MaterialTheme.typography.headlineSmall,
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     if (!myDevicePassword.isNullOrBlank()) {
                         Text(
                             text = l10nPassword.fill(myDevicePassword),
                             style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
@@ -93,7 +91,7 @@ fun LuminaRelayConnectCard(
                     onValueChange = { deviceId = it.filter { character -> character in '0'..'9' }.take(9) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = stringResource(Res.string.ui_lumina_id_473445),
+                    label = stringResource(Res.string.platform_lumina_id),
                     placeholder = { Text(stringResource(Res.string.ui_9_digit_id_a9701f)) },
                     keyboardOptions =
                     KeyboardOptions(
@@ -106,7 +104,7 @@ fun LuminaRelayConnectCard(
                     onValueChange = { password = it.take(32) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = stringResource(Res.string.ui_password_8be3c9),
+                    label = stringResource(Res.string.auth_password),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions =
                     KeyboardOptions(
@@ -128,7 +126,7 @@ fun LuminaRelayConnectCard(
                     if (id.length == 9 && pass.isNotEmpty()) onConnect(id, pass)
                 },
                 enabled = deviceId.length == 9 && password.isNotBlank(),
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text(stringResource(Res.string.connect))

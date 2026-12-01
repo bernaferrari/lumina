@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -118,6 +118,7 @@ internal fun RemoteDesktopCanvas(
     onPhysicalKeyDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onFramePresented: (Long?) -> Unit = {},
+    pictureOnly: Boolean = false,
 ) {
     val l10nControlsFloatOverThe = stringResource(Res.string.session_controls_float_over_the_video_once)
     val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
@@ -176,7 +177,7 @@ internal fun RemoteDesktopCanvas(
     var openedReadable by remember { mutableStateOf(false) }
     LaunchedEffect(areaSize, frameSize.value) {
         val (frameWidth, frameHeight) = frameSize.value ?: return@LaunchedEffect
-        if (openedReadable || !supportsPinchZoomViewport || !prefersOnScreenKeyboard) return@LaunchedEffect
+        if (pictureOnly || openedReadable || !supportsPinchZoomViewport || !prefersOnScreenKeyboard) return@LaunchedEffect
         if (areaSize.width <= 0 || frameWidth <= 0 || frameHeight <= 0) return@LaunchedEffect
         openedReadable = true
         val fittedHeight = areaSize.width * frameHeight.toFloat() / frameWidth
@@ -218,7 +219,7 @@ internal fun RemoteDesktopCanvas(
     val videoStateDescription = stringResource(
         sessionVideoStateDescription(
             connectionStatus = connectionStatus,
-            remoteInputEnabled = remoteInputEnabled,
+            remoteInputEnabled = remoteInputEnabled && !pictureOnly,
             pointerMode = pointerMode,
             hasFrame = hasFrame.value,
         ),
@@ -294,7 +295,7 @@ internal fun RemoteDesktopCanvas(
             if (phoneFrame) {
                 Surface(
                     modifier = streamModifier,
-                    shape = RoundedCornerShape(4.dp),
+                    shape = LuminaCorners.Pane,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(2.dp, MaterialTheme.colorScheme.outlineVariant),
 
@@ -371,7 +372,7 @@ internal fun RemoteDesktopCanvas(
                 )
             }
         } else {
-            Column(
+            if (!pictureOnly) Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -506,7 +507,7 @@ private fun SessionVideoLayer(
  * from [state] and forwards every pointer/viewport callback to [viewModel].
  */
 @Composable
-internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier = Modifier, onPhysicalKeyDown: (() -> Unit)? = null) {
+internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier = Modifier, onPhysicalKeyDown: (() -> Unit)? = null, pictureOnly: Boolean = false) {
     val connection by viewModel.connectionState.collectAsState()
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
@@ -514,16 +515,17 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
     val video by viewModel.videoState.collectAsState()
     val trackpadCursor by viewModel.trackpadCursorFlow.collectAsState()
     val remoteInputEnabled =
-        connection.connectionStatus == ConnectionStatus.CONNECTED &&
+        !pictureOnly &&
+            connection.connectionStatus == ConnectionStatus.CONNECTED &&
             !input.watchOnlyMode &&
             input.permissions.allowsInput() &&
             (!connection.nativeVideoSession || video.nativeVideoEnabled)
     RemoteDesktopCanvas(
         frameFlow = viewModel.frameFlow,
         onFramePresented = viewModel::noteFramePresented,
-        viewportPreset = display.viewportPreset,
+        viewportPreset = if (pictureOnly) ViewportPreset.Full else display.viewportPreset,
         smoothScaling = display.smoothScaling,
-        viewportTransform = viewModel.viewportTransformFlow,
+        viewportTransform = if (pictureOnly) FittedViewportTransform else viewModel.viewportTransformFlow,
         collaboratorCursorFlow = viewModel.collaboratorCursorFlow,
         remoteCursorFlow = viewModel.remoteCursorFlow,
         connectionStatus = connection.connectionStatus,
@@ -533,7 +535,7 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
         trackpadCursorX = trackpadCursor.x,
         trackpadCursorY = trackpadCursor.y,
         collaborationPointerEnabled =
-        media.collaborationEnabled &&
+        !pictureOnly && media.collaborationEnabled &&
             connection.connectionStatus == ConnectionStatus.CONNECTED,
         onPointerMove = { x, y, active -> viewModel.reportCursor(x, y, active) },
         onAbsoluteTap = { x, y -> viewModel.sendAbsoluteTap(x, y) },
@@ -551,6 +553,7 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
         },
         openingFocus = { focusedWindowFraction(viewModel.companionState.value.companionSnapshot) },
         onPhysicalKeyDown = onPhysicalKeyDown,
+        pictureOnly = pictureOnly,
         hardwareInput =
         Modifier.sessionHardwareInput(
             enabled = remoteInputEnabled,

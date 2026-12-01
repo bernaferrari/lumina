@@ -3,11 +3,11 @@ package com.lumina.ui.components.session
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.sui_substate_connection_interrupted
+import com.lumina.ui.res.session_connection_interrupted
 import com.lumina.ui.res.sui_substate_pairing_required
 import com.lumina.ui.res.sui_substate_ready_to_connect
 import com.lumina.ui.res.sui_substate_stream_stopped
-import com.lumina.ui.res.sui_substate_video_interrupted
+import com.lumina.ui.res.session_video_interrupted
 import com.lumina.ui.res.sui_substate_video_off
 import com.lumina.ui.res.sui_substate_video_unavailable
 import com.lumina.ui.res.sui_video_off_body_companion
@@ -136,11 +136,11 @@ class SessionControlCapabilitiesTest {
 
         // A live stall (frames stopped, connection still up) outranks "Connected".
         assertEquals(
-            Res.string.sui_substate_video_interrupted,
+            Res.string.session_video_interrupted,
             substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
         )
         assertEquals(
-            Res.string.sui_substate_video_interrupted,
+            Res.string.session_video_interrupted,
             substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
         )
         assertNull(substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING))
@@ -161,8 +161,8 @@ class SessionControlCapabilitiesTest {
         assertNull(substate(videoOnly = false, companionControls = true))
         // Sunshine-only: nothing is connected before the stream exists.
         assertEquals(Res.string.sui_substate_stream_stopped, substate(videoOnly = true, videoEnabled = false))
-        assertEquals(Res.string.sui_substate_connection_interrupted, substate(videoOnly = true, phase = SunshineStreamPhase.FAILED))
-        assertEquals(Res.string.sui_substate_connection_interrupted, substate(videoOnly = true, error = "Sunshine could not be reached."))
+        assertEquals(Res.string.session_connection_interrupted, substate(videoOnly = true, phase = SunshineStreamPhase.FAILED))
+        assertEquals(Res.string.session_connection_interrupted, substate(videoOnly = true, error = "Sunshine could not be reached."))
         assertEquals(Res.string.sui_substate_pairing_required, substate(videoOnly = true, identityAvailable = false))
         assertEquals(Res.string.sui_substate_ready_to_connect, substate(videoOnly = true))
     }

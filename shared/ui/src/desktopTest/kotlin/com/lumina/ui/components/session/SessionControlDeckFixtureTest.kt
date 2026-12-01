@@ -25,7 +25,7 @@ import com.lumina.engine.protocol.DesktopCompanionNotification
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.fine_text_sending
+import com.lumina.ui.res.msg_sending_2
 import com.lumina.ui.res.msg_desktop_accepted_action
 import com.lumina.ui.res.session_close_menu
 import com.lumina.ui.res.session_omarchy_menu
@@ -151,7 +151,7 @@ class SessionControlDeckFixtureTest {
                 assertTrue(before.first().height >= 48f, "A menu action retains its complete hit target")
                 invoke("Editor")
                 assertEquals(listOf(launch), actions)
-                assertTrue(l10n(Res.string.fine_text_sending) in scene.texts(), "The active dialog must expose the actual action progress")
+                assertTrue(l10n(Res.string.msg_sending_2) in scene.texts(), "The active dialog must expose the actual action progress")
                 assertEquals(before, geometry(), "Pending feedback must not move the menu, panel or picture")
                 status = l10n(Res.string.msg_desktop_accepted_action)
                 settle()

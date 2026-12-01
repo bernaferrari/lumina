@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -82,18 +82,18 @@ fun LuminaInvitationSheet(
                     !showLink && idText != null -> OmarchyButton(
                         onClick = { onCopy(if (password.isNullOrBlank()) idText else l10nLuminaIdNpassword.fill(idText, password)) },
                         modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = LuminaCorners.Pane,
                     ) { Text(if (password.isNullOrBlank()) l10nCopyId else l10nCopyIdAndPassword) }
                     // One link: the web link opens Lumina where it's installed and the browser app where it isn't.
                     showLink && link != null -> OmarchyButton(
                         onClick = { onCopy(link) },
                         modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = LuminaCorners.Pane,
                     ) { Text(stringResource(Res.string.ui_copy_link_dbf362)) }
                     else -> OmarchyButton(
                         onClick = onDismiss,
                         modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        shape = LuminaCorners.Pane,
                     ) {
                         Text(stringResource(Res.string.settings_done))
                     }
@@ -109,9 +109,9 @@ fun LuminaInvitationSheet(
         }
         if (!showLink && idText != null) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                InviteValue(label = stringResource(Res.string.ui_lumina_id_473445), value = idText, large = true)
+                InviteValue(label = stringResource(Res.string.platform_lumina_id), value = idText, large = true)
                 if (!password.isNullOrBlank()) {
-                    InviteValue(label = stringResource(Res.string.ui_password_8be3c9), value = password, large = false)
+                    InviteValue(label = stringResource(Res.string.auth_password), value = password, large = false)
                 } else {
                     LuminaDialogText(stringResource(Res.string.ui_the_password_is_the_one_you_saved_when_this_comp_3a3de8))
                 }
@@ -132,13 +132,12 @@ fun LuminaInvitationSheet(
                     Text(
                         text = link,
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, LuminaCorners.Pane)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
@@ -160,7 +159,7 @@ private fun InviteTab(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.sp),
+            style = MaterialTheme.typography.labelLarge,
             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Box(
@@ -179,7 +178,6 @@ private fun InviteValue(label: String, value: String, large: Boolean) {
         SelectionContainer {
             Text(
                 value,
-                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                 fontWeight = if (large) FontWeight.Bold else FontWeight.Medium,
                 fontSize = if (large) 34.sp else 20.sp,
                 letterSpacing = if (large) 1.sp else 0.5.sp,

@@ -2,6 +2,8 @@
 
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -293,7 +294,7 @@ private fun Controls(
         ) {
             // Play / pause / replay.
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(56.dp),
             ) {
@@ -331,11 +332,11 @@ private fun Controls(
 fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val count = recordings.size
     com.lumina.ui.components.OmarchyTextButton(onClick = onOpen, modifier = modifier.heightIn(min = 44.dp)) {
-        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Medium))
         Spacer(Modifier.width(8.dp))
         Text(
             text = pluralStringResource(Res.plurals.sui_recordings_count, count, count),
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.labelLarge,
         )
     }
 }
@@ -392,7 +393,7 @@ fun SessionRecordingsSheet(
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Play,
                                 l10nPlay,
-                                Modifier.size(16.dp),
+                                Modifier.size(LuminaIconSize.Small),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         },

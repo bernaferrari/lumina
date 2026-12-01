@@ -1,10 +1,10 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -79,7 +79,7 @@ internal fun ProtocolCredentialsDialog(
             OmarchyButton(
                 onClick = ::submit,
                 enabled = canSubmit,
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(stringResource(Res.string.connect))

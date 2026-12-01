@@ -3,13 +3,13 @@ package com.lumina.ui.components.session
 import androidx.compose.runtime.Composable
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.session_reconnecting
+import com.lumina.ui.res.status_reconnecting
 import com.lumina.ui.res.sui_connecting_to_your_computer
-import com.lumina.ui.res.sui_native_video_connecting
+import com.lumina.ui.res.ui_connecting_video_96cddc
 import com.lumina.ui.res.sui_native_video_turned_off
-import com.lumina.ui.res.sui_native_video_updating
-import com.lumina.ui.res.sui_substate_connection_interrupted
-import com.lumina.ui.res.sui_substate_video_interrupted
+import com.lumina.ui.res.session_updating_video
+import com.lumina.ui.res.session_connection_interrupted
+import com.lumina.ui.res.session_video_interrupted
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -48,15 +48,15 @@ internal class NativeDeckVideo(
 
     fun status(videoStalled: Boolean, includeConnectionMessage: Boolean = true): UiText? = when {
         includeConnectionMessage && !connected && !connectionMessage.isNullOrBlank() -> verbatim(connectionMessage)
-        connectionStatus == ConnectionStatus.RECONNECTING -> uiText(Res.string.session_reconnecting)
+        connectionStatus == ConnectionStatus.RECONNECTING -> uiText(Res.string.status_reconnecting)
         connectionStatus == ConnectionStatus.CONNECTING || connectionStatus == ConnectionStatus.NEGOTIATING ->
             uiText(Res.string.sui_connecting_to_your_computer)
-        !connected -> uiText(Res.string.sui_substate_connection_interrupted)
+        !connected -> uiText(Res.string.session_connection_interrupted)
         error != null -> verbatim(error)
-        changing -> uiText(Res.string.sui_native_video_updating)
+        changing -> uiText(Res.string.session_updating_video)
         !enabled -> uiText(Res.string.sui_native_video_turned_off)
-        videoStalled -> uiText(Res.string.sui_substate_video_interrupted)
-        !live -> uiText(Res.string.sui_native_video_connecting)
+        videoStalled -> uiText(Res.string.session_video_interrupted)
+        !live -> uiText(Res.string.ui_connecting_video_96cddc)
         else -> null
     }
 }

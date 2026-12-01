@@ -1,10 +1,10 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -121,7 +121,7 @@ internal fun CompanionWindowCarousel(
 ) {
     val l10nChooseAWindow = stringResource(Res.string.session_choose_a_window)
     val l10nNoWindowsInThis = stringResource(Res.string.session_no_windows_in_this_workspace)
-    val localizedChooseAWindow = stringResource(Res.string.ui_choose_a_window_b69776)
+    val localizedChooseAWindow = stringResource(Res.string.session_choose_a_window)
     val localizedPreviousWindowInThisWorkspace = stringResource(Res.string.ui_previous_window_in_this_workspace_95f59f)
     val localizedNextWindowInThisWorkspace = stringResource(Res.string.ui_next_window_in_this_workspace_ba7330)
 
@@ -145,7 +145,7 @@ internal fun CompanionWindowCarousel(
         }
         Surface(
             onClick = onOverview,
-            shape = RoundedCornerShape(2.dp),
+            shape = LuminaCorners.Control,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
             modifier = Modifier.weight(1f).heightIn(min = 56.dp)
                 .pointerInput(snapshot.generation, workspace) {

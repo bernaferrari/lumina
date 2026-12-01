@@ -1,5 +1,7 @@
 package com.lumina.ui.screens
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -98,7 +99,7 @@ private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Bo
     val light = localTheme ?: defaultOmarchyWebsiteTheme(dark = false)
     ThemeCard(
         ground = dark,
-        name = stringResource(Res.string.companion_deck_layout_auto),
+        name = stringResource(Res.string.aui_transport_label_auto),
         selected = selected,
         modifier = modifier.semantics { stateDescription = localTheme?.let { l10nFollows.fill(it.name) } ?: l10nFollowsLightAndDark },
         onClick = onClick,
@@ -140,7 +141,7 @@ private fun ThemeCard(
     onClick: () -> Unit,
     desktop: @Composable () -> Unit,
 ) {
-    val l10nSelected = stringResource(Res.string.companion_deck_layout_selected)
+    val l10nSelected = stringResource(Res.string.settings_selected)
     val ring by animateDpAsState(if (selected) 2.5.dp else 1.dp, label = "themeRing")
     Box(modifier) {
         Surface(
@@ -151,7 +152,7 @@ private fun ThemeCard(
             border = BorderStroke(ring, if (selected) ground.accent else ground.border),
         ) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.fillMaxWidth().height(78.dp).clip(RoundedCornerShape(8.dp))) { desktop() }
+                Box(Modifier.fillMaxWidth().height(78.dp).clip(LuminaCorners.Pane)) { desktop() }
                 Text(
                     name,
                     style = MaterialTheme.typography.labelLarge,
@@ -172,7 +173,7 @@ private fun ThemeCard(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                     contentDescription = l10nSelected,
                     tint = ground.background,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(LuminaIconSize.Small),
                 )
             }
         }

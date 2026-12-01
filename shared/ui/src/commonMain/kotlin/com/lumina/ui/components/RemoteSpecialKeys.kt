@@ -9,8 +9,8 @@ import com.lumina.ui.res.sui_key_brightness_up
 import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.sui_key_esc
 import com.lumina.ui.res.sui_key_media_next
-import com.lumina.ui.res.sui_key_media_pause
-import com.lumina.ui.res.sui_key_media_play
+import com.lumina.ui.res.session_pause
+import com.lumina.ui.res.session_play
 import com.lumina.ui.res.sui_key_media_prev
 import com.lumina.ui.res.sui_key_mute
 import com.lumina.ui.res.sui_key_shift
@@ -58,6 +58,12 @@ object VncKeySym {
     const val UP = 0xFF52
     const val RIGHT = 0xFF53
     const val DOWN = 0xFF54
+    const val INSERT = 0xFF63
+    const val HOME = 0xFF50
+    const val END = 0xFF57
+    const val PAGE_UP = 0xFF55
+    const val PAGE_DOWN = 0xFF56
+    const val DELETE = 0xFFFF
     const val F1 = 0xFFBE
     const val BRIGHTNESS_DOWN = 0x1008FF03
     const val BRIGHTNESS_UP = 0x1008FF02
@@ -83,6 +89,12 @@ fun resolveVncKeySym(luminaKeyCode: Int): Int = when (luminaKeyCode) {
     38 -> VncKeySym.UP
     39 -> VncKeySym.RIGHT
     40 -> VncKeySym.DOWN
+    45 -> VncKeySym.INSERT
+    36 -> VncKeySym.HOME
+    35 -> VncKeySym.END
+    33 -> VncKeySym.PAGE_UP
+    34 -> VncKeySym.PAGE_DOWN
+    46 -> VncKeySym.DELETE
     91, 92, 93 -> VncKeySym.SUPER
     in 112..123 -> VncKeySym.F1 + (luminaKeyCode - 112)
     else -> luminaKeyCode
@@ -140,8 +152,8 @@ val touchBarMediaKeys =
         mediaKey(Res.string.sui_key_volume_down, VncKeySym.VOLUME_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.VolumeDown),
         mediaKey(Res.string.sui_key_volume_up, VncKeySym.VOLUME_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Volume),
         mediaKey(Res.string.sui_key_mute, VncKeySym.VOLUME_MUTE, com.lumina.ui.components.home.OmarchyHomeIcons.Mute),
-        mediaKey(Res.string.sui_key_media_play, VncKeySym.MEDIA_PLAY, com.lumina.ui.components.home.OmarchyHomeIcons.Play),
-        mediaKey(Res.string.sui_key_media_pause, VncKeySym.MEDIA_PAUSE, com.lumina.ui.components.home.OmarchyHomeIcons.Pause),
+        mediaKey(Res.string.session_play, VncKeySym.MEDIA_PLAY, com.lumina.ui.components.home.OmarchyHomeIcons.Play),
+        mediaKey(Res.string.session_pause, VncKeySym.MEDIA_PAUSE, com.lumina.ui.components.home.OmarchyHomeIcons.Pause),
         mediaKey(Res.string.sui_key_media_prev, VncKeySym.MEDIA_PREV, com.lumina.ui.components.home.OmarchyHomeIcons.SkipPrevious),
         mediaKey(Res.string.sui_key_media_next, VncKeySym.MEDIA_NEXT, com.lumina.ui.components.home.OmarchyHomeIcons.SkipNext),
     )

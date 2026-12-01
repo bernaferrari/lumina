@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -99,27 +100,27 @@ internal fun SessionMoreMenu(
             groups.filter { it.actions.isNotEmpty() }.forEach { item ->
                 OmarchyDropdownMenuItem(
                     text = { Text(item.title) },
-                    leadingIcon = { Icon(item.icon, null, Modifier.size(20.dp)) },
+                    leadingIcon = { Icon(item.icon, null, Modifier.size(LuminaIconSize.Medium)) },
                     // A chevron opens a section, as folders do in Tools and Settings.
-                    trailingIcon = { Icon(OmarchyHomeIcons.Forward, null, Modifier.size(16.dp)) },
+                    trailingIcon = { Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Small)) },
                     onClick = { section = item.title },
                     modifier = item.id?.let { Modifier.testTag(it) } ?: Modifier,
                 )
             }
             undo?.let { SessionMenuActionRow(it, ::dismiss, OmarchyHomeIcons.Replay) }
             SessionMenuActionRow(
-                SessionMenuAction(stringResource(Res.string.ui_settings_c7f73b), onClick = onSettings),
+                SessionMenuAction(stringResource(Res.string.settings_title), onClick = onSettings),
                 ::dismiss,
                 OmarchyHomeIcons.Settings,
             )
             HorizontalDivider()
             SessionMenuActionRow(
-                SessionMenuAction(stringResource(Res.string.ui_reconnect_6988b1), onClick = onReconnect),
+                SessionMenuAction(stringResource(Res.string.session_reconnect), onClick = onReconnect),
                 ::dismiss,
                 OmarchyHomeIcons.Refresh,
             )
             SessionMenuActionRow(
-                SessionMenuAction(stringResource(Res.string.ui_disconnect_ed28e0), onClick = onDisconnect),
+                SessionMenuAction(stringResource(Res.string.common_disconnect), onClick = onDisconnect),
                 ::dismiss,
                 OmarchyHomeIcons.Power,
                 destructive = true,
@@ -127,7 +128,7 @@ internal fun SessionMoreMenu(
         } else {
             OmarchyDropdownMenuItem(
                 text = { Text(group.title, color = MaterialTheme.colorScheme.primary) },
-                leadingIcon = { Icon(OmarchyHomeIcons.Back, null, Modifier.size(20.dp)) },
+                leadingIcon = { Icon(OmarchyHomeIcons.Back, null, Modifier.size(LuminaIconSize.Medium)) },
                 modifier = Modifier.semantics { stateDescription = l10nBackToSessionMenu },
                 onClick = { section = null },
             )
@@ -147,7 +148,7 @@ private fun SessionMenuActionRow(
     /** Submenu rows line their text up with the section title above them. */
     indent: Boolean = false,
 ) {
-    val l10nUnavailable = stringResource(Res.string.session_unavailable)
+    val l10nUnavailable = stringResource(Res.string.common_unavailable)
     val tint = if (destructive) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
     OmarchyDropdownMenuItem(
         text = {
@@ -159,14 +160,14 @@ private fun SessionMenuActionRow(
             }
         },
         enabled = action.enabled,
-        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(20.dp), tint = if (destructive) tint else LocalContentColor.current) } }
+        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(LuminaIconSize.Medium), tint = if (destructive) tint else LocalContentColor.current) } }
             ?: if (indent) ({ androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp)) }) else null,
         modifier = (action.id?.let { Modifier.testTag(it) } ?: Modifier).semantics {
             action.selected?.let { selected = it }
             action.unavailableReason?.let { stateDescription = l10nUnavailable.fill(it) }
         },
         trailingIcon = {
-            if (action.selected == true) Icon(OmarchyHomeIcons.Check, null, Modifier.size(20.dp))
+            if (action.selected == true) Icon(OmarchyHomeIcons.Check, null, Modifier.size(LuminaIconSize.Medium))
         },
         onClick = {
             onDismiss()

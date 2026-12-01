@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -8,7 +10,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -97,9 +98,9 @@ internal fun WorkspaceHeader(
             Box(
                 Modifier.background(
                     if (active) colors.primary else androidx.compose.ui.graphics.Color.Transparent,
-                    RoundedCornerShape(2.dp),
+                    LuminaCorners.Control,
                 )
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
                     if (minimizedGroup) "" else group.workspaceId.toString(),
@@ -231,7 +232,7 @@ internal fun PickerWindowRow(
                 drawLine(line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
                 drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx())
                 drawLine(
-                    line.copy(alpha = if (groupLast) line.alpha else .12f),
+                    line.copy(alpha = if (groupLast) line.alpha else .5f),
                     Offset(if (groupLast) 0f else 46.dp.toPx(), size.height),
                     Offset(size.width, size.height),
                     1.dp.toPx(),
@@ -279,7 +280,7 @@ internal fun PickerWindowRow(
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onSelect,
-                ).padding(horizontal = 9.dp, vertical = 6.dp)
+                ).padding(horizontal = 8.dp, vertical = 6.dp)
                 .semantics {
                     contentDescription = l10nOpen.fill(title, windowAppName(window.app))
                     selected = window.focused
@@ -322,7 +323,7 @@ internal fun PickerWindowRow(
             ) {
                 WindowAppGlyph(window, if (compact) 18.dp else 20.dp, colors.primary)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     title,
                     style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
@@ -333,7 +334,7 @@ internal fun PickerWindowRow(
                     windowAppName(window.app).ifBlank { l10nWindow }.let { app ->
                         if (window.floating) stringResource(Res.string.sui_window_app_floating, app) else app
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -342,12 +343,12 @@ internal fun PickerWindowRow(
             if (pending) {
                 com.lumina.ui.components.LuminaLoadingIndicator(size = 16.dp)
             } else if (grabbed) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(16.dp), tint = colors.primary)
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(LuminaIconSize.Small), tint = colors.primary)
             } else if (window.focused && !compact) {
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                     localizedCurrentWindow,
-                    Modifier.size(16.dp),
+                    Modifier.size(LuminaIconSize.Small),
                     tint = colors.primary,
                 )
             }
@@ -429,7 +430,7 @@ internal fun PickerWindowRow(
                 }
                 if (abilities.windowState && window.workspaceId == activeWorkspace) {
                     OmarchyDropdownMenuItem(
-                        text = { Text(stringResource(Res.string.ui_toggle_fullscreen_c13ff7)) },
+                        text = { Text(stringResource(Res.string.session_toggle_fullscreen)) },
                         trailingIcon = { keyHint(l10nFullscreenKey) },
                         onClick = {
                             options = false

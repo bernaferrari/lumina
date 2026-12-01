@@ -34,7 +34,7 @@ import com.lumina.ui.res.session_arrow_right
 import com.lumina.ui.res.session_arrow_up
 import com.lumina.ui.res.session_backspace
 import com.lumina.ui.res.session_enter
-import com.lumina.ui.res.session_keyboard
+import com.lumina.ui.res.common_keyboard
 import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_view_69bd4e
@@ -61,7 +61,7 @@ class CompactStreamKeyboardTest {
         }
     }
     private fun ImageComposeScene.activate(label: String) {
-        if (label == l10n(Res.string.session_keyboard) &&
+        if (label == l10n(Res.string.common_keyboard) &&
             nodes().none {
                 descendants(it).any { child -> child.named(label) || child.text(label) } &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null

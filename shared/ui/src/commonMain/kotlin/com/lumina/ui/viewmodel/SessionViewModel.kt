@@ -476,6 +476,7 @@ class SessionViewModel(
     fun cycleViewportPreset() = viewportController.cycleViewportPreset()
 
     fun togglePointerMode() = viewportController.togglePointerMode()
+    fun setPointerMode(mode: com.lumina.domain.model.RemotePointerMode) = viewportController.setPointerMode(mode)
 
     /**
      * Pinch-zoom camera side-channel, mirroring [frameFlow]: it changes on every
@@ -566,6 +567,8 @@ class SessionViewModel(
     fun sendRemoteInput(event: InputEvent) = input.sendRemoteInput(event)
 
     fun sendLiteralInput(events: List<SunshineInputEvent>) = input.sendLiteralInput(events)
+
+    suspend fun sendInlineDraft(text: String) = input.sendInlineDraft(text)
 
     fun dismissLiteralInputInterruption() = input.dismissLiteralInputInterruption()
 

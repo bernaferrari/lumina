@@ -1,12 +1,13 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -193,7 +194,7 @@ internal fun ComputerSearchDialog(
                             Icon(
                                 entry.icon ?: OmarchyHomeIcons.Computer,
                                 null,
-                                Modifier.size(16.dp),
+                                Modifier.size(LuminaIconSize.Small),
                                 tint = if (index ==
                                     shown
                                 ) {
@@ -218,10 +219,10 @@ internal fun ThemeSwatch(
     accent: androidx.compose.ui.graphics.Color,
 ) {
     Box(
-        Modifier.size(16.dp).background(background, RoundedCornerShape(2.dp))
-            .border(androidx.compose.ui.unit.Dp.Hairline, foreground.copy(alpha = 0.35f), RoundedCornerShape(2.dp)),
+        Modifier.size(16.dp).background(background, LuminaCorners.Control)
+            .border(androidx.compose.ui.unit.Dp.Hairline, foreground.copy(alpha = 0.35f), LuminaCorners.Control),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(Modifier.fillMaxWidth().height(5.dp).padding(horizontal = 3.dp).padding(bottom = 3.dp).background(accent))
+        Box(Modifier.fillMaxWidth().height(5.dp).padding(horizontal = 4.dp).padding(bottom = 4.dp).background(accent))
     }
 }

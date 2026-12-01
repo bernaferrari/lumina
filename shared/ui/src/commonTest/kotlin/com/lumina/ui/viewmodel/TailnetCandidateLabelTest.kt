@@ -10,7 +10,7 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_android_phone
 import com.lumina.ui.res.msg_linux_pc
-import com.lumina.ui.res.msg_on_this_network
+import com.lumina.ui.res.ux_path_nearby
 import com.lumina.ui.res.msg_on_your_tailnet
 import com.lumina.ui.res.msg_over_tailscale
 import com.lumina.ui.res.msg_tailscale_device
@@ -81,7 +81,7 @@ class TailnetCandidateLabelTest {
     @Test fun otherPathsAreNeverCandidates() {
         val lan = host(ConnectivityPath.MDNS, HostPresence.discovered(DiscoverySighting.MDNS, HostRouteKind.LAN))
         assertFalse(isTailnetCandidate(lan))
-        assertText(Res.string.msg_on_this_network, connectivityPathLabel(lan))
+        assertText(Res.string.ux_path_nearby, connectivityPathLabel(lan))
         assertText(Res.string.msg_linux_pc, friendlyPlatformLabel(lan))
     }
 }

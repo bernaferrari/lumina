@@ -230,7 +230,7 @@ private fun RemoteNavigationKeys(
 }
 
 @Composable
-private fun RemoteAccessoryKey(
+internal fun RemoteAccessoryKey(
     label: String,
     name: String,
     enabled: Boolean,

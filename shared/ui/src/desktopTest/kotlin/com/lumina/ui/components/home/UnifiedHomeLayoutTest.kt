@@ -20,8 +20,8 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_setup_step1_title
 import com.lumina.ui.res.home_lumina
 import com.lumina.ui.res.home_search_computers
-import com.lumina.ui.res.home_settings_cd
-import com.lumina.ui.res.home_vnc
+import com.lumina.ui.res.settings_title
+import com.lumina.ui.res.ux_vnc
 import com.lumina.ui.res.ux_add_computer
 import com.lumina.ui.res.ux_home_empty_title
 import com.lumina.ui.res.ux_nearby
@@ -126,7 +126,7 @@ class UnifiedHomeLayoutTest {
                 assertTrue(row.boundsInRoot.height in 56f..96f, "Computer rows stay compact")
                 assertTrue(row.boundsInRoot.width <= 800f)
                 assertEquals(1, scene.nodes().count { it.hasText("Studio") })
-                assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.home_vnc)) }, "Other protocols carry a visible badge")
+                assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.ux_vnc)) }, "Other protocols carry a visible badge")
                 assertTrue(
                     scene.nodes().any {
                         it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.home_lumina)) ==
@@ -134,7 +134,7 @@ class UnifiedHomeLayoutTest {
                     },
                 )
                 assertTrue(scene.nodes().any { it.hasLabel("Share this computer") })
-                assertTrue(scene.nodes().any { it.hasLabel(l10n(Res.string.home_settings_cd)) })
+                assertTrue(scene.nodes().any { it.hasLabel(l10n(Res.string.settings_title)) })
                 assertFalse(scene.nodes().any { it.hasText(l10n(Res.string.ux_nearby)) }, "Nearby lives inside Add, not beside the list")
                 assertFalse(scene.nodes().any { it.hasLabel("Address book") }, "Saved computers live in Settings")
                 val add = scene.nodes().first { it.hasText(if (width >= 840) "Add computer" else "Add") }

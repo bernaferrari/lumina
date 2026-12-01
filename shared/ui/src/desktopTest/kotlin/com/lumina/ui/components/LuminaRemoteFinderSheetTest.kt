@@ -26,7 +26,7 @@ import com.lumina.ui.res.common_home
 import com.lumina.ui.res.ui_go_up_25874e
 import com.lumina.ui.res.ui_loading_remote_folder_afcf62
 import com.lumina.ui.res.ui_refresh_56e3ba
-import com.lumina.ui.res.ui_remote_files_86ff18
+import com.lumina.ui.res.common_remote_files
 import com.lumina.ui.res.ui_upload_here_d075c2
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
@@ -170,7 +170,7 @@ class LuminaRemoteFinderSheetTest {
                 }
         }
         fun controlBounds() = mapOf(
-            "title" to text(l10n(Res.string.ui_remote_files_86ff18)).boundsInRoot,
+            "title" to text(l10n(Res.string.common_remote_files)).boundsInRoot,
             "up" to buttonNamed(l10n(Res.string.ui_go_up_25874e)).boundsInRoot,
             "refresh" to buttonNamed(l10n(Res.string.ui_refresh_56e3ba)).boundsInRoot,
             "upload" to buttonNamed(l10n(Res.string.ui_upload_here_d075c2)).boundsInRoot,

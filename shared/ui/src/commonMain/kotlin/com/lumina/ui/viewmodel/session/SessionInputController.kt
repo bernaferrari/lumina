@@ -19,6 +19,7 @@ import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
 import com.lumina.ui.res.msg_input_outcome_uncertain
 import com.lumina.ui.res.msg_pasted_to_remote
 import com.lumina.ui.res.msg_sent_to_remote
+import com.lumina.ui.res.msg_the_text_could_not_be_encoded
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -75,7 +76,8 @@ internal class SessionInputController(
             val current = host.container.stateFlow.value
             !runtime.sessionBackgrounded &&
                 current.connection.connectionStatus == ConnectionStatus.CONNECTED &&
-                current.input.permissions.allowsInput()
+                current.input.permissions.allowsInput() &&
+                !current.input.watchOnlyMode
         },
         heldStateHandoff = { handoff ->
             // Diagnostics only: an unconfirmed handoff means the old route
@@ -170,7 +172,7 @@ internal class SessionInputController(
      * toggles are disabled in the UI.
      */
     fun updatePermission(transform: (SessionPermissions) -> SessionPermissions) = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (state.connection.browserScreenViewOnly || state.input.watchOnlyMode) return@intent
         reduce {
             state.copy(
                 input = state.input.copy(
@@ -480,6 +482,44 @@ internal class SessionInputController(
             return@inputIntent
         }
         deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX, deltaY)), presentedFrameUs = stamp)
+    }
+
+    /** Explicit inline draft submission: validates and dispatches once, returning the user-facing failure. */
+    suspend fun sendInlineDraft(text: String): UiText? {
+        literalTextLimitReason(text)?.let { return it }
+        if (!isValidSessionText(text)) return uiText(Res.string.msg_the_text_could_not_be_encoded)
+        val current = host.container.stateFlow.value
+        val foreground = runtime.foregroundLease()
+        val engine = runtime.engine
+        if (current.connection.connectionStatus != ConnectionStatus.CONNECTED ||
+            current.input.watchOnlyMode ||
+            !current.input.permissions.allowsInput() ||
+            foreground == null
+        ) {
+            return uiText(Res.string.msg_couldn_t_send_text)
+        }
+        val owner = engine?.let { SessionEngineOwner(it, current.connection.hostId) }
+        if (owner != null && !owner.isCurrent(runtime.engine, current.connection.hostId)) {
+            return uiText(Res.string.msg_couldn_t_send_text)
+        }
+        val sunshineGeneration = sunshineStreamController.state.value
+            .takeIf { it.phase == SunshineStreamPhase.STREAMING }
+            ?.sessionGeneration
+        val batch = listOf(SunshineInputEvent.Text(text))
+        val sent = dispatchLiteralInput(batch)
+        val replaced = owner != null && !owner.isCurrent(runtime.engine, current.connection.hostId)
+        val sunshineReplaced = sunshineGeneration != null &&
+            sunshineStreamController.state.value.sessionGeneration != sunshineGeneration
+        return when (sent) {
+            is LiteralInputDispatch.Sent ->
+                if (replaced || sunshineReplaced || runtime.foregroundLease() !== foreground) {
+                    uiText(Res.string.msg_input_outcome_uncertain, batch.size, batch.size, uiText(Res.string.msg_couldn_t_send_text))
+                } else {
+                    null
+                }
+            is LiteralInputDispatch.Failed -> sent.reason
+            is LiteralInputDispatch.PartialSend -> uiText(Res.string.msg_input_outcome_uncertain, sent.delivered, batch.size, sent.reason)
+        }
     }
 
     fun sendRemoteText(text: String, mode: RemoteTextDeliveryMode) = host.intent {

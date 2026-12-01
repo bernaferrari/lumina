@@ -16,6 +16,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import com.lumina.ui.components.LuminaIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,43 +56,35 @@ internal fun LuminaHomeBar(
             LuminaPixelWordmark(Modifier.width(if (compact) 87.5.dp else 105.dp).height(if (compact) 17.5.dp else 21.dp))
             Spacer(Modifier.weight(1f))
             if (onReceivedFiles != null) {
-                IconButton(onClick = onReceivedFiles, modifier = Modifier.size(48.dp)) {
-                    Icon(OmarchyHomeIcons.Download, localizedReceivedFiles, Modifier.size(20.dp), tint = muted)
-                }
+                LuminaIconButton(OmarchyHomeIcons.Download, localizedReceivedFiles, onReceivedFiles, tint = muted)
             }
             if (onShare != null) {
                 if (compact) {
-                    IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            OmarchyHomeIcons.ScreenShare,
-                            stringResource(com.lumina.ui.platform.shareThisDeviceLabel()),
-                            Modifier.size(20.dp),
-                            tint = muted,
-                        )
-                    }
+                    LuminaIconButton(
+                        OmarchyHomeIcons.ScreenShare,
+                        stringResource(com.lumina.ui.platform.shareThisDeviceLabel()),
+                        onShare,
+                        tint = muted,
+                    )
                 } else {
                     OmarchyTextButton(
                         onClick = onShare,
                         modifier = Modifier.heightIn(min = 44.dp),
                         colors = ButtonDefaults.textButtonColors(contentColor = muted),
                     ) {
-                        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(18.dp))
+                        Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(com.lumina.ui.theme.LuminaIconSize.Small))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             stringResource(com.lumina.ui.platform.shareThisDeviceLabel()),
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
             }
             if (onInvitation != null) {
-                IconButton(onClick = onInvitation, modifier = Modifier.size(48.dp)) {
-                    Icon(OmarchyHomeIcons.Link, localizedHomeShareInvitation, Modifier.size(20.dp), tint = muted)
-                }
+                LuminaIconButton(OmarchyHomeIcons.Link, localizedHomeShareInvitation, onInvitation, tint = muted)
             }
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                Icon(OmarchyHomeIcons.Settings, stringResource(Res.string.home_settings_cd), Modifier.size(20.dp), tint = muted)
-            }
+            LuminaIconButton(OmarchyHomeIcons.Settings, stringResource(Res.string.settings_title), onOpenSettings, tint = muted)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }

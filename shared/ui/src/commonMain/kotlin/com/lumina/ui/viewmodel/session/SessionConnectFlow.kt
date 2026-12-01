@@ -26,7 +26,7 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_connection_cancelled_credentials_were_not_provid
 import com.lumina.ui.res.msg_connection_cancelled_host_certificate_was_not
 import com.lumina.ui.res.msg_could_not_stage_paired_host_certificate
-import com.lumina.ui.res.msg_quality_profile_resolution
+import com.lumina.ui.res.msg_quality_fixed_level
 import com.lumina.ui.res.msg_retry_connection_in_progress
 import com.lumina.ui.res.msg_this_computer_needs_a_paired_host
 import com.lumina.ui.text.uiText
@@ -382,7 +382,7 @@ internal class SessionConnectFlow(
                 ),
                 performance = state.performance.copy(
                     streamQualityLabel = uiText(
-                        Res.string.msg_quality_profile_resolution,
+                        Res.string.msg_quality_fixed_level,
                         qualityProfileLabel(qualityProfile),
                         negotiated.agreed.maxResolution.width,
                         negotiated.agreed.maxResolution.height,

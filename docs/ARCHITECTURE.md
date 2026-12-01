@@ -106,7 +106,7 @@ tests every member with `--workspace`.
 | `lumina-host-agent` | Product | Host process: CLI, trust store, capture fanout, viewer admission, control, input, clipboard, files, companion controls, updates |
 | `lumina-relay` | Product | Self-hosted signaling, authenticated enrollment, support codes and durable registry |
 | `lumina-vnc`, `lumina-rdp`, `lumina-sunshine` | Product | Interoperability clients |
-| `lumina-gliff` | Product | Gliff wire client over SSH (linked by `lumina-ffi` for `GliffProtocolEngine`; built with `--workspace` and any `lumina-ffi` build). Android and iOS support H.264 video, input, and text/image clipboard; audio and file transfer are unsupported, recording and companion controls are unavailable, manual image clipboard send updates the remote clipboard directly, and desktop remains disabled |
+| `lumina-gliff` | Product | Gliff wire client over SSH (linked by `lumina-ffi` for `GliffProtocolEngine`; built with `--workspace` and any `lumina-ffi` build). Android and iOS support H.264 video, input, and text/image clipboard; audio and file transfer are unsupported, recording and companion controls are unavailable, manual image clipboard send updates the remote clipboard directly, and desktop remains disabled. Gliff uses the host GPU capture path by default; a per-profile software-capture switch explicitly requests SHM capture and CPU video for GPU-loss recovery |
 | `lumina-web-gateway`, `lumina-vnc-gateway` | Optional | Bridges for the browser viewer |
 | `lumina-moq` | Experimental | Media over QUIC transport. Viewers offer and use it only in developer mode (a stored MoQ choice negotiates as Auto otherwise); the host publishes only with an explicit `--moq-relay` |
 

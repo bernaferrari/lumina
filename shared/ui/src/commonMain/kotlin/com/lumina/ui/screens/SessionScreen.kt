@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,12 +35,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.HotCornerAction
@@ -44,6 +52,7 @@ import com.lumina.domain.security.allowsInput
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.HotCornerOverlay
 import com.lumina.ui.components.LuminaAmbientBackground
+import com.lumina.ui.components.session.InlineSessionPerformanceContent
 import com.lumina.ui.components.session.NativeDeckVideo
 import com.lumina.ui.components.session.SessionBottomBar
 import com.lumina.ui.components.session.SessionConnectionPresentation
@@ -53,9 +62,14 @@ import com.lumina.ui.components.session.SessionErrorOverlay
 import com.lumina.ui.components.session.SessionFileTransferTray
 import com.lumina.ui.components.session.SessionFloatingToolbar
 import com.lumina.ui.components.session.SessionPerformanceOverlay
+import com.lumina.ui.components.session.SessionPictureOnlySurface
+import com.lumina.ui.components.session.sessionPictureInPictureSize
 import com.lumina.ui.components.session.SessionQueueIndicator
 import com.lumina.ui.components.session.SessionTopOverlay
+import com.lumina.ui.components.session.rememberInlineSessionKeyboardState
 import com.lumina.ui.components.session.SessionVideoRegion
+import com.lumina.ui.components.session.SunshineViewportTransform
+import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.components.session.resolveHostTheme
 import com.lumina.ui.components.session.resolveSessionAppearance
 import com.lumina.ui.components.session.sessionControlUnavailableReason
@@ -83,6 +97,7 @@ import com.lumina.ui.text.resolve
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.connectivityPathLabel
+import com.lumina.ui.viewmodel.supportsRemoteFiles
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.VideoHealth
 import com.lumina.ui.viewmodel.session.validUndo
@@ -241,9 +256,36 @@ fun SessionScreen(
 
     KeepSessionScreenAwake(connection.connectionStatus == ConnectionStatus.CONNECTED)
 
+    val nativePictureSize by remember(viewModel) {
+        viewModel.frameFlow.map {
+            it?.takeIf { frame -> frame.isDecodedPicture && frame.width > 0 && frame.height > 0 }
+                ?.let { frame -> androidx.compose.ui.unit.IntSize(frame.width, frame.height) }
+        }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val pipSunshinePicture = (connection.companionMode || connection.sunshineOnly) && !connection.nativeVideoSession
+    val pipSunshineSize = if (sunshineState.width > 0 && sunshineState.height > 0) {
+        androidx.compose.ui.unit.IntSize(sunshineState.width, sunshineState.height)
+    } else {
+        null
+    }
+    val pipPictureSize = sessionPictureInPictureSize(
+        overHome = overHome,
+        connected = connection.connectionStatus == ConnectionStatus.CONNECTED,
+        privacyLocked = privacyLocked,
+        nativeVideoSession = connection.nativeVideoSession,
+        nativeVideoEnabled = video.nativeVideoEnabled,
+        sunshinePicture = pipSunshinePicture,
+        sunshineVideoEnabled = video.sunshineVideoEnabled,
+        sunshineStreaming = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
+        decodedPictureSize = nativePictureSize,
+        sunshinePictureSize = pipSunshineSize,
+    )
+
+    val appLockRequired = com.lumina.ui.security.LocalAppPrivacyLockEnabled.current
     ObserveSessionWindow(
         connected = connection.connectionStatus == ConnectionStatus.CONNECTED,
-        appLockRequired = com.lumina.ui.security.LocalAppPrivacyLockEnabled.current,
+        appLockRequired = appLockRequired,
+        pictureSize = pipPictureSize,
     )
 
     DisposableEffect(hostId) {
@@ -268,7 +310,7 @@ fun SessionScreen(
             paths.forEach { path -> viewModel.uploadToolbarFile(owner, path) }
         }
 
-    if (!privacyLocked) {
+    if (!privacyLocked && !com.lumina.ui.platform.PictureInPicture.active) {
         SessionSheets(
             viewModel = viewModel,
             pickFileForFinder = pickFileForFinder,
@@ -346,9 +388,28 @@ fun SessionScreen(
     var previouslyConnected by remember(hostId) { mutableStateOf(false) }
     LaunchedEffect(connected) { if (connected) previouslyConnected = true }
     val sharedDeck = connection.companionMode || connection.nativeVideoSession
-    val nativePictureSize by remember(viewModel) {
-        viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
-    }.collectAsState(initial = null)
+    val inlineKeyboardState = rememberInlineSessionKeyboardState(hostId)
+    val sessionVideoSurface = remember(viewModel) {
+        movableContentOf<Modifier, Boolean, (() -> Unit)?> { surfaceModifier, pictureOnly, physicalKeyDown ->
+            SessionVideoRegion(viewModel, surfaceModifier, physicalKeyDown, pictureOnly)
+        }
+    }
+    val sunshineVideoSurface = remember(viewModel) {
+        movableContentOf<Modifier, SunshineViewportTransform, androidx.compose.ui.unit.IntSize> { surfaceModifier, transform, size ->
+            SunshineVideoSurface(
+                viewModel.sunshineStreamController,
+                surfaceModifier,
+                transform.zoom,
+                transform.pan.x,
+                transform.pan.y,
+                size.width,
+                size.height,
+            )
+        }
+    }
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0 && inlineKeyboardState.focused
+    val landscape = LocalWindowInfo.current.containerSize.let { it.width > it.height }
+    val bottomChromeVisible = display.toolbarVisible || display.viewportPresetBarVisible
     var settingsOpen by remember(hostId) { mutableStateOf(false) }
     var comparisonOpen by remember(hostId) { mutableStateOf(false) }
     var transfersOpen by remember(hostId) { mutableStateOf(false) }
@@ -357,7 +418,7 @@ fun SessionScreen(
     var windowsDocking by remember(hostId) { mutableStateOf(false) }
     LaunchedEffect(hostId, connection.nativeVideoSession, display.viewportPreset, nativePictureSize, windowsPinned, windowsDocking) {
         if (connection.nativeVideoSession && display.viewportPreset.isFull && !windowsPinned && !windowsDocking) {
-            nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
+            nativePictureSize?.let { windowHost.fitVideo(it.width, it.height) }
         }
     }
     val nativeDeckVideo = if (connection.nativeVideoSession) {
@@ -369,8 +430,8 @@ fun SessionScreen(
             connectionStatus = connection.connectionStatus,
             connectionMessage = connection.errorMessage?.asString(),
             error = video.nativeVideoError?.asString(),
-            width = nativePictureSize?.first ?: 1280,
-            height = nativePictureSize?.second ?: 720,
+            width = nativePictureSize?.width ?: 1280,
+            height = nativePictureSize?.height ?: 720,
             touchMode = input.pointerMode == com.lumina.domain.model.RemotePointerMode.ABSOLUTE,
             audioSupported = media.audioSupported,
             audioEnabled = media.audioEnabled,
@@ -380,11 +441,11 @@ fun SessionScreen(
             },
             onFit = {
                 viewModel.resetViewportTransform()
-                if (!windowsPinned && !windowsDocking) nativePictureSize?.let { (width, height) -> windowHost.fitVideo(width, height) }
+                if (!windowsPinned && !windowsDocking) nativePictureSize?.let { windowHost.fitVideo(it.width, it.height) }
             },
             onToggleAudio = viewModel::toggleAudio,
             surface = { onPhysicalKeyDown ->
-                SessionVideoRegion(viewModel, Modifier.fillMaxSize(), onPhysicalKeyDown)
+                sessionVideoSurface(Modifier.fillMaxSize(), false, onPhysicalKeyDown)
             },
             viewportTransform = viewModel.viewportTransformFlow,
         )
@@ -395,7 +456,7 @@ fun SessionScreen(
     // control stream) whenever it is connected and input is permitted — with or
     // without any video stream. This is the video-free companion input route.
     val sessionInputAvailable = connected && !connection.sunshineOnly && !input.watchOnlyMode && input.permissions.allowsInput()
-    SessionConnectionPresentation(
+    if (!com.lumina.ui.platform.PictureInPicture.active) SessionConnectionPresentation(
         title = sessionTitle,
         pathLabel = pathLabel,
         status = connection.connectionStatus,
@@ -421,12 +482,33 @@ fun SessionScreen(
     )
     if (overHome) return
 
+    if (com.lumina.ui.platform.PictureInPicture.active) {
+        val sunshinePicture = pipSunshinePicture
+        val videoMounted = connected && when {
+            sunshinePicture -> video.sunshineVideoEnabled
+            connection.nativeVideoSession -> video.nativeVideoEnabled
+            else -> true
+        }
+        val pictureSize = when {
+            sunshinePicture -> pipSunshineSize
+            else -> nativePictureSize
+        } ?: androidx.compose.ui.unit.IntSize(1280, 720)
+        SessionPictureOnlySurface(
+            sunshinePicture = sunshinePicture,
+            videoMounted = videoMounted,
+            pictureSize = pictureSize,
+            nativeVideo = { surfaceModifier -> sessionVideoSurface(surfaceModifier, true, null) },
+            sunshineVideo = { surfaceModifier, transform, size -> sunshineVideoSurface(surfaceModifier, transform, size) },
+        )
+        return
+    }
+
     val performanceOverlay: (@Composable (Modifier) -> Unit)? = if (performanceGraphsVisible && connected) {
         { modifier ->
             SessionPerformanceOverlay(
                 metrics = viewModel.metricsFlow,
                 desktopIdle = videoHealth == VideoHealth.IdleButHealthy,
-                resolution = nativePictureSize?.let { (width, height) -> androidx.compose.ui.unit.IntSize(width, height) },
+                resolution = nativePictureSize,
                 sunshineStream = sunshineState.takeIf { connection.sunshineOnly || connection.companionMode },
                 hostPerformance = companion.companionSnapshot?.streamPerformance,
                 connected = connected,
@@ -469,6 +551,7 @@ fun SessionScreen(
     HostThemed(resolvedHostTheme) {
         LuminaAmbientBackground {
             Scaffold(
+                contentWindowInsets = if (sharedDeck) ScaffoldDefaults.contentWindowInsets else WindowInsets(0, 0, 0, 0),
                 snackbarHost = { com.lumina.ui.components.LuminaSnackbarHost(snackbarHostState, insetSafeArea = false) },
                 containerColor = if (sharedDeck) sessionColorScheme.background else MaterialTheme.colorScheme.background,
             ) { padding ->
@@ -487,18 +570,16 @@ fun SessionScreen(
                         Modifier
                             .fillMaxSize()
                             .padding(padding)
+                            .consumeWindowInsets(padding)
                             .then(sessionFileDropModifier),
                     ) {
                         val desktopViewport = Modifier.fillMaxSize().padding(
-                            top = headerHeight,
-                            bottom = controlsHeight,
+                            top = if (imeOpen) 0.dp else headerHeight,
+                            bottom = if (bottomChromeVisible) controlsHeight else 0.dp,
                         )
                         if (!sharedDeck) {
                             if (connection.connectionStatus == ConnectionStatus.CONNECTED) {
-                                SessionVideoRegion(
-                                    viewModel = viewModel,
-                                    modifier = desktopViewport,
-                                )
+                                sessionVideoSurface(desktopViewport, false, null)
                             } else if (connection.connectionStatus != ConnectionStatus.ERROR) {
                                 SessionConnectionStage(
                                     status = connection.connectionStatus,
@@ -563,6 +644,7 @@ fun SessionScreen(
                             previewError = companion.companionPreviewError?.asString(),
                             sunshineController = viewModel.sunshineStreamController,
                             sunshineState = sunshineState,
+                            sunshineSurface = sunshineVideoSurface,
                             sunshineVideoEnabled = video.sunshineVideoEnabled,
                             sunshineIdentityAvailable = video.sunshineIdentityAvailable,
                             sunshinePairing = video.sunshinePairing,
@@ -606,15 +688,16 @@ fun SessionScreen(
                             onBrowseRemoteFiles = { viewModel.openRemoteFinder() },
                             onShowFileTransfers = { transfersOpen = true },
                             fileTransferCount = transfers.fileTransfers.size,
-                            fileTransferEnabled = !connection.isGliffSession &&
+                            fileTransferEnabled = connection.supportsRemoteFiles(transfers) &&
                                 connection.connectionStatus == ConnectionStatus.CONNECTED &&
                                 SessionPermissionPolicy.checkFileTransfer(
                                     input.permissions,
                                 ) is com.lumina.domain.security.PermissionDecision.Allow,
+                            fileTransferSupported = connection.supportsRemoteFiles(transfers),
                             fileTransferUnavailableReason = sessionControlUnavailableReason(
                                 connection.connectionStatus == ConnectionStatus.CONNECTED,
                                 SessionPermissionPolicy.checkFileTransfer(input.permissions),
-                                supported = !connection.isGliffSession,
+                                supported = connection.supportsRemoteFiles(transfers),
                             ),
                             actionStatus = companion.companionFeedback?.takeUnless { it.dismissMenu }?.message?.asString(),
                             actionFailed = companion.companionFeedback?.failed == true,
@@ -685,7 +768,7 @@ fun SessionScreen(
                             )
                         }
 
-                        if (!sharedDeck) {
+                        if (!sharedDeck && !(imeOpen && landscape)) {
                             SessionTopOverlay(
                                 config = config,
                                 viewModel = viewModel,
@@ -695,39 +778,46 @@ fun SessionScreen(
                                 onDiagnosticRetry = diagnosticRetry,
                                 onDiagnosticReconnect = { viewModel.retryConnect() },
                                 // Desktop: session tools live in the header; touch devices use the bottom dock.
-                                headerTools = {
-                                    Row {
-                                        if (!prefersOnScreenKeyboard) {
-                                            SessionFloatingToolbar(
-                                                viewModel = viewModel,
-                                                pickFile = pickFile,
-                                                developerMode = config.features.developerMode,
-                                                placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
-                                            )
-                                        }
-                                        IconButton(
-                                            enabled = connected,
-                                            onClick = { performanceGraphsVisible = !performanceGraphsVisible },
-                                        ) {
-                                            Icon(
-                                                com.lumina.ui.components.home.OmarchyHomeIcons.Performance,
-                                                if (performanceGraphsVisible) l10nHidePerformanceGraphs else l10nShowPerformanceGraphs,
-                                                Modifier.size(19.dp),
-                                                tint = if (performanceGraphsVisible) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            )
-                                        }
+                                headerTools = if (!prefersOnScreenKeyboard) {
+                                    {
+                                        SessionFloatingToolbar(
+                                            viewModel = viewModel,
+                                            pickFile = pickFile,
+                                            developerMode = config.features.developerMode,
+                                            placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
+                                        )
                                     }
+                                } else {
+                                    null
+                                },
+                                trailingHeaderTools = if (prefersOnScreenKeyboard && !connection.browserScreenViewOnly) {
+                                    {
+                                        SessionFloatingToolbar(
+                                            viewModel = viewModel,
+                                            pickFile = pickFile,
+                                            developerMode = config.features.developerMode,
+                                            placement = com.lumina.ui.components.SessionToolbarPlacement.MobileMore,
+                                            inlineKeyboardState = inlineKeyboardState,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                performanceContent = {
+                                    InlineSessionPerformanceContent(
+                                        metrics = viewModel.metricsFlow,
+                                        hostPerformance = companion.companionSnapshot?.streamPerformance,
+                                        connected = connected,
+                                        resolution = nativePictureSize,
+                                        desktopIdle = videoHealth == VideoHealth.IdleButHealthy,
+                                        sunshineStream = sunshineState.takeIf { connection.sunshineOnly || connection.companionMode },
+                                    )
                                 },
                                 modifier =
                                 Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
-                                    .onSizeChanged { headerHeight = with(density) { it.height.toDp() } }
-                                    .luminaSafeDrawingPadding(),
+                                    .onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
                             )
                         }
 
@@ -740,18 +830,31 @@ fun SessionScreen(
                                 .padding(top = 56.dp),
                         )
 
-                        if (!sharedDeck && connection.connectionStatus == ConnectionStatus.CONNECTED) {
+                        if (!sharedDeck && connection.connectionStatus == ConnectionStatus.CONNECTED && bottomChromeVisible) {
                             SessionBottomBar(
                                 viewModel = viewModel,
                                 pickFile = pickFile,
                                 developerMode = config.features.developerMode,
                                 showDock = prefersOnScreenKeyboard,
+                                inlineKeyboardState = inlineKeyboardState,
                                 modifier =
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
-                                    .luminaSafeDrawingPadding()
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                if (prefersOnScreenKeyboard) {
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .windowInsetsPadding(
+                                            WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+                                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                                        )
+                                } else {
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
+                                        .luminaSafeDrawingPadding()
+                                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                                },
                             )
                         }
 
@@ -772,7 +875,9 @@ fun SessionScreen(
                         if (!sharedDeck) {
                             performanceOverlay?.invoke(desktopViewport)
                             fileTransferTray(
-                                Modifier.align(Alignment.TopEnd).luminaSafeDrawingPadding().padding(
+                                Modifier.align(Alignment.TopEnd).windowInsetsPadding(
+                                    WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+                                ).padding(
                                     top = headerHeight + 8.dp,
                                     end = 12.dp,
                                 ),

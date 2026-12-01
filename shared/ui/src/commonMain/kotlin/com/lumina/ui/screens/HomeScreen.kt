@@ -82,7 +82,7 @@ import org.koin.compose.koinInject
 @Composable
 private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
     com.lumina.ui.components.LuminaConnectionDialog(
-        title = stringResource(Res.string.ui_share_this_device_c0377b),
+        title = stringResource(Res.string.pio_share_this_device),
         onDismiss = onDismiss,
         footer = null,
     ) {
@@ -107,11 +107,11 @@ fun HomeScreen(
     viewModel: HomeViewModel = koinInject(),
     receivedFilesHistory: ReceivedFilesHistory = koinInject(),
 ) {
-    val l10nCouldnTOpenReceived = stringResource(Res.string.screens_couldn_t_open_received_files_check)
+    val l10nCouldnTOpenReceived = stringResource(Res.string.pio_couldn_t_open_received_files)
     val l10nRemove = stringResource(Res.string.screens_remove)
-    val l10nRemove2 = stringResource(Res.string.screens_remove_2)
-    val l10nConnect = stringResource(Res.string.screens_connect)
-    val l10nCopied = stringResource(Res.string.screens_copied)
+    val l10nRemove2 = stringResource(Res.string.remove)
+    val l10nConnect = stringResource(Res.string.connect)
+    val l10nCopied = stringResource(Res.string.ux_copied)
     val l10nInvitationLinkCopied = stringResource(Res.string.screens_invitation_link_copied)
     val l10nVnc = stringResource(Res.string.screens_vnc)
     val l10nRdp = stringResource(Res.string.screens_rdp)
@@ -612,7 +612,7 @@ fun HomeScreen(
 @Composable
 internal fun PendingRelayInvitation(state: com.lumina.ui.viewmodel.HomeState, viewModel: HomeViewModel) {
     val l10nConnectTo = stringResource(Res.string.screens_connect_to)
-    val l10nConnect = stringResource(Res.string.screens_connect)
+    val l10nConnect = stringResource(Res.string.connect)
     state.pendingInvitation?.let { invitation ->
         LuminaExpressiveDialog(
             visible = true,

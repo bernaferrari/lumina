@@ -27,7 +27,7 @@ class SessionTunnelController(
 ) {
 
     fun toggleTunnelSheet() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsLuminaTools && !state.tools.tunnelSheetVisible) return@intent
         val permission = SessionPermissionPolicy.checkTunnel(state.input.permissions)
         if (!state.tools.tunnelSheetVisible && permission is PermissionDecision.Deny) {
             postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))
@@ -45,7 +45,7 @@ class SessionTunnelController(
     }
 
     fun refreshTunnels() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsLuminaTools) return@intent
         if (state.connection.connectionStatus == ConnectionStatus.CONNECTED) loadTunnels()
     }
 
@@ -77,7 +77,7 @@ class SessionTunnelController(
     }
 
     fun openTunnel(localPort: Int) = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsLuminaTools) return@intent
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val permission = SessionPermissionPolicy.checkTunnel(state.input.permissions)
         if (permission is PermissionDecision.Deny) {
@@ -99,7 +99,7 @@ class SessionTunnelController(
     }
 
     fun closeTunnel(tunnelId: String) = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsLuminaTools) return@intent
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val permission = SessionPermissionPolicy.checkTunnel(state.input.permissions)
         if (permission is PermissionDecision.Deny) {

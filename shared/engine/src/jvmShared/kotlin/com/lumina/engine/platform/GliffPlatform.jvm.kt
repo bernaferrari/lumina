@@ -25,6 +25,7 @@ actual object GliffPlatform {
                 profile.hostKeyFingerprint,
                 checkedWidth,
                 checkedHeight,
+                profile.softwareCapture,
             )
         }
         return object : GliffNativeConnection {

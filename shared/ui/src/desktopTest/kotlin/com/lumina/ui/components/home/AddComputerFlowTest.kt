@@ -38,12 +38,12 @@ import com.lumina.ui.res.nearby_results_title
 import com.lumina.ui.res.nearby_search_again
 import com.lumina.ui.res.nearby_searching_title
 import com.lumina.ui.res.nearby_use_address
-import com.lumina.ui.res.status_connecting
+import com.lumina.ui.res.common_connecting
 import com.lumina.ui.res.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3
 import com.lumina.ui.res.ux_add_computer
 import com.lumina.ui.res.ux_add_open
 import com.lumina.ui.res.ux_adding
-import com.lumina.ui.res.ux_connection_code_title
+import com.lumina.ui.res.platform_lumina_id
 import com.lumina.ui.res.ux_copy_command
 import com.lumina.ui.res.ux_nearby
 import com.lumina.ui.res.ux_review_computer
@@ -163,11 +163,11 @@ class AddComputerFlowTest {
         sheet.input("12 34 56")
         sheet.pointerClick(l10n(Res.string.connect))
         assertEquals(listOf("support:123456"), sheet.calls)
-        assertTrue(sheet.button(l10n(Res.string.status_connecting)).config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.button(l10n(Res.string.common_connecting)).config.contains(SemanticsProperties.Disabled))
         val input = sheet.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
         assertEquals("123456", input.config[SemanticsProperties.EditableText].text)
         assertTrue(input.config.contains(SemanticsProperties.Disabled), "The retained code becomes read-only while connecting")
-        sheet.pointerClick(l10n(Res.string.status_connecting))
+        sheet.pointerClick(l10n(Res.string.common_connecting))
         input.config[SemanticsActions.OnImeAction].action!!.invoke()
         sheet.draw()
         assertEquals(1, sheet.calls.size, "Click and IME Go cannot submit a busy one-time code again")
@@ -286,7 +286,7 @@ class AddComputerFlowTest {
         sheet.click(l10n(Res.string.ux_windows_remote_desktop))
         sheet.click(l10n(Res.string.ux_vnc))
         assertEquals(listOf("discover", "rdp", "vnc"), sheet.calls)
-        assertFalse(sheet.hasText(l10n(Res.string.ux_connection_code_title)), "Lumina IDs belong to ID or address, not other services")
+        assertFalse(sheet.hasText(l10n(Res.string.platform_lumina_id)), "Lumina IDs belong to ID or address, not other services")
         sheet.click(l10n(Res.string.ux_support_code_title))
         sheet.input("12 34 56")
         sheet.click(l10n(Res.string.connect))

@@ -80,18 +80,18 @@ import com.lumina.ui.res.msg_cancelled
 import com.lumina.ui.res.msg_complete
 import com.lumina.ui.res.pio_file_saved
 import com.lumina.ui.res.session_choose_another_file
-import com.lumina.ui.res.session_diagnostic_reconnect
+import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_exit_session
 import com.lumina.ui.res.session_go_back
 import com.lumina.ui.res.session_save_file
-import com.lumina.ui.res.session_try_again
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.ui_browse_remote_files_91539c
 import com.lumina.ui.res.ui_capture_share_3da814
 import com.lumina.ui.res.ui_dismiss_transfer_dd5203
 import com.lumina.ui.res.ui_file_transfers_d65ed3
 import com.lumina.ui.res.ui_message_text_is_hidden_for_this_computer_c11476
 import com.lumina.ui.res.ui_no_received_files_260dc5
-import com.lumina.ui.res.ui_notifications_753a22
+import com.lumina.ui.res.session_notifications
 import com.lumina.ui.res.ui_received_files_0d5314
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_remove_from_history_5c3f6c
@@ -391,7 +391,7 @@ class SessionScreenFileTransferIntegrationTest {
             fixture.awaitNativePicture()
             val videoBefore = fixture.videoBounds()
             val collapsedSummary = fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)).boundsInRoot
-            val indicator = fixture.buttonNamed(l10n(Res.string.ui_notifications_753a22))
+            val indicator = fixture.buttonNamed(l10n(Res.string.session_notifications))
             assertFalse(
                 collapsedSummary.overlaps(indicator.boundsInRoot),
                 "The notification header and transfer status need distinct hit areas",
@@ -410,7 +410,7 @@ class SessionScreenFileTransferIntegrationTest {
             assertEquals(videoBefore, fixture.videoBounds())
             assertTrue(fixture.engine.inputs.isEmpty(), "Local status and dialog clicks must not reach the remote desktop")
             fixture.escape()
-            fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_notifications_753a22)))
+            fixture.tap(fixture.buttonNamed(l10n(Res.string.session_notifications)))
             repeat(6) { fixture.draw() }
             assertEquals(collapsedSummary, fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)).boundsInRoot)
         }
@@ -433,11 +433,11 @@ class SessionScreenFileTransferIntegrationTest {
             fixture.update {
                 it.copy(connection = it.connection.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = verbatim(reason)))
             }
-            fixture.await { fixture.buttonsText(l10n(Res.string.session_diagnostic_reconnect)).size == 1 }
+            fixture.await { fixture.buttonsText(l10n(Res.string.session_reconnect)).size == 1 }
             assertEquals(1, fixture.texts().count { it == reason })
             assertEquals(1, fixture.buttonsText(l10n(Res.string.session_exit_session)).size)
             assertTrue(
-                fixture.buttonsText(l10n(Res.string.session_try_again)).isEmpty(),
+                fixture.buttonsText(l10n(Res.string.ux_try_again)).isEmpty(),
                 "The screen must not stack a second recovery overlay on the deck",
             )
             assertTrue(fixture.buttonsText(l10n(Res.string.session_go_back)).isEmpty())

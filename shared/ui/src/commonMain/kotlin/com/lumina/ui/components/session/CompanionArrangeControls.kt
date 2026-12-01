@@ -42,7 +42,7 @@ internal fun CompanionArrangeControls(
     val l10nUnavailableHostTileResize = stringResource(Res.string.session_unavailable_host_tile_resize_dispatch_is)
     val l10nUnavailableHostWindowState = stringResource(Res.string.session_unavailable_host_window_state_dispatch_is)
     val l10nHoldTheFocusedTile = stringResource(Res.string.session_hold_the_focused_tile_and_release)
-    val l10nTileReorderUnavailableThis = stringResource(Res.string.session_tile_reorder_unavailable_this_host_has)
+    val l10nTileReorderUnavailableThis = stringResource(Res.string.sui_arrange_no_tile_reorder_dispatcher)
     val l10nWindow = stringResource(Res.string.session_window)
     val l10nHoldTheFocusedTile2 = stringResource(Res.string.session_hold_the_focused_tile_s_corner)
     val l10nTileResizeUnavailableThis = stringResource(Res.string.session_tile_resize_unavailable_this_host_has)
@@ -122,7 +122,7 @@ internal fun CompanionArrangeControls(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
                     if (!canWindowState) stateDescription = l10nUnavailableHostWindowState
                 },
-            ) { Text(stringResource(Res.string.companion_remote_pad_fullscreen)) }
+            ) { Text(stringResource(Res.string.sui_fullscreen)) }
             OmarchyTextButton(
                 onClick = {
                     companionWindowStateAction(latestSnapshot, latestEnabled, "floating_window", focused.address)

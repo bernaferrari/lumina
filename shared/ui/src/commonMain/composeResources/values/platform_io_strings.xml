@@ -52,7 +52,6 @@
     <string name="pio_macos_screen_recording_body">macOS asks to allow screen recording the first time you share.</string>
     <string name="pio_permissions">Permissions</string>
     <string name="pio_android_screen_capture_body">Android will ask for screen capture when sharing starts.</string>
-    <string name="pio_open_accessibility_settings">Open Accessibility settings</string>
     <string name="pio_share_this_screen">Share this screen</string>
     <string name="pio_share_this_computer">Share this computer</string>
     <string name="pio_share_this_device">Share this device</string>
@@ -88,7 +87,7 @@
     <string name="pio_lumina_updates">Lumina updates</string>
     <string name="pio_updates_source_build_title">Built from source</string>
     <string name="pio_updates_source_build_body">Updates arrive with installed releases. This copy was built from source, so update it the way you built it: pull and rebuild.</string>
-    <string name="pio_sharing_host_updates">Sharing host updates</string>
+    <string name="pio_sharing_host_updates">Sharing updates</string>
     <string name="pio_installed_version">Installed version %1$s</string>
     <string name="pio_lumina_version_available">Lumina %1$s is available</string>
     <string name="pio_check_for_updates">Check for updates</string>

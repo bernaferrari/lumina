@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -334,182 +334,6 @@ internal fun Modifier.windowLift(
             } finally {
                 if (!committed) state.target = null
                 state.clear()
-            }
-        }
-    }
-}
-
-/** The lifted window, the targets around it, and what letting go would do. */
-@Composable
-internal fun WindowLiftOverlay(
-    state: WindowLiftState,
-    snapshot: DesktopCompanionSnapshot,
-    frame: LiveWindowFrame,
-    zones: LiftZones,
-    modifier: Modifier = Modifier,
-) {
-    val l10nReleaseToClose = stringResource(Res.string.session_release_to_close)
-    val l10nClose = stringResource(Res.string.session_close)
-    val l10nSwap = stringResource(Res.string.session_swap)
-    val l10nMoveTo = stringResource(Res.string.session_move_to)
-    val colors = MaterialTheme.colorScheme
-    val density = LocalDensity.current
-    AnimatedVisibility(state.lifting, modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
-        val source = state.source ?: return@AnimatedVisibility
-        val target = state.target
-        val rects = remember(snapshot, frame) { liveWindowRects(snapshot, frame) }
-        val accent = colors.primary
-        val danger = colors.error
-        // Picked up with a little spring: the window shrinks into a card under your finger.
-        val shrink by androidx.compose.animation.core.animateFloatAsState(
-            state.pickup,
-            androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f),
-            label = "pickup",
-        )
-        val ghost = state.ghost(shrink)
-        Box(Modifier.fillMaxSize()) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRect(Color.Black.copy(alpha = 0.38f))
-                val corner = CornerRadius(6.dp.toPx())
-                // The tiling, so you can see where things can go.
-                rects.forEach { (window, rect) ->
-                    if (window.address == source.address) return@forEach
-                    val isTarget = (target as? LiftTarget.Swap)?.address == window.address
-                    if (isTarget) drawRoundRect(accent.copy(alpha = 0.22f), rect.topLeft, rect.size, corner)
-                    drawRoundRect(
-                        if (isTarget) accent else Color.White.copy(alpha = 0.28f),
-                        rect.topLeft,
-                        rect.size,
-                        corner,
-                        style = Stroke(if (isTarget) 2.5.dp.toPx() else 1.dp.toPx()),
-                    )
-                }
-                // Where it came from.
-                drawRoundRect(
-                    Color.White.copy(alpha = 0.5f),
-                    state.sourceRect.topLeft,
-                    state.sourceRect.size,
-                    corner,
-                    style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))),
-                )
-                // The window, in your hand, with a soft shadow under it.
-                drawRoundRect(Color.Black.copy(alpha = 0.35f), ghost.topLeft + Offset(0f, 6.dp.toPx()), ghost.size, corner)
-                val tone = if (target == LiftTarget.Close) danger else accent
-                drawRoundRect(tone.copy(alpha = 0.18f), ghost.topLeft, ghost.size, corner)
-                drawRoundRect(tone, ghost.topLeft, ghost.size, corner, style = Stroke(2.5.dp.toPx()))
-            }
-
-            // Side edges: the neighbouring workspaces, alongside the picture.
-            val image = frame.imageRect()
-            listOf(-1, 1).forEach { side ->
-                val id = adjacentWorkspace(snapshot, side) ?: return@forEach
-                val hot = (target as? LiftTarget.Workspace)?.side == side
-                val fill by animateColorAsState(if (hot) accent.copy(alpha = 0.34f) else accent.copy(alpha = 0.10f), label = "edge")
-                val left = if (side < 0) 0f else zones.display.width - zones.edge
-                Box(
-                    Modifier
-                        .offset { IntOffset(left.roundToInt(), image.top.roundToInt()) }
-                        .size(with(density) { zones.edge.toDp() }, with(density) { image.height.toDp() })
-                        .background(fill),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier.size(28.dp)
-                            .background(if (hot) accent else Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                            .border(1.dp, accent, RoundedCornerShape(4.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            "$id",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (hot) colors.onPrimary else Color.White,
-                        )
-                    }
-                }
-            }
-
-            // Close, kept to one deliberate place at the bottom.
-            if (COMPANION_CLOSE_WINDOW_CAPABILITY in snapshot.capabilities) {
-                val hot = target == LiftTarget.Close
-                val fill by animateColorAsState(if (hot) danger else Color.Black.copy(alpha = 0.55f), label = "close")
-                Box(
-                    Modifier
-                        .offset { IntOffset(zones.close.left.roundToInt(), zones.close.top.roundToInt()) }
-                        .size(with(density) { zones.close.width.toDp() }, with(density) { zones.close.height.toDp() })
-                        .background(fill, RoundedCornerShape(24.dp))
-                        .border(1.dp, if (hot) danger else Color.White.copy(alpha = 0.35f), RoundedCornerShape(24.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (hot) l10nReleaseToClose else l10nClose,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (hot) colors.onError else Color.White,
-                    )
-                }
-            }
-
-            // What letting go would do, on the window itself.
-            val label = when (target) {
-                is LiftTarget.Swap -> l10nSwap
-                is LiftTarget.Workspace -> l10nMoveTo.fill(workspaceLabel(snapshot, target.id).asString())
-                is LiftTarget.Resize -> stringResource(Res.string.sui_display_size, target.width, target.height)
-                LiftTarget.Close -> l10nClose
-                null -> source.title.ifBlank { windowAppName(source.app) }
-            }
-            // On Close the pill says it already.
-            if (target != LiftTarget.Close) {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    Column(
-                        Modifier.offset {
-                            // Kept on screen, even when the window is carried to an edge.
-                            val half = 90.dp.toPx()
-                            IntOffset(
-                                (ghost.center.x - half).coerceIn(0f, (zones.display.width - half * 2).coerceAtLeast(0f)).roundToInt(),
-                                (ghost.center.y - 22.dp.toPx()).roundToInt(),
-                            )
-                        }.width(180.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            label,
-                            Modifier
-                                .background(
-                                    if (target == LiftTarget.Close) {
-                                        danger
-                                    } else if (target != null) {
-                                        accent
-                                    } else {
-                                        colors.surfaceContainerHigh
-                                    },
-                                    RoundedCornerShape(4.dp),
-                                )
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = when {
-                                target == LiftTarget.Close -> colors.onError
-                                target != null -> colors.onPrimary
-                                else -> colors.onSurface
-                            },
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
-            // A one-line reminder of everything you can do, until a target is chosen.
-            if (target == null) {
-                Row(
-                    Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        stringResource(Res.string.ui_drop_on_a_window_to_swap_edges_change_workspa_16f030),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                }
             }
         }
     }

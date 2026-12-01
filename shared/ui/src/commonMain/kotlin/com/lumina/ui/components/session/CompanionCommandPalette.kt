@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -60,8 +61,8 @@ internal fun PaletteEntry.themePreview(): com.lumina.ui.theme.OmarchyWebsiteThem
 internal enum class PaletteKind(val label: StringResource) {
     Window(Res.string.sui_palette_kind_window),
     Workspace(Res.string.sui_palette_kind_workspace),
-    Action(Res.string.sui_palette_kind_action),
-    Shortcut(Res.string.sui_palette_kind_shortcut),
+    Action(Res.string.home_action),
+    Shortcut(Res.string.companion_deck_shortcut),
     Keybind(Res.string.sui_palette_kind_keys),
 }
 
@@ -100,7 +101,7 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     val workspace = stringResource(Res.string.session_workspace)
     val workspaceNamed = stringResource(Res.string.sui_workspace_named)
     val valuePair = stringResource(Res.string.sui_value_pair)
-    val emptyWorkspace = stringResource(Res.string.sui_palette_workspace_empty)
+    val emptyWorkspace = stringResource(Res.string.session_empty)
     val keyNames = rememberHyprlandKeyNames()
     val installItem = stringResource(Res.string.menu_install_app)
     val defaultAgentItem = stringResource(Res.string.menu_default_agent_item)
@@ -408,7 +409,7 @@ internal fun CompanionCommandPalette(
 
 @Composable
 private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, note: String?, query: String, onClick: () -> Unit) {
-    val l10nCurrent = stringResource(Res.string.session_current)
+    val l10nCurrent = stringResource(Res.string.home_current)
     val colors = MaterialTheme.colorScheme
     com.lumina.ui.components.LuminaPaletteRow(
         title = entry.title,
@@ -427,7 +428,7 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
             Icon(
                 if (entry.kind == PaletteKind.Window) windowAppIcon(entry.keywords) else entry.kind.icon(),
                 null,
-                Modifier.size(16.dp),
+                Modifier.size(LuminaIconSize.Small),
                 tint = if (selected) colors.primary else colors.onSurfaceVariant,
             )
         }

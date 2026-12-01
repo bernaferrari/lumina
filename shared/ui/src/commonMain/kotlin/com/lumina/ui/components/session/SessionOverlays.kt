@@ -2,6 +2,7 @@
 
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -32,12 +32,14 @@ import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.localizedLabel
 import com.lumina.ui.components.sessionStatusHint
+import com.lumina.ui.components.settings.ConnectedChoiceRow
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.sessionStatusLabel
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.PendingPermissionRequest
 import com.lumina.ui.viewmodel.SessionViewModel
+import com.lumina.ui.viewmodel.supportsRemoteFiles
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -67,27 +69,33 @@ internal fun SessionModeChips(watchOnlyMode: Boolean, modifier: Modifier = Modif
 internal fun SessionPermissionControls(
     permissions: SessionPermissions,
     onUpdatePermission: ((SessionPermissions) -> SessionPermissions) -> Unit,
+    supportsLuminaTools: Boolean = true,
+    supportsRemoteFiles: Boolean = true,
 ) {
     val watchOnly = permissions.watchOnly
     Surface(
-        shape = RoundedCornerShape(3.dp),
+        shape = LuminaCorners.Control,
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text(stringResource(Res.string.session_permissions), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(Res.string.pio_permissions), style = MaterialTheme.typography.labelLarge)
             Spacer(modifier = Modifier.height(8.dp))
             PermissionSwitchRow(stringResource(Res.string.session_allow_input), permissions.canInput, enabled = !watchOnly) {
                 onUpdatePermission { it.copy(canInput = !it.canInput) }
             }
-            PermissionSwitchRow(stringResource(Res.string.session_allow_file_transfer), permissions.canFileTransfer, enabled = !watchOnly) {
-                onUpdatePermission { it.copy(canFileTransfer = !it.canFileTransfer) }
+            if (supportsRemoteFiles) {
+                PermissionSwitchRow(stringResource(Res.string.session_allow_file_transfer), permissions.canFileTransfer, enabled = !watchOnly) {
+                    onUpdatePermission { it.copy(canFileTransfer = !it.canFileTransfer) }
+                }
             }
             PermissionSwitchRow(stringResource(Res.string.session_allow_clipboard), permissions.canClipboard, enabled = !watchOnly) {
                 onUpdatePermission { it.copy(canClipboard = !it.canClipboard) }
             }
-            PermissionSwitchRow(stringResource(Res.string.session_allow_chat), permissions.canChat, enabled = !watchOnly) {
-                onUpdatePermission { it.copy(canChat = !it.canChat) }
+            if (supportsLuminaTools) {
+                PermissionSwitchRow(stringResource(Res.string.session_allow_chat), permissions.canChat, enabled = !watchOnly) {
+                    onUpdatePermission { it.copy(canChat = !it.canChat) }
+                }
             }
         }
     }
@@ -216,19 +224,20 @@ internal fun SessionTopOverlay(
     onDiagnosticRetry: (() -> Unit)? = null,
     onDiagnosticReconnect: (() -> Unit)? = null,
     headerTools: (@Composable () -> Unit)? = null,
+    trailingHeaderTools: (@Composable () -> Unit)? = null,
+    performanceContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val connection by viewModel.connectionState.collectAsState()
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
     val companion by viewModel.companionState.collectAsState()
+    val transfers by viewModel.transferState.collectAsState()
     var detailsVisible by remember { mutableStateOf(false) }
-    var accessVisible by remember { mutableStateOf(false) }
     val windowHost = com.lumina.ui.platform.rememberSessionWindowHost()
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SessionHeaderBar(
             title = sessionTitle,
-            pathLabel = pathLabel,
             connectionStatus = connection.connectionStatus,
             onBack = { viewModel.disconnect() },
             onConnectionDetails = { detailsVisible = true },
@@ -241,6 +250,7 @@ internal fun SessionTopOverlay(
             companionDeckVisible = companion.companionDeckVisible,
             onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
             tools = headerTools,
+            trailingTools = trailingHeaderTools,
             fullscreen = windowHost.isFullscreen,
             onToggleFullscreen = if (windowHost.supportsFullscreen) windowHost::toggleFullscreen else null,
         )
@@ -254,40 +264,57 @@ internal fun SessionTopOverlay(
         }
     }
     if (detailsVisible) {
-        LuminaConnectionDialog(title = stringResource(Res.string.ui_connection_6512ee), onDismiss = { detailsVisible = false }) {
-            Text(sessionTitle, style = MaterialTheme.typography.titleSmall)
-            Text(
-                pathLabel ?: sessionStatusHint(connection.connectionStatus),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        val connected = connection.connectionStatus == ConnectionStatus.CONNECTED
+        var selectedTab by remember { mutableStateOf(if (connected && performanceContent != null) 0 else 1) }
+        var accessInline by remember { mutableStateOf(false) }
+        LuminaConnectionDialog(title = stringResource(Res.string.session_details), onDismiss = { detailsVisible = false }) {
+            ConnectedChoiceRow(
+                options = listOf(
+                    0 to stringResource(Res.string.session_performance),
+                    1 to stringResource(Res.string.ui_connection_6512ee),
+                ),
+                selected = selectedTab,
+                onSelected = {
+                    selectedTab = it
+                    accessInline = false
+                },
+                modifier = Modifier.fillMaxWidth(),
             )
-            if (connection.connectionStatus == ConnectionStatus.CONNECTED) {
-                OmarchyTextButton(onClick = {
-                    detailsVisible = false
-                    accessVisible = true
-                }) { Text(stringResource(Res.string.ui_session_access_bc9424)) }
-            }
-            diagnosticReport?.let { report ->
-                SessionDiagnosticsPanel(
-                    report = report,
-                    advanced = true,
-                    onRetry = onDiagnosticRetry,
-                    onReconnect = onDiagnosticReconnect,
+            if (selectedTab == 0 && performanceContent != null) {
+                performanceContent()
+            } else if (accessInline) {
+                OmarchyTextButton(onClick = { accessInline = false }) { Text(stringResource(Res.string.session_go_back)) }
+                SessionPermissionControls(
+                    permissions = input.permissions,
+                    onUpdatePermission = { transform -> viewModel.updatePermission(transform) },
+                    supportsLuminaTools = connection.supportsLuminaTools,
+                    supportsRemoteFiles = connection.supportsRemoteFiles(transfers),
                 )
-            }
-            if (config.features.developerMode && connection.connectionStatus == ConnectionStatus.CONNECTED) {
-                SessionDevMetrics(viewModel)
+            } else {
+                Text(sessionTitle, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    pathLabel ?: sessionStatusHint(connection.connectionStatus),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (connected) {
+                    OmarchyTextButton(onClick = { accessInline = true }) { Text(stringResource(Res.string.ui_session_access_bc9424)) }
+                }
+                diagnosticReport?.let { report ->
+                    SessionDiagnosticsPanel(
+                        report = report,
+                        advanced = true,
+                        onRetry = onDiagnosticRetry,
+                        onReconnect = onDiagnosticReconnect,
+                    )
+                }
+                if (config.features.developerMode && connected) {
+                    SessionDevMetrics(viewModel)
+                }
             }
         }
     }
-    if (accessVisible) {
-        LuminaConnectionDialog(title = stringResource(Res.string.ui_session_access_bc9424), onDismiss = { accessVisible = false }) {
-            SessionPermissionControls(
-                permissions = input.permissions,
-                onUpdatePermission = { transform -> viewModel.updatePermission(transform) },
-            )
-        }
-    }
+
 }
 
 /** Friendly label for a permission action key (mirrors Rust action strings). */
@@ -297,7 +324,7 @@ internal fun permissionActionLabel(action: String): String = when (action) {
     com.lumina.domain.security.PermissionActions.FILE_TRANSFER -> stringResource(Res.string.permission_action_file)
     com.lumina.domain.security.PermissionActions.CLIPBOARD -> stringResource(Res.string.permission_action_clipboard)
     com.lumina.domain.security.PermissionActions.TUNNEL -> stringResource(Res.string.permission_action_tunnel)
-    com.lumina.domain.security.PermissionActions.CHAT -> stringResource(Res.string.permission_action_chat)
+    com.lumina.domain.security.PermissionActions.CHAT -> stringResource(Res.string.common_chat)
     else -> action
 }
 
@@ -350,7 +377,7 @@ internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier
     val pos = position ?: return
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(3.dp),
+        shape = LuminaCorners.Control,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {

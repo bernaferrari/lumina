@@ -4,7 +4,6 @@
     <string name="perf_frame_rate">[Ƒŕåɱé ŕåţé öñé]</string>
     <string name="perf_received_frame_rate">[Ŕéçéîṽéđ ƒŕåɱé ŕåţé öñé ţŵö]</string>
     <string name="perf_network_latency">[Ñéţŵöŕķ ļåţéñçý öñé ţŵö]</string>
-    <string name="perf_fps_value">[%1$s ƒþš öñé]</string>
     <string name="perf_recent_activity">[Ļåšţ 30 šéçöñđš öñé]</string>
     <string name="perf_desktop_idle">[Îđļé öñé]</string>
     <string name="perf_move_panel">[Ṁöṽé öñé]</string>

@@ -1,8 +1,8 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -30,7 +30,7 @@ import com.lumina.domain.security.ImportedSshKeys
 import com.lumina.ui.platform.luminaFilePickerType
 import com.lumina.ui.platform.readSshKeyFile
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.protocol_computer_address
+import com.lumina.ui.res.gliff_host
 import com.lumina.ui.res.protocol_discard
 import com.lumina.ui.res.protocol_discard_body
 import com.lumina.ui.res.protocol_discard_title
@@ -281,7 +281,7 @@ internal fun ProtocolMachineSheet(
             OmarchyButton(
                 onClick = ::save,
                 enabled = canSave,
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(saveLabel)
@@ -304,7 +304,7 @@ internal fun ProtocolMachineSheet(
             onValueChange = { host = it },
             isError = addressInvalid,
             supportingText = { if (addressInvalid) FormFieldHint(stringResource(Res.string.protocol_invalid_address), isError = true) },
-            label = stringResource(Res.string.protocol_computer_address),
+            label = stringResource(Res.string.gliff_host),
             placeholder = { Text(model.hostPlaceholder) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().onFocusChanged {

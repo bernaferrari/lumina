@@ -7,7 +7,7 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
+import com.lumina.ui.res.msg_conn_interrupted_check
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries_tap_retry
 import com.lumina.ui.res.msg_session_exported_to
@@ -101,7 +101,7 @@ internal class SessionConnectionLifecycle(
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.RECONNECTING,
-                            errorMessage = uiText(Res.string.msg_connection_interrupted_check_your_connection_and),
+                            errorMessage = uiText(Res.string.msg_conn_interrupted_check),
                         ),
                         transfers = state.transfers.copy(
                             fileTransfers = interruptFileTransfers(state.transfers.fileTransfers),

@@ -116,37 +116,73 @@ class SessionRemoteIoTest {
     }
 
     @Test
-    fun gliffClipboardImageUsesRemoteClipboardWithoutFileTransfer() = runBlocking {
+    fun clipboardImageUsesRemoteClipboardWithoutFileTransferOnEveryTransport() = runBlocking {
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val image = ClipboardContent.Image(bytes, "clipboard.png", "image/png")
+        listOf(
+            TransportType.GLIFF,
+            TransportType.VNC,
+            TransportType.RDP,
+            TransportType.QUIC,
+            TransportType.WEBRTC,
+        ).forEach { transportType ->
+            val sent = mutableListOf<ClipboardPayload>()
+            val engine = object : SessionFeatureTestEngine() {
+                override val transport = transportType
+                override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> {
+                    sent.add(data)
+                    return Result.success(Unit)
+                }
+                override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
+                    error("clipboard image must not stage a file")
+            }
+
+            val outcome = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { true }) { image }
+
+            val clipboard = assertIs<SessionRemoteIo.ClipboardSendOutcome.ClipboardUpdated>(outcome)
+            assertTrue(clipboard.result.isSuccess)
+            assertEquals("image/png", sent.single().imageMimeType)
+            assertEquals(bytes.toList(), sent.single().imageBytes?.toList())
+
+            val interrupted = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { false }) { image }
+            assertIs<SessionRemoteIo.ClipboardSendOutcome.Interrupted>(interrupted)
+
+            val denied = SessionRemoteIo().sendClipboardToHost(
+                engine,
+                SessionPermissions(canFileTransfer = false, canClipboard = false),
+                { true },
+            ) { error("unauthorized clipboard read") }
+            assertIs<SessionRemoteIo.ClipboardSendOutcome.Empty>(denied)
+            assertEquals(1, sent.size)
+        }
+    }
+
+    @Test
+    fun clipboardOnlyTextUsesRemoteClipboardWithoutPasteInput() = runBlocking {
         val sent = mutableListOf<ClipboardPayload>()
+        var pasteCalls = 0
         val engine = object : SessionFeatureTestEngine() {
-            override val transport = TransportType.GLIFF
             override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> {
                 sent.add(data)
                 return Result.success(Unit)
             }
-            override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-                error("Gliff must not stage a file")
+            override suspend fun sendPasteText(text: String): Result<Unit> {
+                pasteCalls++
+                return Result.success(Unit)
+            }
         }
-        val bytes = byteArrayOf(1, 2, 3, 4)
-        val image = ClipboardContent.Image(bytes, "clipboard.png", "image/png")
 
-        val outcome = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { true }) { image }
-
-        val clipboard = assertIs<SessionRemoteIo.ClipboardSendOutcome.ImageClipboard>(outcome)
-        assertTrue(clipboard.result.isSuccess)
-        assertEquals("image/png", sent.single().imageMimeType)
-        assertEquals(bytes.toList(), sent.single().imageBytes?.toList())
-
-        val interrupted = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { false }) { image }
-        assertIs<SessionRemoteIo.ClipboardSendOutcome.Interrupted>(interrupted)
-
-        val denied = SessionRemoteIo().sendClipboardToHost(
+        val outcome = SessionRemoteIo().sendClipboardToHost(
             engine,
-            SessionPermissions(canFileTransfer = false, canClipboard = false),
+            SessionPermissions(canInput = false),
             { true },
-        ) { error("unauthorized clipboard read") }
-        assertIs<SessionRemoteIo.ClipboardSendOutcome.Empty>(denied)
-        assertEquals(1, sent.size)
+            canPaste = { false },
+        ) { ClipboardContent.Text("clipboard-only text") }
+
+        val clipboard = assertIs<SessionRemoteIo.ClipboardSendOutcome.ClipboardUpdated>(outcome)
+        assertTrue(clipboard.result.isSuccess)
+        assertEquals("clipboard-only text", sent.single().text)
+        assertEquals(0, pasteCalls)
     }
 
 }

@@ -27,7 +27,7 @@ fun LuminaTouchBarSheet(
     val l10nFunctionKeys = stringResource(Res.string.common_function_keys)
     if (!visible) return
 
-    LuminaToolSheet(title = stringResource(Res.string.ui_touch_bar_32a915), onDismiss = onDismiss, modifier = modifier) {
+    LuminaToolSheet(title = stringResource(Res.string.common_touch_bar), onDismiss = onDismiss, modifier = modifier) {
         LuminaDialogText(stringResource(Res.string.ui_brightness_volume_media_and_function_keys_for_th_2db3ba))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LuminaSectionLabel(l10nSystem)

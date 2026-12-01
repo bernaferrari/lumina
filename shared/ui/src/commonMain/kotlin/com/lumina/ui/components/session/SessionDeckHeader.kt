@@ -1,4 +1,5 @@
 package com.lumina.ui.components.session
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.prefersOnScreenKeyboard
+import com.lumina.ui.components.localizedLabel
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
@@ -58,7 +60,7 @@ internal fun SessionDeckHeader(
     onDismiss: () -> Unit,
     moreMenu: @Composable () -> Unit,
 ) {
-    val l10nComputer = stringResource(Res.string.session_computer)
+    val l10nComputer = stringResource(Res.string.home_computer)
     val l10nWorkspace = stringResource(Res.string.session_workspace)
     val l10nWorkspaces = stringResource(Res.string.session_workspaces)
     val l10nOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
@@ -147,7 +149,7 @@ internal fun SessionDeckHeader(
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
                                 l10nOmarchyMenu,
-                                Modifier.size(18.dp),
+                                Modifier.size(LuminaIconSize.Medium),
                                 tint = accent,
                             )
                         }
@@ -162,7 +164,7 @@ internal fun SessionDeckHeader(
                                 Icon(
                                     com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
                                     null,
-                                    Modifier.size(16.dp),
+                                    Modifier.size(LuminaIconSize.Small),
                                     tint = fg,
                                 )
                                 Spacer(Modifier.width(6.dp))
@@ -219,7 +221,7 @@ internal fun SessionDeckHeader(
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Search,
                         l10nSearchWindowsAndActions,
-                        Modifier.size(20.dp),
+                        Modifier.size(LuminaIconSize.Medium),
                         tint = fg,
                     )
                 }
@@ -232,7 +234,7 @@ internal fun SessionDeckHeader(
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
                         l10nWindows,
-                        Modifier.size(20.dp),
+                        Modifier.size(LuminaIconSize.Medium),
                         tint = fg,
                     )
                 }
@@ -263,7 +265,7 @@ internal fun SessionDeckHeader(
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
                         l10nFullScreen,
-                        Modifier.size(20.dp),
+                        Modifier.size(LuminaIconSize.Medium),
                         tint = fg,
                     )
                 }
@@ -309,6 +311,7 @@ internal fun SessionDeckMoreMenu(
     onShowFileTransfers: (() -> Unit)?,
     fileTransferCount: Int,
     fileTransferEnabled: Boolean,
+    fileTransferSupported: Boolean,
     fileTransferUnavailableReason: String?,
     canUndo: Boolean,
     onUndo: () -> Unit,
@@ -323,10 +326,10 @@ internal fun SessionDeckMoreMenu(
     val l10nTurnVideoOn = stringResource(Res.string.session_turn_video_on)
     val l10nMuteComputerAudio = stringResource(Res.string.session_mute_computer_audio)
     val l10nPlayComputerAudio = stringResource(Res.string.session_play_computer_audio)
-    val l10nMakeAScreenFor = stringResource(Res.string.session_make_a_screen_for_this_device)
+    val l10nMakeAScreenFor = stringResource(Res.string.sui_palette_screen_on_title)
     val l10nBackToTheComputer = stringResource(Res.string.session_back_to_the_computer_s_screen)
     val l10nFileTransferIsDisabled = stringResource(Res.string.session_file_transfer_is_disabled)
-    val l10nMode = stringResource(Res.string.session_mode)
+    val l10nMode = stringResource(Res.string.msg_mode)
     var immersive by immersiveState
     var paletteOpen by paletteOpenState
     var notificationsOpen by notificationsOpenState
@@ -352,7 +355,7 @@ internal fun SessionDeckMoreMenu(
         }
         if (compactHeader) {
             add(
-                SessionMenuAction(stringResource(Res.string.ui_full_screen_d15f88)) {
+                SessionMenuAction(stringResource(Res.string.session_full_screen)) {
                     immersive =
                         true
                 },
@@ -424,59 +427,66 @@ internal fun SessionDeckMoreMenu(
         !fileTransferEnabled -> fileTransferUnavailableReason ?: l10nFileTransferIsDisabled
         else -> null
     }
-    val captureActions = listOf(
-        SessionMenuAction(
-            stringResource(Res.string.ui_save_screenshot_e56ce5),
-            screenshotUnavailableReason == null,
-            screenshotUnavailableReason,
-            onClick = { onScreenshot(false) },
-        ),
-        SessionMenuAction(
-            stringResource(Res.string.ui_copy_screenshot_b4de2a),
-            screenshotUnavailableReason == null,
-            screenshotUnavailableReason,
-            onClick = { onScreenshot(true) },
-        ),
-        SessionMenuAction(
-            stringResource(Res.string.ui_send_image_b6efd3),
-            sendImageReason == null,
-            sendImageReason,
-            onClick = onSendImage,
-        ),
-    ) + buildList {
-        val remoteFileReason = if (fileTransferEnabled) {
-            null
-        } else {
-            fileTransferUnavailableReason ?: l10nFileTransferIsDisabled
-        }
-        onSendFile?.let { send ->
+    val captureActions = buildList {
+        add(
+            SessionMenuAction(
+                stringResource(Res.string.ui_save_screenshot_e56ce5),
+                screenshotUnavailableReason == null,
+                screenshotUnavailableReason,
+                onClick = { onScreenshot(false) },
+            ),
+        )
+        add(
+            SessionMenuAction(
+                stringResource(Res.string.ui_copy_screenshot_b4de2a),
+                screenshotUnavailableReason == null,
+                screenshotUnavailableReason,
+                onClick = { onScreenshot(true) },
+            ),
+        )
+        if (fileTransferSupported) {
             add(
                 SessionMenuAction(
-                    stringResource(Res.string.ui_send_file_b6c178),
-                    remoteFileReason == null,
-                    remoteFileReason,
-                    onClick = send,
+                    stringResource(Res.string.ui_send_image_b6efd3),
+                    sendImageReason == null,
+                    sendImageReason,
+                    onClick = onSendImage,
                 ),
             )
-        }
-        onBrowseRemoteFiles?.let { browse ->
-            add(
-                SessionMenuAction(
-                    stringResource(Res.string.ui_browse_remote_files_91539c),
-                    remoteFileReason == null,
-                    remoteFileReason,
-                    onClick = browse,
-                ),
-            )
-        }
-        if (fileTransferCount > 0) {
-            onShowFileTransfers?.let { show ->
+            val remoteFileReason = if (fileTransferEnabled) {
+                null
+            } else {
+                fileTransferUnavailableReason ?: l10nFileTransferIsDisabled
+            }
+            onSendFile?.let { send ->
                 add(
                     SessionMenuAction(
-                        stringResource(Res.string.ui_file_transfers_f8257d),
-                        onClick = show,
+                        stringResource(Res.string.ui_send_file_b6c178),
+                        remoteFileReason == null,
+                        remoteFileReason,
+                        onClick = send,
                     ),
                 )
+            }
+            onBrowseRemoteFiles?.let { browse ->
+                add(
+                    SessionMenuAction(
+                        stringResource(Res.string.ui_browse_remote_files_91539c),
+                        remoteFileReason == null,
+                        remoteFileReason,
+                        onClick = browse,
+                    ),
+                )
+            }
+            if (fileTransferCount > 0) {
+                onShowFileTransfers?.let { show ->
+                    add(
+                        SessionMenuAction(
+                            stringResource(Res.string.ui_file_transfers_d65ed3),
+                            onClick = show,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -500,11 +510,11 @@ internal fun SessionDeckMoreMenu(
             if (literalInputEnabled) {
                 add(
                     SessionMenuGroup(
-                        stringResource(Res.string.ui_pointer_bc5de0),
+                        stringResource(Res.string.sui_pointer_mode),
                         com.lumina.ui.components.home.OmarchyHomeIcons.Pointer,
                         SunshinePointerMode.entries.map { mode ->
                             SessionMenuAction(
-                                l10nMode.fill(mode.name),
+                                mode.localizedLabel(),
                                 selected =
                                 selectedPointerMode == mode,
                             ) {
@@ -530,7 +540,7 @@ internal fun SessionDeckMoreMenu(
                 }?.let { notes ->
                     SessionMenuAction(
                         if (notes.isEmpty()) {
-                            stringResource(Res.string.ui_notifications_753a22)
+                            stringResource(Res.string.session_notifications)
                         } else {
                             stringResource(Res.string.sui_notifications_count, notes.size)
                         },
@@ -560,7 +570,7 @@ internal fun SessionDeckMoreMenu(
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.More,
                     stringResource(Res.string.ux_more),
-                    Modifier.size(20.dp),
+                    Modifier.size(LuminaIconSize.Medium),
                     tint = fg,
                 )
                 if (phoneBar && snapshot?.notifications?.isNotEmpty() == true) {

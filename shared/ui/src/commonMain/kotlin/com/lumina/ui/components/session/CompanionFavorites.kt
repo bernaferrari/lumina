@@ -41,36 +41,3 @@ internal fun FavoriteToggle(favorite: CompanionFavorite, favorites: List<Compani
         )
     }
 }
-
-@Composable
-internal fun CompanionFavorites(
-    favorites: List<CompanionFavorite>,
-    snapshot: DesktopCompanionSnapshot,
-    enabled: Boolean,
-    foreground: Color,
-    onInvoke: (DesktopCompanionAction) -> Unit,
-    onToggle: (CompanionFavorite) -> Unit,
-) {
-    if (favorites.isEmpty()) return
-    CompanionSection(stringResource(Res.string.companion_favorites_title))
-    Column {
-        favorites.distinctBy { it.key }.forEach { favorite ->
-            val action = resolveFavoriteAction(favorite, snapshot)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(
-                    Modifier.weight(1f).heightIn(min = 52.dp)
-                        .clickable(enabled = enabled && action != null, role = Role.Button) { action?.let(onInvoke) }
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(favorite.label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (action == null) {
-                        Text(stringResource(Res.string.companion_favorites_unavailable), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                FavoriteToggle(favorite, favorites, onToggle)
-            }
-            androidx.compose.material3.HorizontalDivider(color = foreground.copy(alpha = 0.1f))
-        }
-    }
-}

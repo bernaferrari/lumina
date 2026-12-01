@@ -70,8 +70,8 @@ actual fun HostModeButton(modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ScreenShare, contentDescription = stringResource(Res.string.host_start_sharing))
-                Text(stringResource(Res.string.host_start_sharing), modifier = Modifier.padding(start = 8.dp))
+                Icon(Icons.AutoMirrored.Rounded.ScreenShare, contentDescription = stringResource(Res.string.onb_start_sharing))
+                Text(stringResource(Res.string.onb_start_sharing), modifier = Modifier.padding(start = 8.dp))
             }
         }
         Text(

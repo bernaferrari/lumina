@@ -38,7 +38,7 @@ class SessionChatController(
     }
 
     fun toggleChat() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsLuminaTools && !state.tools.chatVisible) return@intent
         val permission = SessionPermissionPolicy.checkChat(state.input.permissions)
         if (!state.tools.chatVisible && permission is PermissionDecision.Deny) {
             postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))
@@ -58,7 +58,7 @@ class SessionChatController(
         if (trimmed.isEmpty()) return false
         var sent = false
         host.intent {
-            if (state.connection.browserScreenViewOnly) return@intent
+            if (!state.connection.supportsLuminaTools) return@intent
             val permission = SessionPermissionPolicy.checkChat(state.input.permissions)
             if (permission is PermissionDecision.Deny) {
                 postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))

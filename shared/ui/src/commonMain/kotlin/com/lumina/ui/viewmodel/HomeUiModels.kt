@@ -30,7 +30,7 @@ import com.lumina.ui.res.msg_find_your_computers_and_phones_on
 import com.lumina.ui.res.msg_iphone
 import com.lumina.ui.res.msg_linux_pc
 import com.lumina.ui.res.msg_mac
-import com.lumina.ui.res.msg_on_this_network
+import com.lumina.ui.res.ux_path_nearby
 import com.lumina.ui.res.msg_on_your_tailnet
 import com.lumina.ui.res.msg_over_tailscale
 import com.lumina.ui.res.msg_over_the_internet
@@ -253,7 +253,7 @@ fun isUnverifiedTailnetDevice(host: RemoteHost): Boolean = host.path == Connecti
 /** How a session reaches its computer, in words people use; null when there's nothing worth saying. */
 fun connectivityPathLabel(path: ConnectivityPath): UiText? = when (path) {
     ConnectivityPath.TAILSCALE -> uiText(Res.string.msg_over_tailscale)
-    ConnectivityPath.MDNS -> uiText(Res.string.msg_on_this_network)
+    ConnectivityPath.MDNS -> uiText(Res.string.ux_path_nearby)
     ConnectivityPath.RELAY -> uiText(Res.string.msg_over_the_internet)
     ConnectivityPath.WIREGUARD -> uiText(Res.string.msg_over_your_private_network)
     ConnectivityPath.PRECONNECT, ConnectivityPath.MANUAL, ConnectivityPath.DIRECT_P2P -> null

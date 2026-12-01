@@ -5,7 +5,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** The app's monospace type at compact sizes, so the companion reads as part of Lumina. */
+/**
+ * The compact density of Lumina's type scale, for the companion remote where a phone shows a
+ * whole desktop's controls at once: each role one step (1–2sp) smaller than the app scale.
+ */
 @androidx.compose.runtime.Composable
 internal fun fineControlTypography(): Typography {
     val mono = com.lumina.ui.theme.omarchyFontFamily()

@@ -27,7 +27,7 @@ import com.lumina.ui.res.protocol_tls_fingerprint
 import com.lumina.ui.res.rdp_add_title
 import com.lumina.ui.res.rdp_edit_title
 import com.lumina.ui.res.rdp_editor_description
-import com.lumina.ui.res.rdp_private_key_optional
+import com.lumina.ui.res.protocol_key_path
 import com.lumina.ui.res.rdp_save
 import com.lumina.ui.res.rdp_sftp_description
 import com.lumina.ui.res.rdp_sftp_title
@@ -38,7 +38,7 @@ import com.lumina.ui.res.rdp_ssh_port
 import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_tls_fingerprint_hint
 import com.lumina.ui.res.rdp_update
-import com.lumina.ui.res.rdp_wake_mac_optional
+import com.lumina.ui.res.protocol_wake_mac
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -72,7 +72,7 @@ fun LuminaAddRdpMachineSheet(
             hostPlaceholder = stringResource(Res.string.protocol_rdp_host_example),
             nameLabel = stringResource(Res.string.field_name),
             portLabel = stringResource(Res.string.field_port),
-            wakeMacLabel = stringResource(Res.string.rdp_wake_mac_optional),
+            wakeMacLabel = stringResource(Res.string.protocol_wake_mac),
             wakeMacPlaceholder = stringResource(Res.string.protocol_mac_example),
             sshTitle = sshAccessLabel,
             sshHint = stringResource(Res.string.rdp_sftp_description),
@@ -81,7 +81,7 @@ fun LuminaAddRdpMachineSheet(
             sshPortLabel = stringResource(Res.string.rdp_ssh_port),
             sshUsernameLabel = stringResource(Res.string.rdp_ssh_username),
             sshPasswordLabel = stringResource(Res.string.rdp_ssh_password),
-            sshKeyPathLabel = stringResource(Res.string.rdp_private_key_optional),
+            sshKeyPathLabel = stringResource(Res.string.protocol_key_path),
             filesOnlyTitle = null,
             filesOnlyHint = null,
             canSave = { draft ->

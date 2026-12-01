@@ -5,9 +5,9 @@ import com.lumina.engine.protocol.DesktopCompanionKeybind
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.sui_hypr_key_enter
-import com.lumina.ui.res.sui_hypr_key_mute
+import com.lumina.ui.res.sui_key_mute
 import com.lumina.ui.res.sui_hypr_key_next_track
-import com.lumina.ui.res.sui_hypr_key_play
+import com.lumina.ui.res.session_play
 import com.lumina.ui.res.sui_hypr_key_previous_track
 import com.lumina.ui.res.sui_hypr_key_print_screen
 import com.lumina.ui.res.sui_hypr_key_volume_down
@@ -78,8 +78,8 @@ internal val hyprlandKeyNames: Map<String, StringResource> = mapOf(
     "return" to Res.string.sui_hypr_key_enter,
     "xf86audioraisevolume" to Res.string.sui_hypr_key_volume_up,
     "xf86audiolowervolume" to Res.string.sui_hypr_key_volume_down,
-    "xf86audiomute" to Res.string.sui_hypr_key_mute,
-    "xf86audioplay" to Res.string.sui_hypr_key_play,
+    "xf86audiomute" to Res.string.sui_key_mute,
+    "xf86audioplay" to Res.string.session_play,
     "xf86audionext" to Res.string.sui_hypr_key_next_track,
     "xf86audioprev" to Res.string.sui_hypr_key_previous_track,
     "print" to Res.string.sui_hypr_key_print_screen,

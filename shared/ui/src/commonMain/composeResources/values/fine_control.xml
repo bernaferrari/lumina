@@ -1,13 +1,10 @@
 <resources>
-    <string name="fine_text_requested">Text requested. Check the result on your computer.</string>
     <string name="fine_remote_keyboard">Remote keyboard</string>
-    <string name="fine_keyboard">Keyboard</string>
     <string name="fine_hide_text">Hide text</string>
     <string name="fine_compose_text">Send text…</string>
     <string name="fine_text_to_send">Text to send</string>
     <string name="fine_text_hint">Nothing is sent until you choose Send text. Enter above sends only the Enter key.</string>
     <string name="fine_send_text">Send text</string>
-    <string name="fine_waiting">Waiting for computer…</string>
     <string name="fine_window_gone">That window is no longer available.</string>
     <string name="fine_controls_unavailable">Window controls are unavailable.</string>
     <string name="fine_unconfirmed">The computer has not confirmed the window. Try again.</string>
@@ -22,16 +19,12 @@
     <string name="fine_keep_modifiers">Keep modifiers selected</string>
     <string name="fine_modifier_hint">Selected keys clear when you leave this keyboard or change windows.</string>
     <string name="fine_text_pending">Sent — delivery not confirmed.</string>
-    <string name="fine_retry_send">Retry</string>
-    <string name="fine_edit_pending">Edit</string>
     <string name="fine_text_failed">Couldn’t send text.</string>
     <string name="fine_send_again">Send again</string>
     <string name="fine_send_again_hint">It may already be delivered; sending again could type it twice.</string>
-    <string name="fine_text_sending">Sending…</string>
     <string name="fine_text_delivered">Delivered.</string>
     <string name="fine_text_activity">Activity</string>
     <string name="fine_text_copy">Copy</string>
-    <string name="fine_text_discard">Discard</string>
     <string name="fine_send_to_current">Send to the focused window</string>
     <string name="fine_text_more_actions">More message actions</string>
 </resources>

@@ -1,12 +1,13 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +32,7 @@ internal fun CompanionActionNotice(message: String, failed: Boolean, onDismiss: 
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.widthIn(max = 520.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(4.dp),
+        shape = LuminaCorners.Pane,
         color = scheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {
@@ -44,7 +45,7 @@ internal fun CompanionActionNotice(message: String, failed: Boolean, onDismiss: 
                 imageVector = if (failed) OmarchyHomeIcons.Warning else OmarchyHomeIcons.Info,
                 contentDescription = null,
                 tint = if (failed) scheme.error else scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(LuminaIconSize.Medium),
             )
             Text(
                 text = message,
@@ -58,7 +59,7 @@ internal fun CompanionActionNotice(message: String, failed: Boolean, onDismiss: 
                         imageVector = OmarchyHomeIcons.Close,
                         contentDescription = stringResource(Res.string.session_dismiss_message),
                         tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(LuminaIconSize.Medium),
                     )
                 }
             }

@@ -1,5 +1,7 @@
 package com.lumina.ui.components.settings
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -241,28 +242,28 @@ private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, d
     val l10nNotSelected = stringResource(Res.string.settings_not_selected)
     val displayColor = seedColor ?: dynamicColor
     Column(
-        modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(4.dp))
+        modifier = Modifier.widthIn(min = 64.dp).clip(LuminaCorners.Pane)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { stateDescription = if (isSelected) l10nSelected else l10nNotSelected }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(shape = RoundedCornerShape(4.dp), color = displayColor, modifier = Modifier.size(28.dp)) {
+        Surface(shape = LuminaCorners.Pane, color = displayColor, modifier = Modifier.size(28.dp)) {
             Box(contentAlignment = Alignment.Center) {
                 if (isSelected) {
                     Icon(
                         OmarchyHomeIcons.Check,
                         contentDescription = null,
                         tint = if (displayColor.luminance() > 0.45f) Color.Black else Color.White,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(LuminaIconSize.Small),
                     )
                 }
             }
         }
         Text(
             accentLabel(theme)?.let { stringResource(it) } ?: theme.replaceFirstChar { it.uppercase() },
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.bodySmall,
             color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

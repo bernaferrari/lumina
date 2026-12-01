@@ -104,6 +104,26 @@ struct ClipboardState {
     outgoing: Option<ClipboardSend>,
 }
 
+impl ClipboardState {
+    fn request_item(&mut self, serial: u32, mime: String) -> ClientMsg {
+        // Gliff assigns odd transfer IDs to the client and even IDs to the server.
+        let id = self.next_id | 1;
+        self.next_id = id.wrapping_add(2);
+        self.incoming = Some((id, mime.clone(), Vec::new()));
+        ClientMsg::ClipboardRequest {
+            id,
+            serial,
+            item: ClipboardItem::Mime(mime),
+        }
+    }
+
+    fn can_serve(&self, id: u32, serial: u32, item: &ClipboardItem) -> bool {
+        id.is_multiple_of(2)
+            && serial == self.serial
+            && matches!(item, ClipboardItem::Mime(mime) if mime == &self.local_mime || (clipboard::is_text_mime(mime) && clipboard::is_text_mime(&self.local_mime)))
+    }
+}
+
 fn supported_clipboard_mime(mime: &str) -> bool {
     clipboard::is_text_mime(mime) || matches!(mime, "image/png" | "image/jpeg" | "image/webp")
 }
@@ -144,7 +164,7 @@ fn send_clipboard_chunks(
 #[uniffi::export]
 impl NativeGliffSession {
     #[uniffi::constructor]
-    #[allow(clippy::too_many_arguments)] // Preserve the generated constructor ABI.
+    #[allow(clippy::too_many_arguments)]
     pub fn open(
         host: String,
         port: u16,
@@ -154,6 +174,7 @@ impl NativeGliffSession {
         fingerprint: String,
         width: u32,
         height: u32,
+        software_capture: bool,
     ) -> Result<Arc<Self>, LuminaFfiError> {
         let key = STANDARD_NO_PAD
             .decode(fingerprint.strip_prefix("SHA256:").unwrap_or(&fingerprint))
@@ -169,6 +190,7 @@ impl NativeGliffSession {
                 password: &password,
                 host_key_sha256: key,
                 host_key_algorithm: parse_algorithm(&algorithm)?,
+                software_capture,
             },
             width,
             height,
@@ -273,15 +295,8 @@ impl NativeGliffSession {
                     else {
                         continue;
                     };
-                    state.next_id = state.next_id.wrapping_add(1).max(1);
-                    let id = state.next_id;
-                    state.incoming = Some((id, mime.clone(), Vec::new()));
                     session
-                        .send(ClientMsg::ClipboardRequest {
-                            id,
-                            serial,
-                            item: ClipboardItem::Mime(mime),
-                        })
+                        .send(state.request_item(serial, mime))
                         .map_err(|_| LuminaFfiError::Transport)?;
                     continue;
                 }
@@ -294,9 +309,7 @@ impl NativeGliffSession {
                         .clipboard
                         .lock()
                         .map_err(|_| LuminaFfiError::Transport)?;
-                    if serial == state.serial
-                        && matches!(item, ClipboardItem::Mime(ref mime) if mime == &state.local_mime || (clipboard::is_text_mime(mime) && clipboard::is_text_mime(&state.local_mime)))
-                    {
+                    if state.can_serve(id, serial, &item) {
                         if let Some(previous) = state.outgoing.take() {
                             session
                                 .send(ClientMsg::ClipboardAbort { id: previous.id })
@@ -498,5 +511,66 @@ impl NativeGliffSession {
             .ok_or(LuminaFfiError::NotInitialized)?
             .send(message)
             .map_err(|_| LuminaFfiError::Transport)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_request_ids_are_odd_and_wrap_to_the_client_namespace() {
+        let mut state = ClipboardState::default();
+        for expected in [1, 3] {
+            let message = state.request_item(7, "image/png".into());
+            assert_eq!(
+                message,
+                ClientMsg::ClipboardRequest {
+                    id: expected,
+                    serial: 7,
+                    item: ClipboardItem::Mime("image/png".into()),
+                }
+            );
+            assert_eq!(
+                state
+                    .incoming
+                    .as_ref()
+                    .map(|(id, mime, bytes)| (*id, mime.as_str(), bytes.len())),
+                Some((expected, "image/png", 0)),
+            );
+        }
+
+        state.next_id = u32::MAX;
+        for expected in [u32::MAX, 1] {
+            let message = state.request_item(7, "image/png".into());
+            assert_eq!(
+                message,
+                ClientMsg::ClipboardRequest {
+                    id: expected,
+                    serial: 7,
+                    item: ClipboardItem::Mime("image/png".into()),
+                }
+            );
+            assert_eq!(
+                state
+                    .incoming
+                    .as_ref()
+                    .map(|(id, mime, bytes)| (*id, mime.as_str(), bytes.len())),
+                Some((expected, "image/png", 0)),
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_service_requires_even_server_id_current_serial_and_compatible_mime() {
+        let state = ClipboardState {
+            serial: 7,
+            local_mime: clipboard::TEXT_MIME.into(),
+            ..ClipboardState::default()
+        };
+        let canonical = ClipboardItem::Mime(clipboard::TEXT_MIME.into());
+        assert!(!state.can_serve(1, 7, &canonical));
+        assert!(state.can_serve(2, 7, &canonical));
+        assert!(!state.can_serve(2, 6, &canonical));
     }
 }

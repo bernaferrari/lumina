@@ -12,8 +12,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.settings_remove
-import com.lumina.ui.res.settings_save
+import com.lumina.ui.res.remove
+import com.lumina.ui.res.common_save
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
@@ -82,7 +82,7 @@ class ConnectionServerSettingsTest {
                 input("https://relay.example.com")
                 assertTrue(saveRequests.isEmpty(), "Typing must not save configuration")
                 assertEquals("", savedAddress)
-                button(l10n(Res.string.settings_save)).config[SemanticsActions.OnClick].action!!.invoke()
+                button(l10n(Res.string.common_save)).config[SemanticsActions.OnClick].action!!.invoke()
                 draw()
                 assertEquals(listOf("https://relay.example.com"), saveRequests)
                 assertTrue(hasAction("Save"), "Do not claim saved until persistence reports the new value")
@@ -91,12 +91,12 @@ class ConnectionServerSettingsTest {
                 assertFalse(hasAction("Save"))
                 input("https://relay.example.com/")
                 assertFalse(hasAction("Save"), "A trailing slash must not create an unsaved change")
-                assertTrue(button(l10n(Res.string.settings_remove)).boundsInRoot.right <= width)
+                assertTrue(button(l10n(Res.string.remove)).boundsInRoot.right <= width)
                 System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
                     File(path).mkdirs()
                     File(path, "gruvbox-connection-server-$width.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                 }
-                button(l10n(Res.string.settings_remove)).config[SemanticsActions.OnClick].action!!.invoke()
+                button(l10n(Res.string.remove)).config[SemanticsActions.OnClick].action!!.invoke()
                 assertEquals(1, removals)
                 input("https://another.example.com")
                 field().config[SemanticsActions.OnImeAction].action!!.invoke()

@@ -5,7 +5,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** Material 3 Expressive type scale — larger display, emphasized headlines, readable body. */
+/**
+ * Lumina's type scale. Every text style in the app is one of these roles; components never
+ * set `fontSize`. In JetBrains Mono, Medium renders as Regular and SemiBold as Bold.
+ *
+ * - headlineMedium 26: page titles ("Computers").  titleLarge 20: section and pane titles.
+ * - titleMedium 15: row and dialog titles.  titleSmall 14: emphasized inline labels.
+ * - bodyMedium 14: copy.  bodySmall 12: secondary copy.  labelLarge 14: buttons.
+ * - labelMedium 12: tags and metadata.  labelSmall 11: badges, counts, tooltips.
+ */
 internal val LuminaExpressiveTypography =
     Typography(
         displayLarge =
@@ -38,8 +46,8 @@ internal val LuminaExpressiveTypography =
         ),
         headlineMedium =
         TextStyle(
-            fontSize = 28.sp,
-            lineHeight = 36.sp,
+            fontSize = 26.sp,
+            lineHeight = 32.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.sp,
         ),
@@ -52,23 +60,23 @@ internal val LuminaExpressiveTypography =
         ),
         titleLarge =
         TextStyle(
-            fontSize = 22.sp,
+            fontSize = 20.sp,
             lineHeight = 28.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.sp,
         ),
         titleMedium =
         TextStyle(
-            fontSize = 16.sp,
-            lineHeight = 24.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Medium,
             letterSpacing = 0.15.sp,
         ),
         titleSmall =
         TextStyle(
             fontSize = 14.sp,
             lineHeight = 20.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             letterSpacing = 0.1.sp,
         ),
         bodyLarge =

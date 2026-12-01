@@ -13,11 +13,11 @@ import org.jetbrains.compose.resources.stringResource
 /** What the launcher can do besides connecting: the home screen's own actions. */
 @Composable
 internal fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSettings: () -> Unit): List<ComputerSearchEntry> {
-    val addTitle = stringResource(Res.string.aui_launcher_add_computer)
+    val addTitle = stringResource(Res.string.ux_add_computer)
     val addDetail = stringResource(Res.string.aui_launcher_add_computer_detail)
     val shareTitle = stringResource(shareThisDeviceLabel())
     val shareDetail = stringResource(Res.string.aui_launcher_share_detail)
-    val settingsTitle = stringResource(Res.string.aui_launcher_settings)
+    val settingsTitle = stringResource(Res.string.settings_title)
     val settingsDetail = stringResource(Res.string.aui_launcher_settings_detail)
     return listOfNotNull(
         ComputerSearchEntry(
@@ -52,7 +52,7 @@ internal fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSe
 /** Every Omarchy theme, plus Automatic; choosing one applies it at once, like `omarchy-theme-set`. */
 @Composable
 internal fun homeLauncherThemes(accent: String, mode: String, apply: (accent: String, mode: String) -> Unit): List<ComputerSearchEntry> {
-    val automaticTitle = stringResource(Res.string.aui_launcher_theme_automatic)
+    val automaticTitle = stringResource(Res.string.aui_transport_label_auto)
     val automaticDetail = stringResource(Res.string.aui_launcher_theme_automatic_detail)
     val darkTheme = stringResource(Res.string.aui_launcher_dark_theme)
     val lightTheme = stringResource(Res.string.aui_launcher_light_theme)

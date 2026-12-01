@@ -9,9 +9,9 @@ import Foundation
         return ["algorithm": key.algorithm, "fingerprint": key.fingerprint]
     }
 
-    @objc(openHost:port:username:password:algorithm:fingerprint:width:height:error:)
-    public static func open(host: String, port: UInt16, username: String, password: String, algorithm: String, fingerprint: String, width: UInt32, height: UInt32) throws -> LuminaGliffConnection {
-        LuminaGliffConnection(try NativeGliffSession.open(host: host, port: port, username: username, password: password, algorithm: algorithm, fingerprint: fingerprint, width: width, height: height))
+    @objc(openHost:port:username:password:algorithm:fingerprint:width:height:softwareCapture:error:)
+    public static func open(host: String, port: UInt16, username: String, password: String, algorithm: String, fingerprint: String, width: UInt32, height: UInt32, softwareCapture: Bool) throws -> LuminaGliffConnection {
+        LuminaGliffConnection(try NativeGliffSession.open(host: host, port: port, username: username, password: password, algorithm: algorithm, fingerprint: fingerprint, width: width, height: height, softwareCapture: softwareCapture))
     }
 
     private init(_ session: NativeGliffSession) {

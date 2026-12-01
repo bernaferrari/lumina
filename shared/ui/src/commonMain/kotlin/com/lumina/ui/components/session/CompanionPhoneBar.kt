@@ -1,5 +1,8 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -23,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -88,7 +90,7 @@ internal fun CompanionPhoneBar(
     val l10nWindows = stringResource(Res.string.session_windows)
     val l10nNoWindow = stringResource(Res.string.session_no_window)
     val l10nTapForWindows = stringResource(Res.string.session_tap_for_windows)
-    val localizedOmarchyMenu = stringResource(Res.string.ui_omarchy_menu_794f83)
+    val localizedOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
 
     val workspaces = snapshot.workspaces.filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
     val active = workspaces.firstOrNull { it.active }
@@ -107,7 +109,7 @@ internal fun CompanionPhoneBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onMenu, enabled = enabled, modifier = Modifier.testTag("session-menu")) {
-            Icon(OmarchyHomeIcons.Apps, localizedOmarchyMenu, Modifier.size(20.dp), tint = accent)
+            Icon(OmarchyHomeIcons.Apps, localizedOmarchyMenu, Modifier.size(LuminaIconSize.Medium), tint = accent)
         }
         Box(Modifier.animateContentSize()) {
             if (spread) {
@@ -199,7 +201,7 @@ internal fun CompanionPhoneBar(
                 Column {
                     Text(
                         focused?.title?.ifBlank { windowAppName(focused.app) } ?: l10nNoWindow,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -213,10 +215,10 @@ internal fun CompanionPhoneBar(
                     }
                     if (status != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.tertiary, RoundedCornerShape(50)))
+                            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
                             Text(
                                 status,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = fg.copy(alpha = 0.8f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -229,7 +231,7 @@ internal fun CompanionPhoneBar(
                             } else {
                                 focusedApp ?: onThisWorkspace ?: l10nTapForWindows
                             },
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            style = MaterialTheme.typography.labelSmall,
                             color = fg.copy(alpha = 0.6f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -262,9 +264,9 @@ private fun WorkspacePill(
         modifier
             .heightIn(min = 40.dp)
             .widthIn(min = 40.dp)
-            .background(accent, RoundedCornerShape(4.dp))
+            .background(accent, LuminaCorners.Pane)
             .clickable(enabled = enabled, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -284,12 +286,12 @@ private fun WorkspacePill(
             )
         }
         if (ticks.size > 1) {
-            Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 ticks.forEach { id ->
                     val on = id == shown
                     val tick by animateColorAsState(ink.copy(alpha = if (on) 1f else 0.3f), label = "workspace-tick")
                     val width by animateDpAsState(if (on) 10.dp else 5.dp, label = "workspace-tick-width")
-                    Box(Modifier.size(width = width, height = 3.dp).background(tick, RoundedCornerShape(1.dp)))
+                    Box(Modifier.size(width = width, height = 3.dp).background(tick, LuminaCorners.Control))
                 }
             }
         }
@@ -314,8 +316,8 @@ private fun WorkspaceCell(
                 selected = active
                 contentDescription = l10nWorkspace.fill(label)
             }
-            .background(if (active) accent else Color.Transparent, RoundedCornerShape(4.dp))
-            .border(1.dp, if (active) accent else fg.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
+            .background(if (active) accent else Color.Transparent, LuminaCorners.Pane)
+            .border(1.dp, if (active) accent else fg.copy(alpha = 0.25f), LuminaCorners.Pane)
             .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

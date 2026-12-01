@@ -1,9 +1,9 @@
 package com.lumina.ui.viewmodel.session
 
-import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
+import com.lumina.domain.security.allowsInput
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
@@ -16,7 +16,6 @@ import com.lumina.ui.platform.ClipboardContent
 import com.lumina.ui.platform.ClipboardImageTooLargeException
 import com.lumina.ui.platform.discardUnclaimedStagedTransfer
 import com.lumina.ui.platform.readClipboardContentForTransfer
-import com.lumina.ui.platform.stageClipboardImageForTransfer
 import org.koin.core.annotation.Factory
 
 /**
@@ -146,9 +145,11 @@ class SessionRemoteIo {
         engine: ProtocolEngine?,
         permissions: SessionPermissions,
         stillAllowed: () -> Boolean,
+        canPaste: () -> Boolean = { permissions.allowsInput() },
         readContent: suspend () -> ClipboardContent? = ::readClipboardContentForTransfer,
     ): ClipboardSendOutcome {
         if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
+        val owner = engine ?: return ClipboardSendOutcome.Interrupted
         val content = try {
             readContent()
         } catch (_: ClipboardImageTooLargeException) {
@@ -161,24 +162,16 @@ class SessionRemoteIo {
                 if (text.isEmpty()) {
                     ClipboardSendOutcome.Empty
                 } else {
-                    val result = engine?.sendPasteText(text)
-                    ClipboardSendOutcome.TextPaste(result)
+                    if (canPaste()) {
+                        ClipboardSendOutcome.TextPaste(owner.sendPasteText(text))
+                    } else {
+                        ClipboardSendOutcome.ClipboardUpdated(owner.sendClipboard(ClipboardPayload(text = text)))
+                    }
                 }
             }
             is ClipboardContent.Image -> {
-                if (engine?.transport == TransportType.GLIFF) {
-                    val payload = ClipboardPayload(imageBytes = content.bytes, imageMimeType = content.mimeType)
-                    return ClipboardSendOutcome.ImageClipboard(engine.sendClipboard(payload))
-                }
-                val staged = stageClipboardImageForTransfer(content)
-                staged.fold(
-                    onSuccess = { path ->
-                        val fileName = fileNameOf(path)
-                        val transfer =
-                            sendFile(engine, path, permissions, stillAllowed = stillAllowed)
-                        ClipboardSendOutcome.ImageTransfer(fileName, transfer)
-                    },
-                    onFailure = { ClipboardSendOutcome.ImageStageFailed },
+                ClipboardSendOutcome.ClipboardUpdated(
+                    owner.sendClipboard(ClipboardPayload(imageBytes = content.bytes, imageMimeType = content.mimeType)),
                 )
             }
             null -> ClipboardSendOutcome.Empty
@@ -191,11 +184,8 @@ class SessionRemoteIo {
 
         data class TextPaste(val result: Result<Unit>?) : ClipboardSendOutcome()
 
-        data class ImageTransfer(val fileName: String, val result: Result<FileTransferHandle>?) : ClipboardSendOutcome()
+        data class ClipboardUpdated(val result: Result<Unit>) : ClipboardSendOutcome()
 
-        data class ImageClipboard(val result: Result<Unit>) : ClipboardSendOutcome()
-
-        data object ImageStageFailed : ClipboardSendOutcome()
         data object ImageTooLarge : ClipboardSendOutcome()
     }
 }

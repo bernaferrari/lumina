@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -116,7 +116,7 @@ private fun WorkspaceCell(
     touch: Boolean,
     onClick: () -> Unit,
 ) {
-    val l10nCurrent = stringResource(Res.string.session_current)
+    val l10nCurrent = stringResource(Res.string.home_current)
     val l10nHasWindows = stringResource(Res.string.session_has_windows)
     val l10nEmpty = stringResource(Res.string.session_empty)
     val colors = MaterialTheme.colorScheme
@@ -129,7 +129,7 @@ private fun WorkspaceCell(
         },
         tween(160),
     )
-    val shape = RoundedCornerShape(3.dp)
+    val shape = LuminaCorners.Control
     Box(
         Modifier.heightIn(min = if (touch) 44.dp else 30.dp).widthIn(min = if (touch) 44.dp else 30.dp).clip(shape).background(fill)
             .border(1.dp, if (active) colors.primary else colors.outlineVariant.copy(alpha = if (occupied) 0.9f else 0.4f), shape)
@@ -150,17 +150,17 @@ private fun WorkspaceCell(
         Text(
             id.toString(),
             color = ink,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = if (touch) 15.sp else 12.sp, letterSpacing = 0.sp),
+            style = if (touch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium,
         )
     }
 }
 
 @Composable
 private fun MenuCell(enabled: Boolean, touch: Boolean, onClick: () -> Unit) {
-    val localizedOmarchyMenu = stringResource(Res.string.ui_omarchy_menu_794f83)
+    val localizedOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
 
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(3.dp)
+    val shape = LuminaCorners.Control
     Box(
         Modifier.heightIn(min = if (touch) 44.dp else 30.dp).widthIn(min = if (touch) 44.dp else 30.dp).clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)

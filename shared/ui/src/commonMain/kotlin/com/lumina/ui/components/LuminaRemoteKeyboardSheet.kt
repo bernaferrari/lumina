@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -64,7 +65,7 @@ fun LuminaRemoteKeyboardSheet(
         }
     }
     LuminaToolSheet(
-        title = stringResource(Res.string.ui_keyboard_6662c4),
+        title = stringResource(Res.string.common_keyboard),
         onDismiss = onDismiss,
         modifier = modifier,
         footer = {
@@ -72,7 +73,7 @@ fun LuminaRemoteKeyboardSheet(
                 OmarchyTextButton(onClick = {
                     onReadClipboard()?.let { clip -> draft = if (draft.isEmpty()) clip else "$draft\n$clip" }
                 }) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Paste, null, Modifier.size(16.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Paste, null, Modifier.size(LuminaIconSize.Small))
                     Text(stringResource(Res.string.ui_from_clipboard_03d901), Modifier.padding(start = 6.dp))
                 }
                 OmarchyButton(onClick = ::send, enabled = draft.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
@@ -94,7 +95,7 @@ fun LuminaRemoteKeyboardSheet(
             autoFocus = true,
             value = draft,
             onValueChange = { draft = it },
-            label = stringResource(Res.string.ui_text_to_send_352710),
+            label = stringResource(Res.string.fine_text_to_send),
             singleLine = false,
             minLines = 3,
             maxLines = 6,

@@ -1,9 +1,10 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -44,6 +45,7 @@ import com.lumina.ui.platform.supportsGliff
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
+import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
@@ -107,7 +109,7 @@ internal fun OmarchySetupSheet(
     // Resolve before the modal installs its platform URI handler, preserving the
     // enclosing app's routing (and the same handler used by the calling screen).
     val uriHandler = LocalUriHandler.current
-    val l10nPassword = stringResource(Res.string.home_password)
+    val l10nPassword = stringResource(Res.string.auth_password)
     val startPage = when {
         startWithNearby -> AddComputerPage.Nearby
         startWithServices -> AddComputerPage.Other
@@ -189,7 +191,7 @@ internal fun OmarchySetupSheet(
             page == AddComputerPage.Nearby -> stringResource(Res.string.ux_nearby)
             page == AddComputerPage.Connect -> stringResource(Res.string.add_address_or_invite)
             page == AddComputerPage.Other -> stringResource(Res.string.add_other_title)
-            page == AddComputerPage.Code -> stringResource(Res.string.ux_connection_code_title)
+            page == AddComputerPage.Code -> stringResource(Res.string.platform_lumina_id)
             page == AddComputerPage.Support -> stringResource(Res.string.ux_support_code_title)
             page == AddComputerPage.Setup -> stringResource(Res.string.add_setup_title)
             else -> stringResource(Res.string.ux_add_computer)
@@ -199,18 +201,22 @@ internal fun OmarchySetupSheet(
         maxPanelWidth = 460.dp,
         scrollKey = page to (preview != null),
         footer = when {
+            // "Add this computer?" is a question, so it gets both answers.
             preview != null -> (
                 {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OmarchyTextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(Res.string.cancel)) }
                     OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.modalAction()) {
                         Text(
                             stringResource(
                                 when {
                                     busy -> Res.string.ux_adding
-                                    saveOnly -> Res.string.save
+                                    saveOnly -> Res.string.common_save
                                     else -> Res.string.ux_add_open
                                 },
                             ),
                         )
+                    }
                     }
                 }
                 )
@@ -228,7 +234,7 @@ internal fun OmarchySetupSheet(
                                     when {
                                         busy -> Res.string.ux_adding
                                         isPairingInvitation(address) -> Res.string.ux_review_computer
-                                        saveOnly -> Res.string.save
+                                        saveOnly -> Res.string.common_save
                                         else -> Res.string.connect
                                     },
                                 ),
@@ -409,7 +415,7 @@ internal fun OmarchySetupSheet(
                     } else {
                         Text(
                             stringResource(Res.string.ux_setup_connection_codes),
-                            style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.sp),
+                            style = MaterialTheme.typography.titleSmall,
                         )
                         LuminaDialogText(stringResource(Res.string.ux_setup_connection_codes_body))
                         OmarchyButton(
@@ -430,11 +436,11 @@ internal fun OmarchySetupSheet(
         }
         if (visibleError != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = MaterialTheme.colorScheme.error)
+                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 2.dp).size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.error)
                 Text(
                     visibleError,
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
@@ -464,7 +470,7 @@ private fun AddressOrInvitation(
     prefillNote?.let { note ->
         Text(
             note,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -557,16 +563,12 @@ private fun SetupStep(number: Int, title: String, body: String, last: Boolean = 
         Column(Modifier.width(20.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.size(20.dp)
-                    .border(1.dp, colors.primary.copy(alpha = 0.55f), RoundedCornerShape(3.dp)),
+                    .border(1.dp, colors.primary.copy(alpha = 0.55f), LuminaCorners.Control),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     number.toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-                        fontSize = 11.sp,
-                        lineHeight = 11.sp,
-                    ),
+                    style = MaterialTheme.typography.labelSmall,
                     color = colors.primary,
                 )
             }
@@ -578,17 +580,12 @@ private fun SetupStep(number: Int, title: String, body: String, last: Boolean = 
             // 20sp line height matches the number box, so both share one center line.
             Text(
                 title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.sp,
-                ),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             Text(
                 body,
                 Modifier.padding(top = 2.dp),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
             action?.invoke()
@@ -603,24 +600,21 @@ private fun ConfirmComputer(preview: PairingPreview) {
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(44.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(LuminaCorners.Pane)
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.4f))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, LuminaCorners.Pane),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(OmarchyHomeIcons.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(OmarchyHomeIcons.Computer, null, Modifier.size(LuminaIconSize.Large), tint = MaterialTheme.colorScheme.primary)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 preview.name,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
             )
             Text(
                 preview.address,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-                    fontSize = 12.sp,
-                ),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -650,15 +644,11 @@ internal fun MonoBlock(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
+            .clip(LuminaCorners.Pane)
             .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.7f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), LuminaCorners.Pane)
             .padding(12.dp),
-        style = MaterialTheme.typography.bodySmall.copy(
-            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-        ),
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurface,
     )
 }

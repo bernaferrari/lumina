@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,7 +11,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,7 +51,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     val l10nReleaseInsideTheLayout = stringResource(Res.string.session_release_inside_the_layout_to_resize)
     val l10nReleaseInTheCenter = stringResource(Res.string.session_release_in_the_center_target_to)
     val l10nReleaseOverAWorkspace = stringResource(Res.string.session_release_over_a_workspace_to_move)
-    val l10nViewOnly = stringResource(Res.string.session_view_only)
+    val l10nViewOnly = stringResource(Res.string.common_view_only)
     val l10nTapToFocusHold = stringResource(Res.string.session_tap_to_focus_hold_a_tile)
     val l10nTapToFocusHold2 = stringResource(Res.string.session_tap_to_focus_hold_the_corner)
     val l10nTapToFocusHold3 = stringResource(Res.string.session_tap_to_focus_hold_a_tile_2)
@@ -456,7 +457,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         color = if (arrangement.draggingAddress != null && hovered == workspace.id) scheme.primary else scheme.surface,
                         contentColor =
                         if (arrangement.draggingAddress != null && hovered == workspace.id) scheme.onPrimary else scheme.onSurface,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = LuminaCorners.Pane,
                         border = BorderStroke(1.dp, if (arrangement.draggingAddress != null) scheme.primary else scheme.outlineVariant),
                     ) {
                         Box(
@@ -494,7 +495,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     0f
                 },
             ),
-            shape = RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
             border = BorderStroke(1.dp, scheme.outlineVariant),
             color = scheme.onSurface.copy(alpha = 0.035f),
         ) {
@@ -598,7 +599,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(18.dp), tint = scheme.primary)
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(LuminaIconSize.Medium), tint = scheme.primary)
                             Text(
                                 if (arrangement.draggingAddress !=
                                     null
@@ -639,7 +640,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
             OmarchyTextButton(onClick = {
                 arrangement.arranging = true
                 arrangement.gestureStatus = null
-            }, enabled = true, shape = RoundedCornerShape(4.dp)) {
+            }, enabled = true, shape = LuminaCorners.Pane) {
                 Text(stringResource(Res.string.ui_edit_layout_e73b0a))
             }
         }

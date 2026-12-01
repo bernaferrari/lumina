@@ -422,6 +422,7 @@ mod tests {
                 password: "pw",
                 host_key_sha256: [0; 32],
                 host_key_algorithm: ssh::HostKeyAlgorithm::Ed25519,
+                software_capture: false,
             },
             1280,
             720,

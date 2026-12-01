@@ -1,5 +1,6 @@
 package com.lumina.ui.components.settings
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +36,7 @@ internal fun SettingsTrustedDevicesPage(
     savedComputers: Map<String, String> = hostNames,
     onRemoveTrustedHost: (String) -> Unit,
 ) {
-    val l10nRemove = stringResource(Res.string.settings_remove_2)
+    val l10nRemove = stringResource(Res.string.screens_remove)
     val l10nOnlyTheseComputers = stringResource(Res.string.settings_only_these_computers)
     val l10nAnyComputer = stringResource(Res.string.settings_any_computer)
     val l10nLuminaRefusesToConnect = stringResource(Res.string.settings_lumina_refuses_to_connect_to_computers)
@@ -87,7 +88,7 @@ internal fun SettingsTrustedDevicesPage(
                         Icon(
                             imageVector = OmarchyHomeIcons.Computer,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(LuminaIconSize.Medium),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

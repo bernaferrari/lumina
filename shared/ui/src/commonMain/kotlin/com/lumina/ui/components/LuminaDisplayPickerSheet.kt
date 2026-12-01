@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
@@ -45,7 +46,7 @@ fun LuminaDisplayPickerSheet(
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                                 l10nShowing,
-                                Modifier.size(16.dp),
+                                Modifier.size(LuminaIconSize.Small),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }

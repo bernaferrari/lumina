@@ -6,12 +6,15 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-/** Confirmation chrome shared by account, host and session actions. */
+/**
+ * Every confirmation in the app, slot-based: a title, body copy in the secondary color, and
+ * actions at the end of the footer (dismiss first, confirm last). [LuminaExpressiveDialog] is
+ * the same frame with the buttons built for you.
+ */
 @Composable
 fun OmarchyAlertDialog(
     onDismissRequest: () -> Unit,
@@ -19,35 +22,36 @@ fun OmarchyAlertDialog(
     dismissButton: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
+) = LuminaConfirmationFrame(onDismissRequest, busy = false, title = title, actions = {
+    dismissButton?.invoke()
+    confirmButton()
+}, body = text)
+
+@Composable
+internal fun LuminaConfirmationFrame(
+    onDismiss: () -> Unit,
+    busy: Boolean,
+    title: (@Composable () -> Unit)?,
+    actions: @Composable () -> Unit,
+    body: (@Composable () -> Unit)?,
+    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
 ) {
-    // Same frame as every other dialog: a header bar, body copy, and actions in the footer.
     LuminaDialogFrame(
-        title = {
-            ProvideTextStyle(
-                MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.sp,
-                ),
-            ) {
-                title?.invoke()
-            }
-        },
-        onDismiss = onDismissRequest,
-        maxPanelWidth = 440.dp,
+        title = { ProvideTextStyle(modalTitleStyle()) { title?.invoke() } },
+        onDismiss = onDismiss,
+        busy = busy,
+        modifier = modifier,
+        maxPanelWidth = ConfirmationPanelWidth,
         footer = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                dismissButton?.invoke()
-                confirmButton()
-            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) { actions() }
         },
     ) {
-        if (text != null) {
-            ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp)) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                    text()
-                }
+        if (body != null) {
+            ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) { body() }
             }
         }
     }

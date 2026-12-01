@@ -30,18 +30,6 @@ import kotlin.math.sin
  * title/action copy as needed.
  */
 
-/** "No devices found" — a radar / discovery dish with dashed concentric rings. */
-@Composable
-fun NoDevicesFoundIllustration(
-    modifier: Modifier = Modifier,
-    size: Dp = 132.dp,
-    tint: Color = LocalLuminaExpressiveTokens.current.gradientPrimary,
-) {
-    Canvas(modifier = modifier.size(size)) {
-        drawRadar(tint)
-    }
-}
-
 /** "Connection failed" — two chain links broken apart with a spark at the seam. */
 @Composable
 fun ConnectionFailedIllustration(

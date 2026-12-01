@@ -54,7 +54,7 @@ internal fun SettingsStreamingPage(
     SettingsDisclosure(stringResource(Res.string.ux_advanced_video), showAdvancedVideo) { showAdvancedVideo = !showAdvancedVideo }
     if (showAdvancedVideo) {
         SettingsSectionHeader(
-            title = stringResource(Res.string.session_diagnostic_label_codec),
+            title = stringResource(Res.string.settings_codec),
             subtitle = stringResource(Res.string.ui_applied_to_your_next_connection_47620e),
         )
         SettingsGroupItem(
@@ -106,7 +106,7 @@ internal fun SettingsStreamingPage(
         onCheckedChange = onSmoothScalingChanged,
         shape = settingsGroupShape(index = 0, count = 1),
     )
-    SettingsSectionHeader(title = stringResource(Res.string.ui_sound_46124e), subtitle = null)
+    SettingsSectionHeader(title = stringResource(Res.string.common_sound), subtitle = null)
     SettingsToggle(
         title = stringResource(Res.string.ui_computer_sound_973abb),
         description = stringResource(Res.string.ui_play_the_other_computer_s_sound_on_this__b2eedd),
@@ -117,7 +117,7 @@ internal fun SettingsStreamingPage(
     // Comparing modes needs a live session, so it only appears during one.
     if (onComparePerformance != null) {
         SettingsSectionHeader(
-            title = stringResource(Res.string.ui_performance_442ade),
+            title = stringResource(Res.string.session_performance),
             subtitle = stringResource(Res.string.ui_try_each_encoder_on_this_connection_eca022),
         )
         SettingsActionRow(
@@ -160,7 +160,7 @@ private fun PictureQualitySettingsGroup(
             onSelected = onStreamQualityChanged,
         )
         SettingsSegmentedRow(
-            title = stringResource(Res.string.ui_frame_rate_68e19e),
+            title = stringResource(Res.string.perf_frame_rate),
             description = stringResource(Res.string.ui_frames_per_second_auto_adjusts_up_to_60_2fc13b),
             options = listOf(null to stringResource(Res.string.aui_auto), 15 to "15", 30 to "30", 60 to "60", 120 to "120"),
             selected = if (settings.frameRateLock) minOf(settings.targetFps, settings.frameRateCap.fps) else null,

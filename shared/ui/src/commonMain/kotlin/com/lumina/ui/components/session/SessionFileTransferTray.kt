@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,7 +53,7 @@ internal fun SessionFileTransferTray(
     modifier: Modifier = Modifier,
 ) {
     val l10nFileTransfers = stringResource(Res.string.session_file_transfers)
-    val localizedFileTransfers = stringResource(Res.string.ui_file_transfers_f8257d)
+    val localizedFileTransfers = stringResource(Res.string.ui_file_transfers_d65ed3)
 
     if (transfers.fileTransfers.isEmpty()) {
         LaunchedEffect(expanded) { if (expanded) onExpandedChange(false) }
@@ -76,7 +77,7 @@ internal fun SessionFileTransferTray(
             Icon(
                 if (latest.direction == TransferDirection.DOWNLOAD) OmarchyHomeIcons.Download else OmarchyHomeIcons.Upload,
                 null,
-                Modifier.size(18.dp),
+                Modifier.size(LuminaIconSize.Medium),
             )
             Column(Modifier.weight(1f, fill = false)) {
                 Text(

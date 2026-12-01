@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -231,9 +231,9 @@ internal fun WindowDragGhost(controller: WindowArrangeController, window: Deskto
                 scaleY = scale
                 alpha = 0.6f + 0.36f * lift
             }
-            .background(colors.surfaceContainerHigh, RoundedCornerShape(4.dp))
-            .border(1.dp, colors.primary, RoundedCornerShape(4.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .background(colors.surfaceContainerHigh, LuminaCorners.Pane)
+            .border(1.dp, colors.primary, LuminaCorners.Pane)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -303,9 +303,9 @@ internal fun WorkspaceMiniMap(
             Modifier.width(width).height(height)
                 .background(
                     if (isMoveTarget) colors.primary.copy(alpha = 0.08f) else colors.onSurface.copy(alpha = 0.025f),
-                    RoundedCornerShape(3.dp),
+                    LuminaCorners.Control,
                 )
-                .border(1.dp, frameColor, RoundedCornerShape(3.dp))
+                .border(1.dp, frameColor, LuminaCorners.Control)
                 .padding(2.dp),
         ) {
             val scaleX = (width - 4.dp) / extentX
@@ -371,7 +371,7 @@ private fun MiniMapTile(
                     lit -> colors.onSurface.copy(alpha = 0.12f)
                     else -> colors.onSurface.copy(alpha = 0.05f)
                 },
-                RoundedCornerShape(2.dp),
+                LuminaCorners.Control,
             )
             .border(
                 if (lit || lifted) 1.5.dp else 1.dp,
@@ -381,7 +381,7 @@ private fun MiniMapTile(
                     hovered -> colors.primary.copy(alpha = 0.55f)
                     else -> colors.outlineVariant
                 },
-                RoundedCornerShape(2.dp),
+                LuminaCorners.Control,
             )
             .hoverable(interaction)
             .dragSource(window.address)

@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.home.OmarchyHomeIcons
 
-private val ChoiceShape = RoundedCornerShape(4.dp)
+private val ChoiceShape = LuminaCorners.Pane
 
 /** A bordered group of rows separated by hairlines — the one list style used in every dialog. */
 @Composable
@@ -57,7 +58,7 @@ internal fun LuminaChoiceRow(
     detail: String? = null,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = {
-        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     },
 ) {
     val alpha = if (enabled) 1f else 0.5f
@@ -65,22 +66,17 @@ internal fun LuminaChoiceRow(
         modifier.fillMaxWidth()
             .heightIn(min = 60.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+            Icon(icon, null, Modifier.size(LuminaIconSize.Medium), tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.sp,
-                ),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -88,7 +84,7 @@ internal fun LuminaChoiceRow(
             if (detail != null) {
                 Text(
                     detail,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -107,17 +103,17 @@ internal fun LuminaChoiceRow(
 @Composable
 internal fun LuminaInlineLink(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.clip(RoundedCornerShape(3.dp)).clickable(role = Role.Button, onClick = onClick)
+        modifier.clip(LuminaCorners.Control).clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp).padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+            style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
-        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -127,7 +123,7 @@ internal fun LuminaDialogText(text: String, modifier: Modifier = Modifier, muted
     Text(
         text,
         modifier,
-        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+        style = MaterialTheme.typography.bodyMedium,
         color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
     )
 }
@@ -138,7 +134,7 @@ fun LuminaSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text.uppercase(),
         modifier,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

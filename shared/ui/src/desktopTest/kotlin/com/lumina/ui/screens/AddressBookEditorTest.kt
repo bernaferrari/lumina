@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.Platform
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.ab_device_id
-import com.lumina.ui.res.save
+import com.lumina.ui.res.common_save
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
@@ -65,7 +65,7 @@ class AddressBookEditorTest {
                 val save = scene.nodes().first {
                     it.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(it).any { child ->
-                            child.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.save) } == true
+                            child.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.common_save) } == true
                         }
                 }
                 assertTrue(save.boundsInRoot.height >= 48f)

@@ -54,7 +54,7 @@ import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.createReceivedFilesHistory
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
+import com.lumina.ui.res.msg_conn_interrupted_check
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries_tap_retry
 import com.lumina.ui.res.msg_finishing
@@ -1152,7 +1152,7 @@ class SessionViewModelCharacterizationTest {
                 interrupted.connection.connectionStatus,
                 "Disabled recovery cannot keep a reconnect spinner",
             )
-            assertText(Res.string.msg_connection_interrupted_check_your_connection_and, interrupted.connection.errorMessage)
+            assertText(Res.string.msg_conn_interrupted_check, interrupted.connection.errorMessage)
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500)

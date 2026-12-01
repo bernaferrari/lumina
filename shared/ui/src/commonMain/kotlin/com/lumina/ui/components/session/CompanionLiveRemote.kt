@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -19,7 +20,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.material3.Surface
@@ -109,6 +109,7 @@ internal fun CompanionLiveRemote(
     pictureOnly: Boolean = false,
     onExitImmersive: () -> Unit = {},
     videoSurface: (@Composable () -> Unit)? = null,
+    sunshineSurface: (@Composable (Modifier, SunshineViewportTransform, androidx.compose.ui.unit.IntSize) -> Unit)? = null,
     nativeVideo: NativeDeckVideo? = null,
     onEnableVideo: () -> Unit = onRetry,
     /** Opens the host's Omarchy menu (Tools › Omarchy menu). */
@@ -129,12 +130,12 @@ internal fun CompanionLiveRemote(
     retryVideoReconnectsSession: Boolean = false,
 ) {
     val l10nVideoIsTurnedOff = stringResource(Res.string.session_video_is_turned_off)
-    val l10nLiveVideoIsNot = stringResource(Res.string.session_live_video_is_not_streaming)
-    val l10nDesktopInputIsDisabled = stringResource(Res.string.session_desktop_input_is_disabled)
+    val l10nLiveVideoIsNot = stringResource(Res.string.companion_video_not_streaming)
+    val l10nDesktopInputIsDisabled = stringResource(Res.string.companion_desktop_input_disabled)
     val l10nTrackpad = stringResource(Res.string.session_trackpad)
-    val l10nKeyboard = stringResource(Res.string.session_keyboard)
+    val l10nKeyboard = stringResource(Res.string.common_keyboard)
     val l10nConnectionInterrupted = stringResource(Res.string.session_connection_interrupted)
-    val l10nVideoIsTurnedOff2 = stringResource(Res.string.session_video_is_turned_off_2)
+    val l10nVideoIsTurnedOff2 = stringResource(Res.string.sui_native_video_turned_off)
     val l10nVideoInterrupted = stringResource(Res.string.session_video_interrupted)
     val l10nUpdatingVideo = stringResource(Res.string.session_updating_video)
     val l10nTurnVideoOn = stringResource(Res.string.session_turn_video_on)
@@ -151,7 +152,7 @@ internal fun CompanionLiveRemote(
     val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
     val localizedWindows = stringResource(Res.string.ux_windows)
     val localizedHideWindowControls = stringResource(Res.string.ui_hide_window_controls_4a7782)
-    val localizedKeyboard = stringResource(Res.string.ui_keyboard_6662c4)
+    val localizedKeyboard = stringResource(Res.string.common_keyboard)
 
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
@@ -335,15 +336,21 @@ internal fun CompanionLiveRemote(
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val ratio = videoSize.width / videoSize.height
                         val width = minOf(maxWidth, maxHeight * ratio)
-                        SunshineVideoSurface(
-                            controller,
-                            Modifier.size(width, width / ratio),
-                            transform.zoom,
-                            transform.pan.x,
-                            transform.pan.y,
-                            videoSize.width.toInt(),
-                            videoSize.height.toInt(),
-                        )
+                        val surfaceModifier = Modifier.size(width, width / ratio)
+                        val surfaceSize = androidx.compose.ui.unit.IntSize(videoSize.width.toInt(), videoSize.height.toInt())
+                        if (sunshineSurface != null) {
+                            sunshineSurface(surfaceModifier, transform, surfaceSize)
+                        } else {
+                            SunshineVideoSurface(
+                                controller,
+                                surfaceModifier,
+                                transform.zoom,
+                                transform.pan.x,
+                                transform.pan.y,
+                                surfaceSize.width,
+                                surfaceSize.height,
+                            )
+                        }
                     }
                 }
                 videoSurface?.invoke()
@@ -509,7 +516,7 @@ internal fun CompanionLiveRemote(
                                 Surface(
                                     color = colors.surfaceContainerLow,
                                     contentColor = colors.onSurface,
-                                    shape = RoundedCornerShape(4.dp),
+                                    shape = LuminaCorners.Pane,
                                     border = BorderStroke(Dp.Hairline, colors.outlineVariant),
                                 ) {
                                     FineControlDockButton(

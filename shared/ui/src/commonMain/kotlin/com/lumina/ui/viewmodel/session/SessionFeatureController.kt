@@ -4,6 +4,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.domain.security.SessionPermissions
+import com.lumina.domain.security.allowsInput
 import com.lumina.engine.protocol.PowerAction
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.eventlog.InteractionLogger
@@ -63,7 +64,7 @@ class SessionFeatureController(
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
     fun toggleCollaboration() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (state.connection.browserScreenViewOnly || state.input.watchOnlyMode || !state.input.permissions.allowsInput()) return@intent
         if (!state.media.collaborationSupported) {
             postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_together_mode_isn_t_available_for)))
             return@intent
@@ -334,7 +335,7 @@ class SessionFeatureController(
     }
 
     fun toggleReverseScroll() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (state.connection.browserScreenViewOnly || state.input.watchOnlyMode || !state.input.permissions.allowsInput() || state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val enabled = !state.input.reverseScroll
         val engine = engineProvider()
         val owner = engine?.let { SessionEngineOwner(it, state.connection.hostId) }

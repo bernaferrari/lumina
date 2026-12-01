@@ -18,10 +18,10 @@ internal fun ConnectionServerSettings(
 ) {
     val l10nLuminaIdsUseThis = stringResource(Res.string.settings_lumina_ids_use_this_server)
     val l10nNeededForLuminaIds = stringResource(Res.string.settings_needed_for_lumina_ids)
-    val l10nEnterAnHttpOr = stringResource(Res.string.settings_enter_an_http_or_https_address)
+    val l10nEnterAnHttpOr = stringResource(Res.string.platform_enter_an_http_or_https_address)
     val l10nCouldnTReachThis = stringResource(Res.string.settings_couldn_t_reach_this_server)
-    val l10nSave = stringResource(Res.string.settings_save)
-    val l10nRemove = stringResource(Res.string.settings_remove)
+    val l10nSave = stringResource(Res.string.common_save)
+    val l10nRemove = stringResource(Res.string.remove)
     val localizedSettingsRelayPlaceholder = stringResource(Res.string.settings_relay_placeholder)
 
     val hasSavedRelay = savedAddress.isNotBlank()

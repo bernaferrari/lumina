@@ -17,7 +17,7 @@ import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.LuminaApp
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.platform_lumina
+import com.lumina.ui.res.home_lumina
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -29,7 +29,7 @@ fun ApplicationScope.LuminaDesktopShell(
     initialDeepLink: String? = null,
     deepLinkRevision: Int = 0,
 ) {
-    val l10nLumina = stringResource(Res.string.platform_lumina)
+    val l10nLumina = stringResource(Res.string.home_lumina)
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.collectConfigAsState()
     val hostSharing by DesktopHostLauncher.current.isRunning.collectAsState()

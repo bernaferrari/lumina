@@ -1,10 +1,10 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,7 +65,7 @@ fun LuminaSupportCodeConnectCard(
                 supportingText = visibleError?.let { { FormFieldHint(it, isError = true) } },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = stringResource(Res.string.ui_support_code_4a97ee),
+                label = stringResource(Res.string.ux_support_code_title),
                 placeholder = { Text(stringResource(Res.string.ui_6_digit_code_0d1fa0)) },
                 keyboardOptions =
                 KeyboardOptions(
@@ -78,10 +78,10 @@ fun LuminaSupportCodeConnectCard(
             OmarchyButton(
                 onClick = ::submit,
                 enabled = !busy && code.length == 6,
-                shape = RoundedCornerShape(4.dp),
+                shape = LuminaCorners.Pane,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text(stringResource(if (busy) Res.string.status_connecting else Res.string.connect))
+                Text(stringResource(if (busy) Res.string.common_connecting else Res.string.connect))
             }
         }
     }

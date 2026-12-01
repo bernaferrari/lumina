@@ -23,7 +23,7 @@ import com.lumina.ui.platform.NoOpSessionWindowHost
 import com.lumina.ui.platform.PlatformChrome
 import com.lumina.ui.platform.SessionWindowHost
 import com.lumina.ui.platform.interactionLogPlatformId
-import com.lumina.ui.res.session_try_again
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.settings_load_failed
 import com.lumina.ui.security.AppLockGate
 import com.lumina.ui.security.loadedConfiguration
@@ -74,7 +74,7 @@ fun LuminaApp(
                     )
                     com.lumina.ui.components.OmarchyButton(onClick = { reload++ }) {
                         androidx.compose.material3.Text(
-                            org.jetbrains.compose.resources.stringResource(com.lumina.ui.res.Res.string.session_try_again),
+                            org.jetbrains.compose.resources.stringResource(com.lumina.ui.res.Res.string.ux_try_again),
                         )
                     }
                 }

@@ -17,22 +17,22 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.rememberTrayState
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.platform_lumina
+import com.lumina.ui.res.home_lumina
 import com.lumina.ui.res.platform_lumina_sharing_screen
 import com.lumina.ui.res.platform_open_lumina
 import com.lumina.ui.res.platform_quit
 import com.lumina.ui.res.platform_sharing_screen
 import com.lumina.ui.res.platform_start_sharing
-import com.lumina.ui.res.platform_stop_sharing
+import com.lumina.ui.res.host_stop_sharing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Image
 
 @Composable
 fun ApplicationScope.DesktopHostTray(onOpenApp: () -> Unit, onQuit: () -> Unit) {
     val l10nLuminaSharingScreen = stringResource(Res.string.platform_lumina_sharing_screen)
-    val l10nLumina = stringResource(Res.string.platform_lumina)
+    val l10nLumina = stringResource(Res.string.home_lumina)
     val l10nSharingScreen = stringResource(Res.string.platform_sharing_screen)
-    val l10nStopSharing = stringResource(Res.string.platform_stop_sharing)
+    val l10nStopSharing = stringResource(Res.string.host_stop_sharing)
     val l10nStartSharing = stringResource(Res.string.platform_start_sharing)
     val l10nOpenLumina = stringResource(Res.string.platform_open_lumina)
     val l10nQuit = stringResource(Res.string.platform_quit)

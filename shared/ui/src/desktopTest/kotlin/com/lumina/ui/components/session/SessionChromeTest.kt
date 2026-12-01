@@ -30,7 +30,7 @@ class SessionChromeTest {
                     Surface(color = MaterialTheme.colorScheme.background) {
                         Box(Modifier.fillMaxSize().padding(12.dp)) {
                             SessionHeaderBar(
-                                title = "Bernardo’s MacBook Pro", pathLabel = null, connectionStatus = ConnectionStatus.CONNECTING,
+                                title = "Bernardo’s MacBook Pro", connectionStatus = ConnectionStatus.CONNECTING,
                                 onBack = { back++ }, onToggleToolbar = { error("Unavailable during sign-in") }, toolbarVisible = true,
                                 onConnectionDetails = { details++ }, awaitingAuthentication = true, companionAvailable = false,
                             )

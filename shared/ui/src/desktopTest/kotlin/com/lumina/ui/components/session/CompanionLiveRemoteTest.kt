@@ -14,7 +14,7 @@ import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
 import com.lumina.ui.res.msg_input_outcome_uncertain
 import com.lumina.ui.res.msg_sunshine_could_not_be_reached
 import com.lumina.ui.res.session_details
-import com.lumina.ui.res.session_diagnostic_reconnect
+import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_exit_session
 import com.lumina.ui.res.session_go_live
 import com.lumina.ui.res.session_pair_with_sunshine
@@ -68,7 +68,7 @@ class CompanionLiveRemoteTest {
             }
             try {
                 scene.render()
-                val retryVisible = scene.nodes().any { it.hasText(l10n(Res.string.session_diagnostic_reconnect)) }
+                val retryVisible = scene.nodes().any { it.hasText(l10n(Res.string.session_reconnect)) }
                 assertEquals(
                     status == ConnectionStatus.DISCONNECTED || status == ConnectionStatus.ERROR,
                     retryVisible,
@@ -117,7 +117,7 @@ class CompanionLiveRemoteTest {
                 assertEquals(
                     status == ConnectionStatus.ERROR,
                     scene.nodes().any {
-                        it.hasText(l10n(Res.string.session_diagnostic_reconnect))
+                        it.hasText(l10n(Res.string.session_reconnect))
                     },
                 )
             } finally {

@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,113 +46,11 @@ enum class LuminaFeedbackTone {
     Connecting,
 }
 
-/**
- * Toast surface: enters from below at scale 0.96 (never 0), exits faster,
- * announces via live region for screen readers.
- */
-@Composable
-fun LuminaToast(message: String, visible: Boolean, tone: LuminaFeedbackTone = LuminaFeedbackTone.Neutral, modifier: Modifier = Modifier) {
-    val effectsSpec = LuminaExpressiveMotion.fastEffectsSpec<Float>()
-    val spatialSpec = LuminaExpressiveMotion.fastSpatialSpec<Float>()
-
-    AnimatedVisibility(
-        visible = visible && message.isNotBlank(),
-        enter =
-        fadeIn(effectsSpec) +
-            scaleIn(initialScale = 0.96f, animationSpec = spatialSpec) +
-            slideInVertically(initialOffsetY = { it / 4 }),
-        exit =
-        fadeOut(effectsSpec) +
-            scaleOut(targetScale = 0.98f, animationSpec = spatialSpec) +
-            slideOutVertically(targetOffsetY = { it / 6 }),
-        modifier = modifier,
-    ) {
-        val (container, onContainer, icon) = feedbackColors(tone)
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = container,
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics {
-                    contentDescription = message
-                    liveRegion = LiveRegionMode.Polite
-                },
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = onContainer,
-                    modifier = Modifier.size(22.dp),
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = onContainer,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
-/** Live connection status pill with a status dot when active/connecting. */
-@Composable
-fun LuminaConnectionStatusPill(status: ConnectionStatus, modifier: Modifier = Modifier, detail: String? = null) {
-    val tone =
-        when (status) {
-            ConnectionStatus.CONNECTED -> LuminaFeedbackTone.Success
-            ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> LuminaFeedbackTone.Connecting
-            ConnectionStatus.RECONNECTING -> LuminaFeedbackTone.Warning
-            ConnectionStatus.ERROR -> LuminaFeedbackTone.Error
-            ConnectionStatus.DISCONNECTED -> LuminaFeedbackTone.Neutral
-        }
-    val label = detail ?: sessionStatusCopy(status)
-    val statusDescription = stringResource(Res.string.connection_status_description, label)
-    val (container, onContainer, _) = feedbackColors(tone)
-    val pulse =
-        status == ConnectionStatus.CONNECTING ||
-            status == ConnectionStatus.NEGOTIATING ||
-            status == ConnectionStatus.RECONNECTING ||
-            status == ConnectionStatus.CONNECTED
-
-    Surface(
-        modifier =
-        modifier.semantics {
-            contentDescription = statusDescription
-            liveRegion = LiveRegionMode.Polite
-        },
-        shape = MaterialTheme.shapes.large,
-        color = container.copy(alpha = 0.92f),
-        tonalElevation = 1.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LuminaStatusDot(active = pulse)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = onContainer,
-            )
-        }
-    }
-}
-
 /** Friendly session status line for headers and overlays. */
 @Composable
 fun sessionStatusCopy(status: ConnectionStatus): String = when (status) {
     ConnectionStatus.CONNECTED -> stringResource(Res.string.status_connected)
-    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> stringResource(Res.string.status_connecting)
+    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> stringResource(Res.string.common_connecting)
     ConnectionStatus.RECONNECTING -> stringResource(Res.string.status_reconnecting)
     ConnectionStatus.ERROR -> stringResource(Res.string.status_error)
     ConnectionStatus.DISCONNECTED -> stringResource(Res.string.status_not_connected)
@@ -159,15 +58,10 @@ fun sessionStatusCopy(status: ConnectionStatus): String = when (status) {
 
 /** Secondary hint under the status line — actionable, not technical. */
 @Composable
-fun sessionStatusHint(status: ConnectionStatus, hotCornersEnabled: Boolean = false): String = stringResource(
+fun sessionStatusHint(status: ConnectionStatus): String = stringResource(
     when (status) {
-        ConnectionStatus.CONNECTED ->
-            if (hotCornersEnabled) {
-                Res.string.aui_status_hint_connected_hot_corners
-            } else {
-                Res.string.aui_status_hint_connected
-            }
-        ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> Res.string.aui_status_hint_connecting
+        ConnectionStatus.CONNECTED -> Res.string.status_connected
+        ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> Res.string.connecting_setup
         ConnectionStatus.RECONNECTING -> Res.string.aui_status_hint_reconnecting
         ConnectionStatus.ERROR -> Res.string.aui_status_hint_error
         ConnectionStatus.DISCONNECTED -> Res.string.aui_status_hint_disconnected
@@ -238,7 +132,7 @@ fun LuminaSnackbarHost(
             .widthIn(max = 560.dp),
     ) { data ->
         val dismissible = androidx.compose.runtime.remember(data) { data.withDismissControl() }
-        androidx.compose.material3.Snackbar(dismissible, shape = RoundedCornerShape(4.dp))
+        androidx.compose.material3.Snackbar(dismissible, shape = LuminaCorners.Pane)
     }
 }
 

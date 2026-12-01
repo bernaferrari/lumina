@@ -17,9 +17,9 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.nativeVideoRequiresPresentationSurface
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.access_could_not_connect
-import com.lumina.ui.res.session_connecting
-import com.lumina.ui.res.session_reconnecting
+import com.lumina.ui.res.status_error
+import com.lumina.ui.res.common_connecting
+import com.lumina.ui.res.status_reconnecting
 import com.lumina.ui.res.session_screen_sharing_unavailable
 import com.lumina.ui.res.session_starting_screen_sharing
 import com.lumina.ui.testing.l10n
@@ -151,7 +151,7 @@ class SessionConnectionPresentationTest {
             pictureError = "Couldn’t receive the computer’s screen. Try again."
             scene.settle()
             assertTrue(l10n(Res.string.session_screen_sharing_unavailable) in scene.texts())
-            assertFalse(l10n(Res.string.access_could_not_connect) in scene.texts(), "Screen failure must not claim authentication failed")
+            assertFalse(l10n(Res.string.status_error) in scene.texts(), "Screen failure must not claim authentication failed")
             scene.invoke("Try again")
             assertEquals(1, retries)
             scene.settle()
@@ -198,7 +198,7 @@ class SessionConnectionPresentationTest {
             scene.invoke("Cancel")
             scene.settle()
             assertEquals(1, cancellations)
-            assertFalse(l10n(Res.string.session_reconnecting) in scene.texts(), "Cancel must not wait for engine teardown to hide progress")
+            assertFalse(l10n(Res.string.status_reconnecting) in scene.texts(), "Cancel must not wait for engine teardown to hide progress")
         } finally {
             scene.close()
         }
@@ -220,8 +220,8 @@ class SessionConnectionPresentationTest {
         }
         try {
             scene.settle()
-            assertTrue(l10n(Res.string.session_reconnecting) in scene.texts())
-            assertFalse(l10n(Res.string.session_connecting) in scene.texts())
+            assertTrue(l10n(Res.string.status_reconnecting) in scene.texts())
+            assertFalse(l10n(Res.string.common_connecting) in scene.texts())
             assertTrue(retryDetail in scene.texts(), "Retry progress must not be hidden by the route label")
         } finally {
             scene.close()

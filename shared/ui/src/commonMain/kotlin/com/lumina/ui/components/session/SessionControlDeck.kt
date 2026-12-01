@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -106,6 +108,7 @@ internal fun SessionControlDeck(
     onShowFileTransfers: (() -> Unit)? = null,
     fileTransferCount: Int = 0,
     fileTransferEnabled: Boolean = true,
+    fileTransferSupported: Boolean = true,
     fileTransferUnavailableReason: String? = null,
     actionStatus: String? = null,
     actionFailed: Boolean = false,
@@ -132,6 +135,7 @@ internal fun SessionControlDeck(
     sessionColorScheme: androidx.compose.material3.ColorScheme = MaterialTheme.colorScheme,
     modifier: Modifier = Modifier,
     videoSurface: (@Composable () -> Unit)? = null,
+    sunshineSurface: (@Composable (Modifier, SunshineViewportTransform, androidx.compose.ui.unit.IntSize) -> Unit)? = null,
     nativeVideo: NativeDeckVideo? = null,
     /** Explicit output selection, also available when the selected output was unplugged. */
     onChooseDisplay: (() -> Unit)? = null,
@@ -159,10 +163,10 @@ internal fun SessionControlDeck(
 ) {
     val l10nAScreenshotIsAlready = stringResource(Res.string.session_a_screenshot_is_already_being_captured)
     val l10nVideoIsTurnedOff = stringResource(Res.string.session_video_is_turned_off)
-    val l10nLiveVideoIsNot = stringResource(Res.string.session_live_video_is_not_streaming)
+    val l10nLiveVideoIsNot = stringResource(Res.string.companion_video_not_streaming)
     val l10nLiveVideoIsUnavailable = stringResource(Res.string.session_live_video_is_unavailable)
-    val l10nConnectingToYourComputer = stringResource(Res.string.session_connecting_to_your_computer)
-    val l10nViewOnly = stringResource(Res.string.session_view_only)
+    val l10nConnectingToYourComputer = stringResource(Res.string.sui_connecting_to_your_computer)
+    val l10nViewOnly = stringResource(Res.string.common_view_only)
     val l10nPinnedWindowsPanel = stringResource(Res.string.session_pinned_windows_panel)
     val l10nFloatingWindowsPanel = stringResource(Res.string.session_floating_windows_panel)
     if (!visible) return
@@ -467,6 +471,7 @@ internal fun SessionControlDeck(
                                             onShowFileTransfers = onShowFileTransfers,
                                             fileTransferCount = fileTransferCount,
                                             fileTransferEnabled = fileTransferEnabled,
+                                            fileTransferSupported = fileTransferSupported,
                                             fileTransferUnavailableReason = fileTransferUnavailableReason,
                                             canUndo = canUndo,
                                             onUndo = onUndo,
@@ -528,6 +533,7 @@ internal fun SessionControlDeck(
                                                 host = sunshineHost,
                                                 error = sunshineError,
                                                 videoSurface = videoSurface,
+                                                sunshineSurface = sunshineSurface,
                                                 nativeVideo = nativeVideo,
                                                 onEnableVideo = { changeVideo(true) },
                                                 onRetry = {
@@ -583,7 +589,7 @@ internal fun SessionControlDeck(
                                             )
                                             if (!loading) {
                                                 OmarchyTextButton(onClick = onReconnect) {
-                                                    Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                                    Text(stringResource(Res.string.session_reconnect))
                                                 }
                                             }
                                         }
@@ -621,12 +627,12 @@ internal fun SessionControlDeck(
                                             .widthIn(max = 560.dp)
                                             .background(
                                                 scheme.surfaceContainerHigh,
-                                                androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                                LuminaCorners.Pane,
                                             )
                                             .border(
                                                 Dp.Hairline,
                                                 scheme.outlineVariant,
-                                                androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                                LuminaCorners.Pane,
                                             )
                                             .padding(horizontal = 12.dp, vertical = 6.dp)
                                             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -638,7 +644,7 @@ internal fun SessionControlDeck(
                                             Icon(
                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Eye,
                                                 null,
-                                                Modifier.size(14.dp),
+                                                Modifier.size(LuminaIconSize.Small),
                                                 tint = scheme.onSurfaceVariant,
                                             )
                                         }
@@ -654,7 +660,7 @@ internal fun SessionControlDeck(
                                             null
                                         ) {
                                             OmarchyTextButton(onClick = onReconnect) {
-                                                Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                                Text(stringResource(Res.string.session_reconnect))
                                             }
                                         }
                                     }

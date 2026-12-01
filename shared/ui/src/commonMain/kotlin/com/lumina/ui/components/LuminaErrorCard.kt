@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,7 +52,7 @@ fun LuminaErrorCard(
                 contentDescription = announcement
                 liveRegion = LiveRegionMode.Assertive
             },
-            shape = RoundedCornerShape(4.dp),
+            shape = LuminaCorners.Pane,
             color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
@@ -62,19 +63,19 @@ fun LuminaErrorCard(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Warning,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(LuminaIconSize.Medium),
                     )
-                    Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, letterSpacing = 0.sp))
+                    Text(title, style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
                     message,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 supportingText?.let {
                     Text(
                         it,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -83,9 +84,9 @@ fun LuminaErrorCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.ui_dismiss_48845b)) }
+                    OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.dismiss)) }
                     OmarchyButton(onClick = onRetry, enabled = retryEnabled) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null, Modifier.size(16.dp))
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null, Modifier.size(LuminaIconSize.Small))
                         Text(stringResource(Res.string.ux_try_again), modifier = Modifier.padding(start = 8.dp))
                     }
                 }
