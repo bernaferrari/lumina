@@ -16,6 +16,5 @@
     <string name="screens_update_lumina_on_your_computer_to">Update Lumina on your computer to compare modes.</string>
     <string name="screens_hide_performance_graphs">Hide performance graphs</string>
     <string name="screens_show_performance_graphs">Show performance graphs</string>
-    <string name="screens_back">Back</string>
     <string name="screens_back_to_settings">Back to settings</string>
 </resources>

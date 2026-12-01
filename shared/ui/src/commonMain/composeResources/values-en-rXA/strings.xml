@@ -21,7 +21,6 @@
     <string name="home_status_hours">[%1$dĥ åĝö öñé]</string>
     <string name="home_status_days">[%1$dđ åĝö öñé]</string>
     <string name="home_status_weeks">[%1$dŵ åĝö öñé]</string>
-    <string name="ab_back_cd">[Ɓåçķ öñé]</string>
     <string name="ab_no_saved">[Ñö šåṽéđ çöɱþûţéŕš ýéţ öñé ţŵö]</string>
     <string name="ab_no_saved_desc">[Çöɱþûţéŕš ýöû çöññéçţ ţö šţåý ĥéŕé. öñé ţŵö ţĥŕéé]</string>
     <string name="ab_edit_title">[Éđîţ çöɱþûţéŕ öñé ţŵö]</string>
@@ -31,7 +30,6 @@
     <string name="ab_notes_optional">[Ñöţéš (öþţîöñåļ) öñé ţŵö]</string>
     <string name="ab_platform">[Þļåţƒöŕɱ öñé]</string>
     <string name="settings_title">[Šéţţîñĝš öñé]</string>
-    <string name="settings_done">[Đöñé öñé]</string>
     <string name="settings_auto_find">[Ƒîñđ çöɱþûţéŕš åûţöɱåţîçåļļý öñé ţŵö ţĥŕéé]</string>
     <string name="settings_auto_find_desc">[Ļööķš ƒöŕ çöɱþûţéŕš öñ ýöûŕ Ŵî‑Ƒî ŵĥéñ ýöû öþéñ ţĥé åþþ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="settings_auto_find_soon">[Çöɱîñĝ šööñ öñ ţĥîš đéṽîçé — éñţéŕ åñ åđđŕéšš öŕ ûšé å šåṽéđ çöɱþûţéŕ ƒöŕ ñöŵ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
@@ -87,12 +85,12 @@
     <string name="session_diagnostic_resolution">[%1$d×%2$d öñé]</string>
     <string name="session_diagnostic_resolution_unknown">[Ûñķñöŵñ öñé]</string>
     <string name="session_diagnostic_label_recovery">[Ŕéçöṽéŕý öñé]</string>
-    <string name="session_diagnostic_label_remedy">[Ŕéɱéđý öñé]</string>
+    <string name="session_diagnostic_label_remedy">[Ƒîẋ öñé]</string>
     <string name="session_diagnostic_route_lan">[Ñéåŕƀý ñéţŵöŕķ öñé ţŵö]</string>
     <string name="session_diagnostic_route_manual">[Šåṽéđ ŕöûţé öñé]</string>
     <string name="session_diagnostic_route_unknown">[Ûñķñöŵñ öñé]</string>
     <string name="session_diagnostic_codec_available">[%1$s öñé]</string>
-    <string name="session_diagnostic_codec_fallback">[%1$s (ƒåļļƀåçķ) öñé]</string>
+    <string name="session_diagnostic_codec_fallback">[%1$s (ƀåçķûþ) öñé]</string>
     <string name="session_diagnostic_codec_unavailable">[Ûñåṽåîļåƀļé öñé]</string>
     <string name="session_diagnostic_frame_age">[%1$d ɱš öñé]</string>
     <string name="session_diagnostic_frame_fresh">[ƒŕéšĥ öñé]</string>
@@ -103,11 +101,11 @@
     <string name="session_diagnostic_recovery_reconnect">[Ŕéçöññéçţ ŕéǫûîŕéđ öñé ţŵö]</string>
     <string name="session_diagnostic_recovery_pairing">[Þåîŕîñĝ ŕéǫûîŕéđ öñé ţŵö]</string>
     <string name="session_diagnostic_recovery_permission">[Þéŕɱîššîöñ ŕéǫûîŕéđ öñé ţŵö]</string>
-    <string name="session_diagnostic_recovery_remedy">[Ŕéɱéđý åṽåîļåƀļé öñé ţŵö]</string>
-    <string name="session_diagnostic_remedy_pairing">[Ŕéþåîŕ þåîŕîñĝ öñé ţŵö]</string>
-    <string name="session_diagnostic_remedy_grant_permission">[Ĝŕåñţ þéŕɱîššîöñ öñé ţŵö]</string>
-    <string name="session_diagnostic_remedy_choose_codec">[Çĥööšé å šûþþöŕţéđ çöđéç öñé ţŵö]</string>
-    <string name="session_diagnostic_remedy_supported_platform">[Ûšé å šûþþöŕţéđ þļåţƒöŕɱ öñé ţŵö]</string>
+    <string name="session_diagnostic_recovery_remedy">[Ƒîẋ åṽåîļåƀļé öñé ţŵö]</string>
+    <string name="session_diagnostic_remedy_pairing">[Þåîŕ åĝåîñ öñé]</string>
+    <string name="session_diagnostic_remedy_grant_permission">[Åļļöŵ åççéšš öñé]</string>
+    <string name="session_diagnostic_remedy_choose_codec">[Çĥööšé åñöţĥéŕ ṽîđéö ƒöŕɱåţ öñé ţŵö ţĥŕéé]</string>
+    <string name="session_diagnostic_remedy_supported_platform">[Çöññéçţ ƒŕöɱ å šûþþöŕţéđ đéṽîçé öñé ţŵö ţĥŕéé]</string>
     <string name="session_diagnostic_remedy_update">[Ûþđåţé Ļûɱîñå öñ ƀöţĥ đéṽîçéš öñé ţŵö ţĥŕéé]</string>
     <string name="session_allow_input">[Åļļöŵ îñþûţ öñé]</string>
     <string name="session_allow_file_transfer">[Åļļöŵ ƒîļé ţŕåñšƒéŕ öñé ţŵö]</string>
@@ -119,7 +117,7 @@
     <string name="session_no_tunnels">[Ñö åçţîṽé ţûññéļš öñé ţŵö]</string>
     <string name="companion_got_it">[Ĝöţ îţ öñé]</string>
     <string name="companion_keyboard_input_available">[Ķéýƀöåŕđ îñþûţ åṽåîļåƀļé. öñé ţŵö ţĥŕéé]</string>
-    <string name="companion_desktop_input_disabled">[Đéšķţöþ îñþûţ îš đîšåƀļéđ. öñé ţŵö ţĥŕéé]</string>
+    <string name="companion_desktop_input_disabled">[Çöñţŕöļ îš ţûŕñéđ öƒƒ. öñé ţŵö]</string>
     <string name="companion_video_controller_unavailable">[Ļîṽé ṽîđéö çöñţŕöļļéŕ îš ûñåṽåîļåƀļé. öñé ţŵö ţĥŕéé]</string>
     <string name="companion_video_not_streaming">[Ļîṽé ṽîđéö îš ñöţ šţŕéåɱîñĝ. öñé ţŵö ţĥŕéé]</string>
     <string name="companion_keyboard_input_unavailable">[Ķéýƀöåŕđ îñþûţ îš ûñåṽåîļåƀļé. öñé ţŵö ţĥŕéé]</string>
@@ -129,7 +127,7 @@
     <string name="companion_deck_empty_description">[Çĥööšé šĥöŕţçûţš åñđ ɱéñû åçţîöñš ƒŕöɱ ţĥîš çöɱþûţéŕ ţö ƀûîļđ ýöûŕ đéçķ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="companion_deck_choose_buttons">[Çĥööšé ƀûţţöñš öñé ţŵö]</string>
     <string name="companion_deck_action_not_advertised">[Ţĥîš çöɱþûţéŕ ñö ļöñĝéŕ öƒƒéŕš ţĥîš åçţîöñ. öñé ţŵö ţĥŕéé]</string>
-    <string name="companion_deck_actions_disabled">[Đéšķţöþ åçţîöñš åŕé đîšåƀļéđ. öñé ţŵö ţĥŕéé]</string>
+    <string name="companion_deck_actions_disabled">[Đéšķţöþ åçţîöñš åŕé ţûŕñéđ öƒƒ. öñé ţŵö ţĥŕéé]</string>
     <string name="companion_deck_another_host_operation">[Ţĥé çöɱþûţéŕ îš ƀûšý ŵîţĥ åñöţĥéŕ åçţîöñ öñé ţŵö ţĥŕéé]</string>
     <string name="companion_deck_operation_running">[%1$s îš šţîļļ ŕûññîñĝ. öñé ţŵö]</string>
     <string name="companion_deck_editor_title">[Éđîţ đéçķ öñé]</string>
@@ -169,7 +167,7 @@
     <string name="onb_relay_body">[Åđđ å çöññéçţîöñ šéŕṽéŕ šö ýöû çåñ ƀé ŕéåçĥéđ ŵîţĥ å 9-đîĝîţ ÎĐ åŵåý ƒŕöɱ ĥöɱé Ŵî‑Ƒî. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="onb_use_local_network">[Ûšé ļöçåļ ñéţŵöŕķ öñé ţŵö]</string>
     <string name="onb_pin_title">[Þŕöţéçţ ţĥîš đéṽîçé öñé ţŵö]</string>
-    <string name="onb_pin_body">[Šéţ å ÞÎÑ šö öñļý ýöû çåñ öþéñ Ļûɱîñå öñ ţĥîš çöɱþûţéŕ ŵĥîļé šçŕééñ šĥåŕîñĝ îš éñåƀļéđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
+    <string name="onb_pin_body">[Šéţ å ÞÎÑ šö öñļý ýöû çåñ öþéñ Ļûɱîñå öñ ţĥîš çöɱþûţéŕ ŵĥîļé šçŕééñ šĥåŕîñĝ îš öñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="onb_ready_title">[Ýöû’ŕé åļļ šéţ öñé]</string>
     <string name="onb_registering">[Çöññéçţîñĝ ţö ţĥé šéŕṽéŕ… öñé ţŵö]</string>
     <string name="onb_open_accessibility">[Öþéñ Åççéššîƀîļîţý šéţţîñĝš öñé ţŵö ţĥŕéé]</string>
@@ -222,7 +220,6 @@
     <string name="ux_home_empty_subtitle">[Ñéåŕƀý, ƀý åđđŕéšš, öŕ šéţ öñé ûþ. öñé ţŵö ţĥŕéé]</string>
     <string name="ux_try_again">[Ţŕý åĝåîñ öñé]</string>
     <string name="ux_windows">[Ŵîñđöŵš öñé]</string>
-    <string name="ux_more">[Ṁöŕé öñé]</string>
     <string name="ux_screen_setup">[Šéţ ûþ šçŕééñ ṽîéŵîñĝ öñé ţŵö]</string>
     <string name="ux_screen_setup_body">[Ŵîñđöŵš åñđ šĥöŕţçûţš ŵöŕķ ñöŵ. Ţûŕñ öñ Šûñšĥîñé ţĥéŕé ţö šéé ţĥé šçŕééñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="ux_screen_pair_body">[Šûñšĥîñé šûþþļîéš ţĥé ļîṽé šçŕééñ. Šţåŕţ þåîŕîñĝ ţö çŕéåţé å ÞÎÑ, ţĥéñ éñţéŕ îţ îñ Šûñšĥîñé öñ %1$s. Ýöû öñļý ñééđ ţö đö ţĥîš öñçé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
@@ -244,10 +241,10 @@
     <string name="ux_support_code_title">[Šûþþöŕţ çöđé öñé]</string>
     <string name="ux_existing_service_help">[Çĥööšé ţĥé šéŕṽîçé åļŕéåđý šéţ ûþ öñ ýöûŕ çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="ux_windows_remote_desktop">[Ŵîñđöŵš Ŕéɱöţé Đéšķţöþ öñé ţŵö]</string>
-    <string name="ux_windows_remote_desktop_body">[Çöññéçţ ţö å ÞÇ ûšîñĝ ŔĐÞ. öñé ţŵö]</string>
+    <string name="ux_windows_remote_desktop_body">[Çöññéçţ ţö å Ŵîñđöŵš ÞÇ ûšîñĝ ŔĐÞ öñé ţŵö ţĥŕéé]</string>
     <string name="ux_vnc">[ṼÑÇ öñé]</string>
-    <string name="ux_vnc_body">[Çöññéçţ ţö åñ éẋîšţîñĝ ṼÑÇ šéŕṽéŕ. öñé ţŵö ţĥŕéé]</string>
-    <string name="ux_support_code_body">[Éñţéŕ å ţéɱþöŕåŕý 6-đîĝîţ šûþþöŕţ çöđé. öñé ţŵö ţĥŕéé]</string>
+    <string name="ux_vnc_body">[Çöññéçţ ţö åñ éẋîšţîñĝ ṼÑÇ šéŕṽéŕ öñé ţŵö ţĥŕéé]</string>
+    <string name="ux_support_code_body">[Éñţéŕ å ţéɱþöŕåŕý 6-đîĝîţ šûþþöŕţ çöđé öñé ţŵö ţĥŕéé]</string>
     <string name="ux_setup_connection_codes">[Šéţ ûþ Ļûɱîñå ÎĐš öñé ţŵö]</string>
     <string name="ux_setup_connection_codes_body">[Åđđ å çöññéçţîöñ šéŕṽéŕ îñ Šéţţîñĝš › Çöññéçţîöñš ţö ûšé Ļûɱîñå ÎĐš. Ýöû çåñ åļšö çöññéçţ ŵîţĥ åñ åđđŕéšš öŕ å þåîŕîñĝ ļîñķ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="ux_edit_connection">[Éđîţ çöññéçţîöñ öñé ţŵö]</string>
@@ -307,7 +304,7 @@
     <string name="ui_run_on_the_computer_in_one_tap_9bb48c">[Ŕûñ öñ ţĥé çöɱþûţéŕ îñ öñé ţåþ. öñé ţŵö ţĥŕéé]</string>
     <string name="ui_focused_window_9dfc03">[Ƒöçûšéđ ŵîñđöŵ öñé ţŵö]</string>
     <string name="ui_arrange_focused_window_dfe2a7">[Åŕŕåñĝé ƒöçûšéđ ŵîñđöŵ öñé ţŵö]</string>
-    <string name="ui_drag_is_optional_buttons_below_perform_the_sa_d975e2">[Đŕåĝ îš öþţîöñåļ; ƀûţţöñš ƀéļöŵ þéŕƒöŕɱ ţĥé šåɱé çöɱɱîţţéđ öþéŕåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="ui_drag_is_optional_buttons_below_perform_the_sa_d975e2">[Þŕéƒéŕ ñöţ ţö đŕåĝ? Ţĥé ƀûţţöñš ƀéļöŵ đö ţĥé šåɱé. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="ui_workspace_87bb59">[Ŵöŕķšþåçé öñé]</string>
     <string name="ui_reorder_tiles_61a380">[Ŕéöŕđéŕ ţîļéš öñé ţŵö]</string>
     <string name="ui_resize_tile_d42cf5">[Ŕéšîžé ţîļé öñé]</string>
@@ -345,7 +342,7 @@
     <string name="ui_optional_ceiling_for_slower_connections__3d618d">[Öþţîöñåļ çéîļîñĝ ƒöŕ šļöŵéŕ çöññéçţîöñš. Åþþļîéš ţö ýöûŕ ñéẋţ çöññéçţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c">[Šöƒţéñ å ŕéšîžéđ þîçţûŕé. Ţûŕñ öƒƒ ƒöŕ þîẋéļ-šĥåŕþ ţéẋţ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="ui_computer_sound_973abb">[Çöɱþûţéŕ šöûñđ öñé ţŵö]</string>
-    <string name="ui_play_the_other_computer_s_sound_on_this__b2eedd">[Þļåý ţĥé öţĥéŕ çöɱþûţéŕ'š šöûñđ öñ ţĥîš đéṽîçé. Ŵĥéñ ýöû šĥåŕé ţĥîš çöɱþûţéŕ, îţš šöûñđ ĝöéš ţöö. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="ui_play_the_other_computer_s_sound_on_this__b2eedd">[Þļåý ţĥé öţĥéŕ çöɱþûţéŕ’š šöûñđ öñ ţĥîš đéṽîçé. Ŵĥéñ ýöû šĥåŕé ţĥîš çöɱþûţéŕ, îţš šöûñđ ĝöéš ţöö. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
     <string name="ui_try_each_encoder_on_this_connection_eca022">[Ţŕý éåçĥ éñçöđéŕ öñ ţĥîš çöññéçţîöñ. öñé ţŵö ţĥŕéé]</string>
     <string name="ui_compare_modes_195e36">[Çöɱþåŕé ɱöđéš öñé ţŵö]</string>
     <string name="ui_auto_follows_the_connection_5c8af6">[Åûţö ƒöļļöŵš ţĥé çöññéçţîöñ. öñé ţŵö ţĥŕéé]</string>
@@ -449,7 +446,7 @@
     <string name="ui_loading_recording_3d4d87">[Ļöåđîñĝ ŕéçöŕđîñĝ… öñé ţŵö]</string>
     <string name="ui_recordings_38adb0">[Ŕéçöŕđîñĝš öñé]</string>
     <string name="ui_connection_server_d15504">[Çöññéçţîöñ šéŕṽéŕ öñé ţŵö]</string>
-    <string name="ui_start_sharing_then_copy_a_private_invitation_for_86bb10">[Šţåŕţ šĥåŕîñĝ, ţĥéñ çöþý å þŕîṽåţé îñṽîţåţîöñ ƒöŕ ţĥé öţĥéŕ đéṽîçé.  öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="ui_start_sharing_then_copy_a_private_invitation_for_86bb10">[Šţåŕţ šĥåŕîñĝ, ţĥéñ çöþý å þŕîṽåţé îñṽîţåţîöñ ƒöŕ ţĥé öţĥéŕ đéṽîçé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="ui_the_connection_server_helps_your_devices_find_ea_16a730">[Ţĥé çöññéçţîöñ šéŕṽéŕ ĥéļþš ýöûŕ đéṽîçéš ƒîñđ éåçĥ öţĥéŕ. Îţ çåñ’ţ šéé ýöûŕ šçŕééñ; öñļý þéöþļé ýöû îñṽîţé ĝéţ îñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="ui_create_a_pin_20c3e3">[Çŕéåţé å ÞÎÑ öñé]</string>
     <string name="ui_pin_3adadd">[ÞÎÑ öñé]</string>
@@ -480,7 +477,7 @@
     <string name="ui_window_actions_fe0e3a">[Ŵîñđöŵ åçţîöñš öñé ţŵö]</string>
     <string name="ui_previous_window_in_this_workspace_95f59f">[Þŕéṽîöûš ŵîñđöŵ îñ ţĥîš ŵöŕķšþåçé öñé ţŵö ţĥŕéé]</string>
     <string name="ui_next_window_in_this_workspace_ba7330">[Ñéẋţ ŵîñđöŵ îñ ţĥîš ŵöŕķšþåçé öñé ţŵö ţĥŕéé]</string>
-    <string name="ui_workspace_layout_tap_a_window_to_focus_in_arrange__c06100">[Ŵöŕķšþåçé ļåýöûţ. Ţåþ å ŵîñđöŵ ţö ƒöçûš. Îñ åŕŕåñĝé ɱöđé, ĥöļđ å ţîļé åñđ ŕéļéåšé öñ å ɱéåšûŕéđ ţåŕĝéţ ţö çöɱɱîţ; ŕéļéåšé öûţšîđé ţö çåñçéļ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé]</string>
+    <string name="ui_workspace_layout_tap_a_window_to_focus_in_arrange__c06100">[Ŵöŕķšþåçé ļåýöûţ. Ţåþ å ŵîñđöŵ ţö ƒöçûš îţ. Ŵĥîļé åŕŕåñĝîñĝ, ĥöļđ å ŵîñđöŵ åñđ ļéţ ĝö ŵĥéŕé îţ šĥöûļđ ĝö; ļéţ ĝö öûţšîđé ţö çåñçéļ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé]</string>
     <string name="ui_move_focused_window_hold_and_drag_to_a_workspace_o_2d80b8">[Ṁöṽé ƒöçûšéđ ŵîñđöŵ. Ĥöļđ åñđ đŕåĝ ţö å ŵöŕķšþåçé, öŕ çĥööšé Ṁöṽé ƒŕöɱ ţĥé ɱéñû. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="ui_done_arranging_a1016e">[Đöñé åŕŕåñĝîñĝ öñé ţŵö]</string>
     <string name="ui_focus_previous_window_0c907d">[Ƒöçûš þŕéṽîöûš ŵîñđöŵ öñé ţŵö]</string>

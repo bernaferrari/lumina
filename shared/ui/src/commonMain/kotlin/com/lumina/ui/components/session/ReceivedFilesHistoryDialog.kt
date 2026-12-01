@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.border
@@ -80,7 +81,7 @@ internal fun ReceivedFilesHistoryDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     OmarchyOutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(OmarchyHomeIcons.Folder, null, Modifier.size(LuminaIconSize.Small))
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text(stringResource(Res.string.ui_open_received_folder_f23ca5))
                     }
                 }

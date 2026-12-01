@@ -215,7 +215,9 @@ internal fun CompanionPhoneBar(
                     }
                     if (status != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
+                            // The status only shows when something isn't normal (connecting, video off,
+                            // interrupted), so the dot stays neutral rather than a reassuring green.
+                            Box(Modifier.size(6.dp).background(fg.copy(alpha = 0.6f), CircleShape))
                             Text(
                                 status,
                                 style = MaterialTheme.typography.labelSmall,

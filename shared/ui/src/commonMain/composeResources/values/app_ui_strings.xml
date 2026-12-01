@@ -10,6 +10,7 @@
     <string name="aui_connection_server_none">None</string>
     <string name="aui_cidr_invalid">Check %1$s. Use an address and prefix, such as 192.168.1.0/24.</string>
     <string name="aui_duration_unlimited">Unlimited</string>
+    <string name="aui_duration_never">Never</string>
     <plurals name="aui_duration_minutes">
         <item quantity="one">%1$s min</item>
         <item quantity="other">%1$s min</item>
@@ -35,7 +36,7 @@
     <string name="aui_auto_connect_reconnects_to">Reconnects to %1$s when you launch Lumina.</string>
     <string name="aui_auto_connect_needs_first_connection">Connect to a computer once — then you can turn this on.</string>
     <string name="aui_error_card_announcement">%1$s. %2$s</string>
-    <string name="aui_status_hint_reconnecting">Hang tight — restoring your session</string>
+    <string name="aui_status_hint_reconnecting">Connection dropped — restoring your session…</string>
     <string name="aui_status_hint_error">Check that the computer is awake and reachable</string>
     <string name="aui_status_hint_disconnected">Ready when you are</string>
     <string name="aui_metrics_fps_bitrate">%1$s fps · %2$s kbps</string>

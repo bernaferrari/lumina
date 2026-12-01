@@ -157,7 +157,7 @@ fun AddressBookScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Back,
-                            contentDescription = stringResource(Res.string.ab_back_cd),
+                            contentDescription = stringResource(Res.string.back),
                         )
                     }
                 },

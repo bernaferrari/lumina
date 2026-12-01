@@ -1,5 +1,7 @@
 package com.lumina.ui.security
 
+import com.lumina.ui.theme.LuminaIconSize
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -199,8 +201,8 @@ fun AppLockScreen(
                     onClick = { requestBiometrics(showFailure = true) },
                     enabled = !biometricInProgress,
                 ) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fingerprint, contentDescription = null)
-                    Text(stringResource(Res.string.ui_use_biometrics_7827a5), modifier = Modifier.padding(start = 8.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fingerprint, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Small))
+                    Text(stringResource(Res.string.ui_use_biometrics_7827a5), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
                 }
             }
         }

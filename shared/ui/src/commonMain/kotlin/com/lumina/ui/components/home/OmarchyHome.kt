@@ -1,5 +1,7 @@
 package com.lumina.ui.components.home
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.animateFloat
@@ -433,11 +435,11 @@ internal fun AddComputerButton(onAdd: () -> Unit, label: String, modifier: Modif
     OmarchyButton(
         onClick = onAdd,
         shape = HomeGroupShape,
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         contentPadding = PaddingValues(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
     ) {
         Icon(OmarchyHomeIcons.Add, null, Modifier.size(LuminaIconSize.Small))
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
         Text(
             label,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
@@ -482,7 +484,7 @@ private fun LookingHome(onAdd: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
-        OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 44.dp)) {
+        OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(
                 stringResource(Res.string.ui_add_one_by_address_or_id_df7951),
                 style = MaterialTheme.typography.labelLarge,
@@ -524,7 +526,7 @@ private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
         AddComputerButton(onAdd, label = stringResource(Res.string.ux_add_computer))
         if (onEnterId != null) {
             Spacer(Modifier.height(4.dp))
-            OmarchyTextButton(onClick = onEnterId, modifier = Modifier.heightIn(min = 44.dp)) {
+            OmarchyTextButton(onClick = onEnterId, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(
                     stringResource(Res.string.ui_have_a_lumina_id_type_it_in_52e6e3),
                     style = MaterialTheme.typography.labelLarge,

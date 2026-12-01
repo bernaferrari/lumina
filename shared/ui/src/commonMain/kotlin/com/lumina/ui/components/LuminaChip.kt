@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,7 +84,14 @@ fun LuminaChip(
 
 /** A key on the remote keyboard: sends [label] (or the key it names) each time it's pressed. */
 @Composable
-fun LuminaKeyCap(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true) {
+fun LuminaKeyCap(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    spokenLabel: String? = null,
+) {
     val colors = MaterialTheme.colorScheme
     // A fingertip needs the full 48dp; a pointer is fine with a tighter, denser row.
     val minKey = if (com.lumina.ui.platform.prefersOnScreenKeyboard) 48.dp else 40.dp
@@ -90,14 +99,20 @@ fun LuminaKeyCap(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
         modifier.heightIn(min = minKey).widthIn(min = minKey).clip(ChipShape)
             .background(colors.surfaceContainerHigh)
             .border(1.dp, colors.outlineVariant, ChipShape)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = spokenLabel ?: label, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
         icon?.let { Icon(it, null, Modifier.size(LuminaIconSize.Small), tint = tint) }
-        Text(label, color = tint, style = chipTextStyle(), maxLines = 1)
+        Text(
+            label,
+            modifier = if (spokenLabel != null) Modifier.semantics { contentDescription = spokenLabel } else Modifier,
+            color = tint,
+            style = chipTextStyle(),
+            maxLines = 1,
+        )
     }
 }
 

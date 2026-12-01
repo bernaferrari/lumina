@@ -250,7 +250,7 @@ class WindowArrangeTest {
             scene.key(Key.Spacebar)
             scene.key(Key.DirectionDown)
             scene.shot("keyboard-lifted")
-            assertTrue(scene.texts().any { it.startsWith("Enter to place it after Project terminal") })
+            assertTrue(scene.texts().any { it.startsWith("Press Enter to place it after Project terminal") })
             scene.key(Key.Enter)
             assertEquals("0xa@0xb@after", actions.single().target)
             assertEquals(COMPANION_REORDER_WINDOW_CAPABILITY, actions.single().type)

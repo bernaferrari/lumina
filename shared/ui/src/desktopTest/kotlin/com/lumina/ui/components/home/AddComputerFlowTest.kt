@@ -201,7 +201,7 @@ class AddComputerFlowTest {
         assertEquals(listOf("preview:$scanned"), sheet.calls)
         assertTrue(sheet.hasText(l10n(Res.string.add_address_or_invite)))
         sheet.busy = false
-        sheet.error = "Invalid pairing link"
+        sheet.error = l10n(Res.string.msg_invalid_pairing_link)
         sheet.draw()
         assertTrue(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
         val input = sheet.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
@@ -218,7 +218,7 @@ class AddComputerFlowTest {
         sheet.input("lumina://not-a-pairing-link")
         sheet.click(l10n(Res.string.ux_review_computer))
         assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
-        sheet.error = "Invalid pairing link"
+        sheet.error = l10n(Res.string.msg_invalid_pairing_link)
         sheet.draw()
         assertTrue(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
         sheet.input("  lumina://host?data=corrected  ")

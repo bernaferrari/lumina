@@ -13,7 +13,7 @@ import com.lumina.ui.res.msg_text_may_have_partially_applied
 import com.lumina.ui.res.msg_that_message_is_no_longer_in
 import com.lumina.ui.res.msg_the_connection_changed_while_this_text
 import com.lumina.ui.res.msg_the_connection_changed_while_this_text_2
-import com.lumina.ui.res.msg_the_session_is_not_connected
+import com.lumina.ui.res.session_session_is_not_connected
 import com.lumina.ui.res.msg_the_text_could_not_be_delivered
 import com.lumina.ui.res.msg_the_text_could_not_be_encoded
 import com.lumina.ui.res.msg_typing_is_not_allowed_in_this
@@ -274,7 +274,7 @@ internal class SessionTextController(
     ) {
         val activeEngine = engine() ?: run {
             // The slot is already reserved: settle it honestly as failed.
-            failTextDelivery(target, opId, uiText(Res.string.msg_the_session_is_not_connected))
+            failTextDelivery(target, opId, uiText(Res.string.session_session_is_not_connected))
             return
         }
         fun isCurrent() = engine() === activeEngine && state.connection.connectionStatus == ConnectionStatus.CONNECTED

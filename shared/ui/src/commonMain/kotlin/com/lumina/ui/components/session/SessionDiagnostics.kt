@@ -243,12 +243,12 @@ internal fun SessionDiagnosticsPanel(
             )
             when (remedy) {
                 DiagnosticRemedy.RETRY -> onRetry?.let {
-                    OmarchyButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
+                    OmarchyButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(Res.string.ux_try_again))
                     }
                 }
                 DiagnosticRemedy.RECONNECT -> onReconnect?.let {
-                    OmarchyTextButton(onClick = it, modifier = Modifier.heightIn(min = 44.dp)) {
+                    OmarchyTextButton(onClick = it, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(Res.string.session_reconnect))
                     }
                 }

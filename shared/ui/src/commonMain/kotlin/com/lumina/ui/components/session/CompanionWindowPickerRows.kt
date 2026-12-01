@@ -423,7 +423,7 @@ internal fun PickerWindowRow(
                     }
                 }
                 if ("close_window" in snapshot.capabilities && window.workspaceId == activeWorkspace && !window.minimized) {
-                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.session_close)) }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.close)) }, onClick = {
                         options = false
                         onWindowState("close_window")
                     })

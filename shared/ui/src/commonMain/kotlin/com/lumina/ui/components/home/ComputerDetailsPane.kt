@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,14 +96,14 @@ internal fun ComputerDetailsPane(
             Spacer(Modifier.size(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OmarchyButton(onClick = onConnect, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Medium))
-                    Spacer(Modifier.width(8.dp))
+                    Icon(OmarchyHomeIcons.Forward, null, Modifier.size(LuminaIconSize.Small))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text(stringResource(Res.string.connect))
                 }
                 if (onOpenCompanion != null) {
                     OmarchyOutlinedButton(onClick = onOpenCompanion, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(OmarchyHomeIcons.Remote, null, Modifier.size(LuminaIconSize.Medium))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(OmarchyHomeIcons.Remote, null, Modifier.size(LuminaIconSize.Small))
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text(stringResource(Res.string.home_details_controls))
                     }
                 }

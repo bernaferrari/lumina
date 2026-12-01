@@ -47,5 +47,5 @@ fun LuminaTouchBarSheet(
 
 @Composable
 private fun TouchBarChip(key: RemoteSpecialKey, onSendSpecialKey: (RemoteSpecialKey) -> Unit) {
-    LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) }, icon = key.icon)
+    LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) }, icon = key.icon, spokenLabel = key.spokenLabel)
 }

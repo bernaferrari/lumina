@@ -566,6 +566,7 @@ internal fun SessionControlDeck(
                                                 phoneBar = phoneBar,
                                                 keyboardRequest = keyboardRequest,
                                                 phoneKeyboardEnabled = literalInputEnabled,
+                                                watchOnly = watchOnly,
                                                 immersive = immersive || pictureInPicture,
                                                 pictureOnly = pictureInPicture,
                                                 onExitImmersive = { immersive = false },

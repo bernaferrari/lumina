@@ -50,10 +50,10 @@ fun permissionDenialText(reason: String): UiText = when (reason) {
 /** The name of an adaptive quality rung, as the quality label shows it. */
 fun adaptiveLevelName(level: AdaptiveQualityLevel): UiText = uiText(
     when (level) {
-        AdaptiveQualityLevel.EXCELLENT -> Res.string.msg_quality_level_excellent
-        AdaptiveQualityLevel.GOOD -> Res.string.msg_quality_level_good
-        AdaptiveQualityLevel.FAIR -> Res.string.msg_quality_level_fair
-        AdaptiveQualityLevel.POOR -> Res.string.msg_quality_level_poor
-        AdaptiveQualityLevel.CRITICAL -> Res.string.msg_quality_level_critical
+        AdaptiveQualityLevel.EXCELLENT -> Res.string.sui_quality_level_excellent
+        AdaptiveQualityLevel.GOOD -> Res.string.sui_quality_level_good
+        AdaptiveQualityLevel.FAIR -> Res.string.sui_quality_level_fair
+        AdaptiveQualityLevel.POOR -> Res.string.sui_quality_level_poor
+        AdaptiveQualityLevel.CRITICAL -> Res.string.sui_quality_level_critical
     },
 )

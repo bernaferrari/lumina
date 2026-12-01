@@ -94,7 +94,7 @@ internal fun NearbyComputerResults(
         com.lumina.ui.components.OmarchyOutlinedButton(
             onClick = onRetry,
             enabled = !discovering,
-            modifier = Modifier.heightIn(min = 44.dp),
+            modifier = Modifier.heightIn(min = 48.dp),
             shape = LuminaCorners.Pane,
         ) {
             Text(
@@ -102,7 +102,7 @@ internal fun NearbyComputerResults(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
-        OmarchyTextButton(onClick = onAddress, modifier = Modifier.heightIn(min = 44.dp)) {
+        OmarchyTextButton(onClick = onAddress, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(
                 stringResource(Res.string.nearby_use_address),
                 style = MaterialTheme.typography.labelLarge,

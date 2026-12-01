@@ -168,7 +168,7 @@ private fun sessionDurationOptions(): List<Pair<Int, String>> = listOf(
 
 @Composable
 private fun idleTimeoutOptions(): List<Pair<Int, String>> = listOf(
-    0 to stringResource(Res.string.aui_duration_unlimited),
+    0 to stringResource(Res.string.aui_duration_never),
     5 to minutesLabel(5),
     10 to minutesLabel(10),
     15 to minutesLabel(15),

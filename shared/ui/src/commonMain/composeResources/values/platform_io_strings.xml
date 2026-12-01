@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Received files: history, Save and folder Save -->
-    <string name="pio_file">File</string>
-    <string name="pio_folder">Folder</string>
     <string name="pio_received_file_no_longer_available">Received file is no longer available. Download it again.</string>
     <string name="pio_this_received_file_no_longer_available">This received file is no longer available. Download it again.</string>
     <string name="pio_received_file_being_removed">This received file is being removed. Try again.</string>
@@ -11,7 +9,7 @@
     <string name="pio_couldn_t_save_this_folder_try_again">Couldn’t save this folder. Try again.</string>
     <string name="pio_file_saved">File saved.</string>
     <string name="pio_folder_saved">Folder saved.</string>
-    <string name="pio_folder_saved_unconfirmed">Folder saved, but confirmation failed. Check the destination.</string>
+    <string name="pio_folder_saved_unconfirmed">Folder saved, but Lumina couldn’t confirm it. Check the folder.</string>
     <string name="pio_folder_access_removed_cleanup_unconfirmed">Folder access removed, but temporary data cleanup could not be confirmed.</string>
     <string name="pio_couldn_t_remove_received_file">Couldn’t remove this received file. Try again.</string>
     <string name="pio_couldn_t_prepare_received_file">Couldn’t prepare this received file. Download it again.</string>
@@ -64,8 +62,8 @@
     <string name="pio_keep_lumina_in_menu_bar">Keep Lumina in the menu bar when its window is closed.</string>
     <string name="pio_ios_tap_below_allow_screen_recording">Tap below and allow screen recording when iOS asks.</string>
     <string name="pio_quality_label_detail">Quality: %1$s (%2$s)</string>
-    <string name="pio_accessibility_control_enabled">Accessibility control is enabled — viewers can tap and scroll on this device.</string>
-    <string name="pio_enable_lumina_remote_control">Enable Lumina Remote Control in Accessibility so viewers can control this phone while you host.</string>
+    <string name="pio_accessibility_control_enabled">Remote control is on. Viewers can tap and scroll on this phone.</string>
+    <string name="pio_enable_lumina_remote_control">Turn on “Lumina remote control” in Accessibility settings so viewers can control this phone while you share.</string>
     <string name="pio_lumina_id_code">Lumina ID: %1$s</string>
 
     <!-- Relay viewer acceptance -->

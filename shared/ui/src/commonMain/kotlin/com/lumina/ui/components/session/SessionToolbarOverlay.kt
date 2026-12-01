@@ -440,7 +440,7 @@ internal fun SessionFloatingToolbar(
             },
             // It pastes whatever the clipboard holds, text or a picture: "Paste" in the dock, the
             // title bar, and the menu alike.
-            clipboardLabel = stringResource(Res.string.sui_paste),
+            clipboardLabel = stringResource(Res.string.add_paste),
             onToggleCollab = { viewModel.toggleCollaboration() },
             audioSupported = media.audioSupported,
             onToggleAudio = { viewModel.toggleAudio() },

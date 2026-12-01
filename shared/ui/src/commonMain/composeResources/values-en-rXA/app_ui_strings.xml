@@ -11,6 +11,7 @@
     <string name="aui_connection_server_none">[Ñöñé öñé]</string>
     <string name="aui_cidr_invalid">[Çĥéçķ %1$s. Ûšé åñ åđđŕéšš åñđ þŕéƒîẋ, šûçĥ åš 192.168.1.0/24. öñé ţŵö ţĥŕéé]</string>
     <string name="aui_duration_unlimited">[Ûñļîɱîţéđ öñé]</string>
+    <string name="aui_duration_never">[Ñéṽéŕ öñé]</string>
     <plurals name="aui_duration_minutes">
         <item quantity="one">[%1$s ɱîñ öñé]</item>
         <item quantity="other">[%1$s ɱîñ öñé]</item>
@@ -36,7 +37,7 @@
     <string name="aui_auto_connect_reconnects_to">[Ŕéçöññéçţš ţö %1$s ŵĥéñ ýöû ļåûñçĥ Ļûɱîñå. öñé ţŵö ţĥŕéé]</string>
     <string name="aui_auto_connect_needs_first_connection">[Çöññéçţ ţö å çöɱþûţéŕ öñçé — ţĥéñ ýöû çåñ ţûŕñ ţĥîš öñ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="aui_error_card_announcement">[%1$s. %2$s öñé]</string>
-    <string name="aui_status_hint_reconnecting">[Ĥåñĝ ţîĝĥţ — ŕéšţöŕîñĝ ýöûŕ šéššîöñ öñé ţŵö ţĥŕéé]</string>
+    <string name="aui_status_hint_reconnecting">[Çöññéçţîöñ đŕöþþéđ — ŕéšţöŕîñĝ ýöûŕ šéššîöñ… öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="aui_status_hint_error">[Çĥéçķ ţĥåţ ţĥé çöɱþûţéŕ îš åŵåķé åñđ ŕéåçĥåƀļé öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="aui_status_hint_disconnected">[Ŕéåđý ŵĥéñ ýöû åŕé öñé ţŵö]</string>
     <string name="aui_metrics_fps_bitrate">[%1$s ƒþš · %2$s ķƀþš öñé]</string>

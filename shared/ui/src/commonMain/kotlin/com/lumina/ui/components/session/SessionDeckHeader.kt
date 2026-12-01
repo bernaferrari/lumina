@@ -569,7 +569,7 @@ internal fun SessionDeckMoreMenu(
             Box {
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.More,
-                    stringResource(Res.string.ux_more),
+                    stringResource(Res.string.common_more),
                     Modifier.size(LuminaIconSize.Medium),
                     tint = fg,
                 )

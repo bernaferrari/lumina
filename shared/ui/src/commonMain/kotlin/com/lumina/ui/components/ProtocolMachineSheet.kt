@@ -405,7 +405,7 @@ internal fun ProtocolMachineSheet(
                         Text(stringResource(Res.string.protocol_ssh_import_key))
                     }
                     if (hasKey) {
-                        androidx.compose.material3.TextButton(
+                        OmarchyTextButton(
                             enabled = !keyBusy,
                             onClick = {
                                 keyBytes?.fill(0)

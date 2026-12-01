@@ -66,7 +66,7 @@ import com.lumina.ui.res.ui_capture_share_3da814
 import com.lumina.ui.res.ui_pinned_f93121
 import com.lumina.ui.res.ui_pointer_bc5de0
 import com.lumina.ui.res.ui_view_69bd4e
-import com.lumina.ui.res.ux_more
+import com.lumina.ui.res.common_more
 import com.lumina.ui.screens.OmarchyThemePicker
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
@@ -366,7 +366,7 @@ class MarketingShotsTest {
             type("theme")
         }) { Deck("tokyo-night") }
         shot("deck-tools", 1440, 900, actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("tokyo-night") }
-        shot("deck-more", 1440, 900, actions = { click(l10n(Res.string.ux_more)) }) { Deck("tokyo-night") }
+        shot("deck-more", 1440, 900, actions = { click(l10n(Res.string.common_more)) }) { Deck("tokyo-night") }
         shot("deck-omarchy-menu", 1440, 900, actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("tokyo-night") }
         shot("deck-tools-folder", 1440, 900, actions = {
             click(l10n(Res.string.session_omarchy_menu))
@@ -411,15 +411,15 @@ class MarketingShotsTest {
             )
         }
         shot("r-more-view", 1440, 900, actions = {
-            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.common_more))
             click(l10n(Res.string.ui_view_69bd4e))
         }) { Deck("tokyo-night") }
         shot("r-more-capture", 1440, 900, actions = {
-            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.common_more))
             click(l10n(Res.string.ui_capture_share_3da814))
         }) { Deck("tokyo-night") }
         shot("r-more-pointer", 1440, 900, actions = {
-            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.common_more))
             click(l10n(Res.string.ui_pointer_bc5de0))
         }) { Deck("tokyo-night") }
         shot("r-notifications", 1440, 900, actions = {
@@ -436,9 +436,9 @@ class MarketingShotsTest {
             type("zzzz")
         }) { Deck("tokyo-night") }
         shot("r-phone-menu", 390, 844, actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("tokyo-night") }
-        shot("r-phone-more", 390, 844, actions = { click(l10n(Res.string.ux_more)) }) { Deck("tokyo-night") }
+        shot("r-phone-more", 390, 844, actions = { click(l10n(Res.string.common_more)) }) { Deck("tokyo-night") }
         shot("r-phone-notifications", 390, 844, actions = {
-            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.common_more))
             click(l10n(Res.string.sui_notifications_count, "2"))
         }) { Deck("tokyo-night", tweak = notes) }
         shot("r-light", 1440, 900, "white") { Deck("white") }

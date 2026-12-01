@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Lumina</string>
-    <string name="lumina_remote_input_service_label">Lumina remote input</string>
-    <string name="lumina_remote_input_description">Allows Lumina viewers to control this device while screen sharing is active.</string>
+    <string name="lumina_remote_input_service_label">Lumina remote control</string>
+    <string name="lumina_remote_input_description">Lets people you share this phone with tap and scroll on it while sharing is on.</string>
 </resources>

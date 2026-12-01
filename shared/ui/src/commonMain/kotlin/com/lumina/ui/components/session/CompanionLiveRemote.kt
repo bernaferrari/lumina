@@ -120,6 +120,8 @@ internal fun CompanionLiveRemote(
     keyboardRequest: Int = 0,
     /** With [phoneBar]: a floating keyboard button sits at the bottom, under your thumb. */
     phoneKeyboardEnabled: Boolean = true,
+    /** View only: the thumb's trackpad and keyboard buttons have nothing to drive, so they go. */
+    watchOnly: Boolean = false,
     /** Sunshine alone: no desktop controls, so the copy speaks only about the stream. */
     videoOnly: Boolean = false,
     /** Live frame-stall side-channel: frames stopped while the connection stayed CONNECTED. */
@@ -360,7 +362,7 @@ internal fun CompanionLiveRemote(
                 // rise, and grow back out of it once it has slid away.
                 val dockDuration = motionDuration * 3 / 2
                 AnimatedVisibility(
-                    visible = phoneBar && !keyboard && !trackpad && !modalToolsOpen && !pictureOnly,
+                    visible = phoneBar && !watchOnly && !keyboard && !trackpad && !modalToolsOpen && !pictureOnly,
                     modifier = Modifier.align(Alignment.BottomEnd),
                     enter = scaleIn(
                         tween(motionDuration, delayMillis = dockDuration * 2 / 3, easing = FastOutSlowInEasing),

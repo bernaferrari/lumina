@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.home.OmarchyHomeIcons
 
 private val ChoiceShape = LuminaCorners.Pane
@@ -128,13 +127,16 @@ internal fun LuminaDialogText(text: String, modifier: Modifier = Modifier, muted
     )
 }
 
-/** The small uppercase label above a group: INPUT, SCREEN, FUNCTION KEYS. */
+/**
+ * The small label above a group of controls in a tool sheet ("Special keys", "System"). It
+ * matches a text field's label, so a sheet's headings all read in one voice.
+ */
 @Composable
 fun LuminaSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(),
+        text,
         modifier,
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+        style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.components.modalAction
@@ -137,8 +139,8 @@ internal fun CompanionActionDeck(
                 )
             }
             OmarchyTextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null, Modifier.size(LuminaIconSize.Medium))
-                Spacer(Modifier.width(6.dp))
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Sliders, null, Modifier.size(LuminaIconSize.Small))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                 Text(stringResource(Res.string.edit))
             }
             if (onDismiss != null) {
@@ -364,7 +366,7 @@ private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.
     "workspace_next" -> com.lumina.ui.components.home.OmarchyHomeIcons.Forward
     "fullscreen" -> com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen
     "floating" -> com.lumina.ui.components.home.OmarchyHomeIcons.PictureInPicture
-    "scratchpad" -> Icons.Rounded.Inventory2
+    "scratchpad" -> com.lumina.ui.components.home.OmarchyHomeIcons.Box
     "menu" -> com.lumina.ui.components.home.OmarchyHomeIcons.Apps
     "theme_menu" -> com.lumina.ui.components.home.OmarchyHomeIcons.Theme
     "focus_left" -> com.lumina.ui.components.home.OmarchyHomeIcons.Back

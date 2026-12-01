@@ -63,7 +63,7 @@ import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_save_screenshot_e56ce5
 import com.lumina.ui.res.settings_title
 import com.lumina.ui.res.ui_view_69bd4e
-import com.lumina.ui.res.ux_more
+import com.lumina.ui.res.common_more
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
@@ -391,7 +391,7 @@ class FineControlLayoutTest {
             }
             try {
                 scene.draw("toolbar-$width-$scale")
-                listOf(l10n(Res.string.fine_windows), "Tools", l10n(Res.string.ux_more)).forEach { label ->
+                listOf(l10n(Res.string.fine_windows), "Tools", l10n(Res.string.common_more)).forEach { label ->
                     val control = scene.nodes().single {
                         descendants(it).any { child -> child.text(label) || child.named(label) } &&
                             it.config.getOrNull(SemanticsActions.OnClick) != null
@@ -634,7 +634,7 @@ class FineControlLayoutTest {
         }
         fun clickText(label: String) {
             if (label == l10n(Res.string.common_keyboard)) {
-                clickText(l10n(Res.string.ux_more))
+                clickText(l10n(Res.string.common_more))
                 clickText(l10n(Res.string.ui_view_69bd4e))
                 clickText(l10n(Res.string.on_screen_keyboard))
                 return
@@ -701,7 +701,7 @@ class FineControlLayoutTest {
         }
         try {
             scene.draw("overflow-before")
-            scene.nodes().single { it.named(l10n(Res.string.ux_more)) }.config[SemanticsActions.OnClick].action!!.invoke()
+            scene.nodes().single { it.named(l10n(Res.string.common_more)) }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("overflow-open")
             repeat(3) {
                 Snapshot.sendApplyNotifications()
@@ -795,7 +795,7 @@ class FineControlLayoutTest {
         try {
             scene.draw("session-menu-before")
             val bounds = scene.nodes().single { it.named(l10n(Res.string.ui_remote_desktop_video_3d41ec)) }.boundsInRoot
-            activate(l10n(Res.string.ux_more))
+            activate(l10n(Res.string.common_more))
             listOf(
                 l10n(Res.string.ui_view_69bd4e),
                 l10n(Res.string.ui_capture_share_3da814),
@@ -821,14 +821,14 @@ class FineControlLayoutTest {
             assertTrue(captures.isEmpty())
             activate(l10n(Res.string.ui_save_screenshot_e56ce5))
             assertEquals(listOf(false), captures)
-            activate(l10n(Res.string.ux_more))
+            activate(l10n(Res.string.common_more))
             assertFalse(scene.nodes().any { it.text(l10n(Res.string.ui_copy_screenshot_b4de2a)) }, "Reopening starts at the root")
             activate(l10n(Res.string.ui_capture_share_3da814))
             activate(l10n(Res.string.ui_copy_screenshot_b4de2a))
             assertEquals(listOf(false, true), captures, "Save and copy remain distinct callbacks")
             live = false
             scene.draw("session-menu-video-unavailable")
-            activate(l10n(Res.string.ux_more))
+            activate(l10n(Res.string.common_more))
             activate(l10n(Res.string.ui_capture_share_3da814))
             val save = scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.StateDescription) ==
@@ -852,7 +852,7 @@ class FineControlLayoutTest {
             )
             activate(l10n(Res.string.ui_fit_desktop_264c45))
             assertEquals(1, fits)
-            activate(l10n(Res.string.ux_more))
+            activate(l10n(Res.string.common_more))
             activate(l10n(Res.string.settings_title))
             assertEquals(1, settings)
             assertTrue(actions.isEmpty(), "Menu navigation must not send remote commands")

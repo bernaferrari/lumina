@@ -56,7 +56,7 @@ internal fun formatFileTransferProgress(progress: FileTransferProgress): UiText 
     val folder = progress.itemKind == com.lumina.engine.protocol.TransferItemKind.Folder
     fun pick(file: StringResource, folderVariant: StringResource) = if (folder) folderVariant else file
     val name: UiText = progress.fileName.takeIf { it.isNotBlank() }?.let(::verbatim)
-        ?: uiText(pick(Res.string.msg_file, Res.string.msg_folder))
+        ?: uiText(pick(Res.string.msg_file, Res.string.common_folder))
     return when (progress.state) {
         FileTransferState.Pending -> uiText(Res.string.msg_preparing, name)
         FileTransferState.WaitingForReceiver -> uiText(Res.string.msg_finishing, name)

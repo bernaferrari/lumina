@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -166,10 +168,10 @@ internal fun SessionConnectDialog(
                         Text(stringResource(Res.string.companion_got_it))
                     }
                 } else if (failed) {
-                    OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.ab_back_cd)) }
+                    OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.back)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.modalAction()) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(LuminaIconSize.Small))
-                        Text(stringResource(Res.string.ux_try_again), Modifier.padding(start = 8.dp))
+                        Text(stringResource(Res.string.ux_try_again), Modifier.padding(start = ButtonDefaults.IconSpacing))
                     }
                 } else {
                     OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.cancel)) }
@@ -266,7 +268,7 @@ private fun AskToConnectDialog(
                         modifier = Modifier.modalAction(),
                     ) { Text(stringResource(Res.string.cancel)) }
                 } else {
-                    OmarchyTextButton(onClick = onBack, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.ab_back_cd)) }
+                    OmarchyTextButton(onClick = onBack, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.back)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.modalAction()) {
                         Text(stringResource(Res.string.session_ask_again))
                     }

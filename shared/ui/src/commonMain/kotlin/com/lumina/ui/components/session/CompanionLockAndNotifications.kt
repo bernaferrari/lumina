@@ -149,7 +149,7 @@ internal fun CompanionLockScreen(
                     OmarchyButton(
                         onClick = ::unlock,
                         enabled = password.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(Res.string.ui_unlock_4ac709))
                     }

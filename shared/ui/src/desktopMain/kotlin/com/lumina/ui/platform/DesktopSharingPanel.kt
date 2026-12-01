@@ -1,5 +1,6 @@
 package com.lumina.ui.platform
 
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -117,7 +118,7 @@ internal fun DesktopSharingPanel(
                     if (onPairDevice != null) {
                         OmarchyButton(onClick = onPairDevice, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(OmarchyHomeIcons.Add, null, Modifier.size(LuminaIconSize.Small))
-                            Text(l10nPairADevice, Modifier.padding(start = 8.dp))
+                            Text(l10nPairADevice, Modifier.padding(start = ButtonDefaults.IconSpacing))
                         }
                     }
                 } else {
@@ -128,7 +129,7 @@ internal fun DesktopSharingPanel(
                     }
                     OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(LuminaIconSize.Small))
-                        Text(if (busy) l10nStarting else l10nStartSharing, Modifier.padding(start = 8.dp))
+                        Text(if (busy) l10nStarting else l10nStartSharing, Modifier.padding(start = ButtonDefaults.IconSpacing))
                     }
                 }
             }

@@ -3,6 +3,12 @@ package com.lumina.ui.components
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_arrow_right
+import com.lumina.ui.res.session_arrow_down
+import com.lumina.ui.res.session_arrow_up
+import com.lumina.ui.res.session_arrow_left
+import com.lumina.ui.res.session_enter
+import com.lumina.ui.res.session_backspace
 import com.lumina.ui.res.sui_key_alt
 import com.lumina.ui.res.sui_key_brightness_down
 import com.lumina.ui.res.sui_key_brightness_up
@@ -34,6 +40,8 @@ data class RemoteSpecialKey(
     val vncKeySym: Int? = null,
     val icon: ImageVector? = null,
     val labelRes: StringResource? = null,
+    /** What a screen reader says for a key whose cap is only a symbol (⌫, ↵, arrows). */
+    val spokenRes: StringResource? = null,
 ) {
     /** A key identified only by its code, e.g. to resolve the VNC keysym for a raw key press. */
     constructor(label: String, keyCode: Int) : this(glyph = label, keyCode = keyCode)
@@ -42,6 +50,10 @@ data class RemoteSpecialKey(
 /** What the key cap shows, in the person's language. */
 val RemoteSpecialKey.label: String
     @Composable get() = labelRes?.let { stringResource(it) } ?: glyph
+
+/** The key's name for screen readers; null when the visible label already says it. */
+val RemoteSpecialKey.spokenLabel: String?
+    @Composable get() = spokenRes?.let { stringResource(it) }
 
 /** X11 / macOS Screen Sharing keysyms used by [com.lumina.engine.vnc.VncProtocolEngine]. */
 object VncKeySym {
@@ -109,17 +121,17 @@ val remoteNavigationKeys =
     listOf(
         RemoteSpecialKey("", 27, VncKeySym.ESCAPE, labelRes = Res.string.sui_key_esc),
         RemoteSpecialKey("", 9, VncKeySym.TAB, labelRes = Res.string.sui_key_tab),
-        RemoteSpecialKey("⌫", 8, VncKeySym.BACKSPACE),
-        RemoteSpecialKey("↵", 13, VncKeySym.RETURN),
+        RemoteSpecialKey("⌫", 8, VncKeySym.BACKSPACE, spokenRes = Res.string.session_backspace),
+        RemoteSpecialKey("↵", 13, VncKeySym.RETURN, spokenRes = Res.string.session_enter),
         RemoteSpecialKey("", 32, VncKeySym.SPACE, labelRes = Res.string.sui_key_space),
     )
 
 val remoteArrowKeys =
     listOf(
-        RemoteSpecialKey("←", 37, VncKeySym.LEFT),
-        RemoteSpecialKey("↑", 38, VncKeySym.UP),
-        RemoteSpecialKey("→", 39, VncKeySym.RIGHT),
-        RemoteSpecialKey("↓", 40, VncKeySym.DOWN),
+        RemoteSpecialKey("←", 37, VncKeySym.LEFT, spokenRes = Res.string.session_arrow_left),
+        RemoteSpecialKey("↑", 38, VncKeySym.UP, spokenRes = Res.string.session_arrow_up),
+        RemoteSpecialKey("↓", 40, VncKeySym.DOWN, spokenRes = Res.string.session_arrow_down),
+        RemoteSpecialKey("→", 39, VncKeySym.RIGHT, spokenRes = Res.string.session_arrow_right),
     )
 
 // Words, in the order Omarchy and the companion keyboard use: the remote is as often

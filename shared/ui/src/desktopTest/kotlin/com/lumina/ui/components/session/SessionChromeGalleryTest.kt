@@ -25,7 +25,7 @@ import com.lumina.ui.components.LuminaSessionFloatingToolbar
 import com.lumina.ui.components.SessionToolbarPlacement
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.common_disconnect
-import com.lumina.ui.res.ux_more
+import com.lumina.ui.res.common_more
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
@@ -97,7 +97,7 @@ class SessionChromeGalleryTest {
                 val more = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.first { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(node).any {
-                            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == l10n(Res.string.ux_more) } ==
+                            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == l10n(Res.string.common_more) } ==
                                 true
                         }
                 }

@@ -14,26 +14,26 @@
     <string name="sui_perf_place_bottom">Bottom</string>
     <string name="sui_perf_place_bottom_right">Bottom right</string>
     <!-- SessionDeckPolicy / NativeDeckVideo / CompanionMenu -->
-    <string name="sui_deck_view_only_actions_disabled">View-only mode. Desktop actions are disabled.</string>
+    <string name="sui_deck_view_only_actions_disabled">View only. Desktop actions are turned off.</string>
     <string name="sui_deck_could_not_update_controls">Couldn’t update desktop controls. Try again.</string>
     <string name="sui_connecting_to_your_computer">Connecting to your computer…</string>
     <string name="sui_deck_controls_not_supported">Desktop controls aren’t supported on this computer.</string>
     <string name="sui_substate_video_off">Video off</string>
     <string name="sui_substate_video_unavailable">Video unavailable</string>
     <string name="sui_substate_stream_stopped">Stream stopped</string>
-    <string name="sui_substate_pairing_required">Pairing required to continue</string>
+    <string name="sui_substate_pairing_required">Pair to continue</string>
     <string name="sui_substate_ready_to_connect">Ready to connect</string>
     <string name="sui_native_video_turned_off">Video is turned off</string>
     <string name="sui_back_to_folder">Back to %1$s</string>
     <!-- SessionVideoCanvas -->
-    <string name="sui_video_state_disconnected">Unavailable: Session is disconnected.</string>
-    <string name="sui_video_state_connecting">Connecting to the remote desktop.</string>
-    <string name="sui_video_state_reconnecting">Reconnecting to the remote desktop.</string>
-    <string name="sui_video_state_error">The connection to the computer has an error.</string>
-    <string name="sui_video_state_waiting_first_frame">Connected; waiting for the first video frame.</string>
-    <string name="sui_video_state_view_only">View-only remote desktop. Remote input is disabled.</string>
-    <string name="sui_video_state_direct_touch">Interactive remote desktop. Direct touch input is enabled.</string>
-    <string name="sui_video_state_trackpad">Interactive remote desktop. Trackpad input is enabled.</string>
+    <string name="sui_video_state_disconnected">Disconnected from the computer.</string>
+    <string name="sui_video_state_connecting">Connecting to the computer.</string>
+    <string name="sui_video_state_reconnecting">Reconnecting to the computer.</string>
+    <string name="sui_video_state_error">Lost the picture from the computer.</string>
+    <string name="sui_video_state_waiting_first_frame">Connected. Waiting for the picture.</string>
+    <string name="sui_video_state_view_only">Computer screen, view only.</string>
+    <string name="sui_video_state_direct_touch">Computer screen. Touch to control it.</string>
+    <string name="sui_video_state_trackpad">Computer screen. Use it as a trackpad.</string>
     <!-- SessionQualityBar -->
     <string name="sui_quality_preset_auto">Auto</string>
     <string name="sui_quality_level_excellent">Excellent</string>
@@ -56,7 +56,6 @@
     <string name="sui_tool_group_files">Files and sharing</string>
     <string name="sui_tool_group_advanced">Advanced</string>
     <string name="sui_send_file">Send file</string>
-    <string name="sui_paste">Paste</string>
     <string name="sui_type">Type</string>
     <!-- File sizes, finder, display picker -->
     <string name="sui_empty_file">Empty file</string>
@@ -90,8 +89,8 @@
     <string name="sui_key_super">Super</string>
     <string name="sui_key_alt">Alt</string>
     <string name="sui_key_shift">Shift</string>
-    <string name="sui_key_brightness_down">Bright −</string>
-    <string name="sui_key_brightness_up">Bright +</string>
+    <string name="sui_key_brightness_down">Brightness −</string>
+    <string name="sui_key_brightness_up">Brightness +</string>
     <string name="sui_key_volume_down">Vol −</string>
     <string name="sui_key_volume_up">Vol +</string>
     <string name="sui_key_mute">Mute</string>
@@ -110,15 +109,15 @@
     <string name="sui_key_page_down">PgDn</string>
     <string name="sui_key_delete">Delete</string>
     <!-- WindowArrangeModel -->
-    <string name="sui_arrange_release_outside_to_cancel">Release outside a target to cancel</string>
+    <string name="sui_arrange_release_outside_to_cancel">Let go outside to cancel</string>
     <string name="sui_arrange_keyboard_hint">↑↓ reorder · ←→ workspace · Enter drop · Esc cancel</string>
-    <string name="sui_arrange_release_to_move">Release to move to %1$s</string>
-    <string name="sui_arrange_enter_to_move">Enter to move to %1$s</string>
+    <string name="sui_arrange_release_to_move">Let go to move to %1$s</string>
+    <string name="sui_arrange_enter_to_move">Press Enter to move to %1$s</string>
     <string name="sui_arrange_that_window">that window</string>
-    <string name="sui_arrange_release_to_place_before">Release to place it before %1$s</string>
-    <string name="sui_arrange_release_to_place_after">Release to place it after %1$s</string>
-    <string name="sui_arrange_enter_to_place_before">Enter to place it before %1$s</string>
-    <string name="sui_arrange_enter_to_place_after">Enter to place it after %1$s</string>
+    <string name="sui_arrange_release_to_place_before">Let go to place it before %1$s</string>
+    <string name="sui_arrange_release_to_place_after">Let go to place it after %1$s</string>
+    <string name="sui_arrange_enter_to_place_before">Press Enter to place it before %1$s</string>
+    <string name="sui_arrange_enter_to_place_after">Press Enter to place it after %1$s</string>
     <string name="sui_workspace_lowercase">workspace %1$s</string>
     <string name="sui_workspace_number_name">%1$s · %2$s</string>
     <!-- CompanionWindowPickerRows -->
@@ -134,26 +133,26 @@
     <string name="sui_fullscreen">Fullscreen</string>
     <!-- CompanionWindowArrangement -->
     <string name="sui_arrange_window_fallback">window</string>
-    <string name="sui_arrange_the_target_window">the target window</string>
-    <string name="sui_arrange_reorder_cancelled_outside">Tile reorder cancelled; release over another measured tile to commit.</string>
-    <string name="sui_arrange_reorder_needs_windows">Tile reorder needs a current source and destination window.</string>
-    <string name="sui_arrange_reorder_cancelled_same">Tile reorder cancelled; release over a different window.</string>
-    <string name="sui_arrange_reorder_other_workspace">Tile reorder only targets another window in the current workspace.</string>
-    <string name="sui_arrange_reorder_committed_before">Release committed: place %1$s before %2$s.</string>
-    <string name="sui_arrange_reorder_committed_after">Release committed: place %1$s after %2$s.</string>
-    <string name="sui_arrange_resize_cancelled_outside">Resize cancelled. Release inside the layout to apply it.</string>
-    <string name="sui_arrange_resize_needs_window">Resize needs the current window identity.</string>
-    <string name="sui_arrange_resize_no_geometry">Resize will be ready once the computer reports its window sizes.</string>
-    <string name="sui_arrange_resize_cancelled_unchanged">Resize cancelled; release after changing the tile size.</string>
-    <string name="sui_arrange_resize_committed">Release committed: resize %1$s.</string>
-    <string name="sui_arrange_fullscreen_cancelled">Fullscreen cancelled; release the window in the center target.</string>
-    <string name="sui_arrange_fullscreen_needs_window">Fullscreen needs a current window in the active workspace.</string>
-    <string name="sui_arrange_fullscreen_committed">Release committed: fullscreen %1$s.</string>
-    <string name="sui_arrange_controls_disabled">Desktop arrangement is unavailable in view-only or disconnected mode.</string>
+    <string name="sui_arrange_the_target_window">the other window</string>
+    <string name="sui_arrange_reorder_cancelled_outside">Not moved. Let go over another window to swap places.</string>
+    <string name="sui_arrange_reorder_needs_windows">Couldn’t move the window. Try again.</string>
+    <string name="sui_arrange_reorder_cancelled_same">Not moved. Let go over a different window.</string>
+    <string name="sui_arrange_reorder_other_workspace">Windows can only swap places within the same workspace.</string>
+    <string name="sui_arrange_reorder_committed_before">Moved %1$s before %2$s.</string>
+    <string name="sui_arrange_reorder_committed_after">Moved %1$s after %2$s.</string>
+    <string name="sui_arrange_resize_cancelled_outside">Not resized. Let go inside the layout to resize.</string>
+    <string name="sui_arrange_resize_needs_window">Couldn’t resize the window. Try again.</string>
+    <string name="sui_arrange_resize_no_geometry">Resizing will be ready once the computer reports its window sizes.</string>
+    <string name="sui_arrange_resize_cancelled_unchanged">Not resized. Drag the edge to change the size.</string>
+    <string name="sui_arrange_resize_committed">Resized %1$s.</string>
+    <string name="sui_arrange_fullscreen_cancelled">Not made fullscreen. Let go over the center to make it fullscreen.</string>
+    <string name="sui_arrange_fullscreen_needs_window">Open a window in this workspace first.</string>
+    <string name="sui_arrange_fullscreen_committed">Made %1$s fullscreen.</string>
+    <string name="sui_arrange_controls_disabled">Arranging windows needs a connected session with control.</string>
     <string name="sui_arrange_no_resize_dispatcher">Can’t resize windows on this computer. Update Lumina on it to turn this on.</string>
     <string name="sui_arrange_no_tile_reorder_dispatcher">Can’t reorder tiles on this computer. Update Lumina on it to turn this on.</string>
-    <string name="sui_arrange_fullscreen_toggle_committed">Fullscreen toggle committed for %1$s.</string>
-    <string name="sui_arrange_float_toggle_committed">Float/tile toggle committed for %1$s.</string>
+    <string name="sui_arrange_fullscreen_toggle_committed">Toggled fullscreen for %1$s.</string>
+    <string name="sui_arrange_float_toggle_committed">Toggled floating for %1$s.</string>
     <string name="sui_resize_wider">Wider</string>
     <string name="sui_resize_narrower">Narrower</string>
     <string name="sui_resize_taller">Taller</string>

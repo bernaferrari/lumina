@@ -379,7 +379,7 @@ internal fun OmarchySetupSheet(
                             LuminaChoiceRow(
                                 stringResource(Res.string.add_gliff),
                                 onGliff,
-                                icon = OmarchyHomeIcons.Monitor,
+                                icon = OmarchyHomeIcons.OmarchyMark,
                                 detail = stringResource(Res.string.add_gliff_detail),
                             )
                             LuminaChoiceDivider()
@@ -387,7 +387,7 @@ internal fun OmarchySetupSheet(
                         LuminaChoiceRow(
                             stringResource(Res.string.ux_windows_remote_desktop),
                             onRdp,
-                            icon = OmarchyHomeIcons.Monitor,
+                            icon = OmarchyHomeIcons.WindowsPanes,
                             detail = stringResource(Res.string.ux_windows_remote_desktop_body),
                         )
                         LuminaChoiceDivider()
@@ -403,7 +403,7 @@ internal fun OmarchySetupSheet(
                             LuminaChoiceRow(
                                 stringResource(Res.string.ux_support_code_title),
                                 { go(AddComputerPage.Support) },
-                                icon = OmarchyHomeIcons.Help,
+                                icon = OmarchyHomeIcons.Key,
                                 detail = stringResource(Res.string.ux_support_code_body),
                             )
                         }
@@ -420,7 +420,7 @@ internal fun OmarchySetupSheet(
                         LuminaDialogText(stringResource(Res.string.ux_setup_connection_codes_body))
                         OmarchyButton(
                             onClick = { go(AddComputerPage.Connect) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Text(stringResource(Res.string.ux_manual_address))
                         }

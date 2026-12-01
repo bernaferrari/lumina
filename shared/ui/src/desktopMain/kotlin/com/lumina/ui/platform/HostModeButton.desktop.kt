@@ -1,17 +1,13 @@
 package com.lumina.ui.platform
 
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.StreamQualityProfiles
@@ -45,28 +41,11 @@ actual fun HostModeButton(modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (running) {
-            FilledTonalButton(
-                onClick = { DesktopHostLauncher.current.stop() },
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Stop, contentDescription = stringResource(Res.string.host_stop_sharing))
-                Text(stringResource(Res.string.host_stop_sharing), modifier = Modifier.padding(start = 8.dp))
-            }
-        } else {
-            Button(
-                onClick = { DesktopHostSharingUi.openOnboarding() },
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-            ) {
-                Icon(
-                    com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare,
-                    contentDescription = stringResource(Res.string.onb_start_sharing),
-                )
-                Text(stringResource(Res.string.onb_start_sharing), modifier = Modifier.padding(start = 8.dp))
-            }
-        }
+        HostSharingButton(
+            running = running,
+            onStart = { DesktopHostSharingUi.openOnboarding() },
+            onStop = { DesktopHostLauncher.current.stop() },
+        )
         Text(
             text = stringResource(hostOnboardingFooterHint()),
             style = MaterialTheme.typography.bodySmall,

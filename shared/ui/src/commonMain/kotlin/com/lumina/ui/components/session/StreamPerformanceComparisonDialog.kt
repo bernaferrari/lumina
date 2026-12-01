@@ -43,7 +43,7 @@ internal fun StreamPerformanceComparisonDialog(
     onDismiss: () -> Unit,
 ) {
     val l10nCancelTest = stringResource(Res.string.session_cancel_test)
-    val l10nClose = stringResource(Res.string.session_close)
+    val l10nClose = stringResource(Res.string.close)
     val l10nTestCpuAndGpu = stringResource(Res.string.session_test_cpu_and_gpu_to_compare)
     val l10nTestCpuToMeasure = stringResource(Res.string.session_test_cpu_to_measure_speed_and)
     val l10nAboutSeconds = stringResource(Res.string.session_about_seconds)

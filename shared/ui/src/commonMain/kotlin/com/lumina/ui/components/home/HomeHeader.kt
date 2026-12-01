@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,11 +70,11 @@ internal fun LuminaHomeBar(
                 } else {
                     OmarchyTextButton(
                         onClick = onShare,
-                        modifier = Modifier.heightIn(min = 44.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                         colors = ButtonDefaults.textButtonColors(contentColor = muted),
                     ) {
                         Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(com.lumina.ui.theme.LuminaIconSize.Small))
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                         Text(
                             stringResource(com.lumina.ui.platform.shareThisDeviceLabel()),
                             style = MaterialTheme.typography.bodySmall,

@@ -167,7 +167,7 @@ class AddComputerAddressCorrectionTest {
         sheet.click(l10n(Res.string.ux_review_computer))
         assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
         assertTrue(sheet.visible)
-        sheet.error = "Invalid pairing link"
+        sheet.error = l10n(Res.string.msg_invalid_pairing_link)
         sheet.draw()
         assertTrue(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
 

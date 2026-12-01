@@ -250,7 +250,7 @@ fun HostOnboardingSheet(
                         supportingText = fieldError?.let { { FormFieldHint(it, isError = true) } },
                     )
                 }
-                TextButton(
+                com.lumina.ui.components.OmarchyTextButton(
                     onClick = {
                         focusManager.clearFocus()
                         relaySetupSkipped = true

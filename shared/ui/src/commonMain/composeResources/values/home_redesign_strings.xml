@@ -7,7 +7,7 @@
     <string name="ux_path_tailscale">Tailscale</string>
     <string name="ux_path_private">Private network</string>
     <string name="ux_path_internet">Internet</string>
-    <string name="ux_path_saved">Not recently verified</string>
+    <string name="ux_path_saved">Not seen recently</string>
     <string name="ux_status_online">Online</string>
     <string name="add_address_or_invite">ID or address</string>
     <string name="add_scan">Scan code</string>

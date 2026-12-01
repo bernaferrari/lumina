@@ -195,7 +195,8 @@ fun FormFieldHint(text: String, isError: Boolean = false) {
  */
 private fun besideCaret(placeholder: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
     val hint = placeholder ?: return null
-    return { Box(Modifier.padding(start = 4.dp)) { hint() } }
+    // Same size as the typed text, so the hint doesn't shrink once someone starts typing.
+    return { Box(Modifier.padding(start = 4.dp)) { ProvideTextStyle(formFieldTextStyle(), hint) } }
 }
 
 @Composable

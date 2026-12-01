@@ -140,7 +140,7 @@ fun LuminaSessionFloatingToolbar(
     touchBarEnabled: Boolean = onToggleTouchBar != null,
     touchBarDisabledReason: String? = null,
     fileTransferLabel: String = stringResource(Res.string.sui_send_file),
-    clipboardLabel: String = stringResource(Res.string.sui_paste),
+    clipboardLabel: String = stringResource(Res.string.add_paste),
     onChat: (() -> Unit)? = null,
     chatVisible: Boolean = false,
     chatEnabled: Boolean = true,
@@ -188,7 +188,7 @@ fun LuminaSessionFloatingToolbar(
     val l10nMore = stringResource(Res.string.common_more)
     val localizedKeyboard = stringResource(Res.string.common_keyboard)
     val localizedFiles = stringResource(Res.string.ui_files_6ce6c5)
-    val localizedMore = stringResource(Res.string.ux_more)
+    val localizedMore = stringResource(Res.string.common_more)
     val localizedShowControls = stringResource(Res.string.session_show_controls_cd)
 
     var overflowOpen by remember { mutableStateOf(false) }

@@ -68,7 +68,7 @@ internal fun SessionDeckToolPanels(
 ) {
     val l10nCloseMenu = stringResource(Res.string.session_close_menu)
     val l10nBackToWindows = stringResource(Res.string.session_back_to_windows)
-    val l10nClose = stringResource(Res.string.session_close)
+    val l10nClose = stringResource(Res.string.close)
     var toolPage by toolPageState
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.onSurface

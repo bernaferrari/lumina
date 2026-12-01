@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
@@ -87,7 +88,7 @@ fun LuminaErrorCard(
                     OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.dismiss)) }
                     OmarchyButton(onClick = onRetry, enabled = retryEnabled) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null, Modifier.size(LuminaIconSize.Small))
-                        Text(stringResource(Res.string.ux_try_again), modifier = Modifier.padding(start = 8.dp))
+                        Text(stringResource(Res.string.ux_try_again), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
                     }
                 }
             }

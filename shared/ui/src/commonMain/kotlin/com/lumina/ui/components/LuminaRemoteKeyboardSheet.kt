@@ -1,5 +1,6 @@
 package com.lumina.ui.components
 
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -74,7 +75,7 @@ fun LuminaRemoteKeyboardSheet(
                     onReadClipboard()?.let { clip -> draft = if (draft.isEmpty()) clip else "$draft\n$clip" }
                 }) {
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Paste, null, Modifier.size(LuminaIconSize.Small))
-                    Text(stringResource(Res.string.ui_from_clipboard_03d901), Modifier.padding(start = 6.dp))
+                    Text(stringResource(Res.string.ui_from_clipboard_03d901), Modifier.padding(start = ButtonDefaults.IconSpacing))
                 }
                 OmarchyButton(onClick = ::send, enabled = draft.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (deliveryMode == RemoteTextDeliveryMode.PASTE) l10nPasteText else l10nTypeText)
@@ -85,7 +86,7 @@ fun LuminaRemoteKeyboardSheet(
         com.lumina.ui.components.settings.ConnectedChoiceRow(
             options = listOf(
                 RemoteTextDeliveryMode.TYPE to stringResource(Res.string.sui_type),
-                RemoteTextDeliveryMode.PASTE to stringResource(Res.string.sui_paste),
+                RemoteTextDeliveryMode.PASTE to stringResource(Res.string.add_paste),
             ),
             selected = deliveryMode,
             modifier = Modifier.fillMaxWidth(),
@@ -112,8 +113,14 @@ fun LuminaRemoteKeyboardSheet(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LuminaSectionLabel(l10nSpecialKeys)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                (remoteModifierKeys + remoteNavigationKeys + remoteArrowKeys).forEach { key ->
-                    LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) })
+                (remoteModifierKeys + remoteNavigationKeys).forEach { key ->
+                    LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) }, spokenLabel = key.spokenLabel)
+                }
+            }
+            // The arrows stay together on one row so they never wrap into a stray single key.
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                remoteArrowKeys.forEach { key ->
+                    LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) }, spokenLabel = key.spokenLabel)
                 }
             }
         }

@@ -27,7 +27,6 @@
     <!-- Quick start guide -->
 
     <!-- Address book -->
-    <string name="ab_back_cd">Back</string>
     <string name="ab_no_saved">No saved computers yet</string>
     <string name="ab_no_saved_desc">Computers you connect to stay here.</string>
     <string name="ab_edit_title">Edit computer</string>
@@ -39,7 +38,6 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
-    <string name="settings_done">Done</string>
     <string name="settings_auto_find">Find computers automatically</string>
     <string name="settings_auto_find_desc">Looks for computers on your Wi‑Fi when you open the app.</string>
     <string name="settings_auto_find_soon">Coming soon on this device — enter an address or use a saved computer for now.</string>
@@ -97,12 +95,12 @@
     <string name="session_diagnostic_resolution">%1$d×%2$d</string>
     <string name="session_diagnostic_resolution_unknown">Unknown</string>
     <string name="session_diagnostic_label_recovery">Recovery</string>
-    <string name="session_diagnostic_label_remedy">Remedy</string>
+    <string name="session_diagnostic_label_remedy">Fix</string>
     <string name="session_diagnostic_route_lan">Nearby network</string>
     <string name="session_diagnostic_route_manual">Saved route</string>
     <string name="session_diagnostic_route_unknown">Unknown</string>
     <string name="session_diagnostic_codec_available">%1$s</string>
-    <string name="session_diagnostic_codec_fallback">%1$s (fallback)</string>
+    <string name="session_diagnostic_codec_fallback">%1$s (backup)</string>
     <string name="session_diagnostic_codec_unavailable">Unavailable</string>
     <string name="session_diagnostic_frame_age">%1$d ms</string>
     <string name="session_diagnostic_frame_fresh">fresh</string>
@@ -113,11 +111,11 @@
     <string name="session_diagnostic_recovery_reconnect">Reconnect required</string>
     <string name="session_diagnostic_recovery_pairing">Pairing required</string>
     <string name="session_diagnostic_recovery_permission">Permission required</string>
-    <string name="session_diagnostic_recovery_remedy">Remedy available</string>
-    <string name="session_diagnostic_remedy_pairing">Repair pairing</string>
-    <string name="session_diagnostic_remedy_grant_permission">Grant permission</string>
-    <string name="session_diagnostic_remedy_choose_codec">Choose a supported codec</string>
-    <string name="session_diagnostic_remedy_supported_platform">Use a supported platform</string>
+    <string name="session_diagnostic_recovery_remedy">Fix available</string>
+    <string name="session_diagnostic_remedy_pairing">Pair again</string>
+    <string name="session_diagnostic_remedy_grant_permission">Allow access</string>
+    <string name="session_diagnostic_remedy_choose_codec">Choose another video format</string>
+    <string name="session_diagnostic_remedy_supported_platform">Connect from a supported device</string>
     <string name="session_diagnostic_remedy_update">Update Lumina on both devices</string>
     <string name="session_allow_input">Allow input</string>
     <string name="session_allow_file_transfer">Allow file transfer</string>
@@ -131,7 +129,7 @@
     <!-- Companion stream controls -->
     <string name="companion_got_it">Got it</string>
     <string name="companion_keyboard_input_available">Keyboard input available.</string>
-    <string name="companion_desktop_input_disabled">Desktop input is disabled.</string>
+    <string name="companion_desktop_input_disabled">Control is turned off.</string>
     <string name="companion_video_controller_unavailable">Live video controller is unavailable.</string>
     <string name="companion_video_not_streaming">Live video is not streaming.</string>
     <string name="companion_keyboard_input_unavailable">Keyboard input is unavailable.</string>
@@ -143,7 +141,7 @@
     <string name="companion_deck_empty_description">Choose shortcuts and menu actions from this computer to build your deck.</string>
     <string name="companion_deck_choose_buttons">Choose buttons</string>
     <string name="companion_deck_action_not_advertised">This computer no longer offers this action.</string>
-    <string name="companion_deck_actions_disabled">Desktop actions are disabled.</string>
+    <string name="companion_deck_actions_disabled">Desktop actions are turned off.</string>
     <string name="companion_deck_another_host_operation">The computer is busy with another action</string>
     <string name="companion_deck_operation_running">%1$s is still running.</string>
     <string name="companion_deck_editor_title">Edit deck</string>
@@ -189,7 +187,7 @@
     <string name="onb_relay_body">Add a connection server so you can be reached with a 9-digit ID away from home Wi‑Fi.</string>
     <string name="onb_use_local_network">Use local network</string>
     <string name="onb_pin_title">Protect this device</string>
-    <string name="onb_pin_body">Set a PIN so only you can open Lumina on this computer while screen sharing is enabled.</string>
+    <string name="onb_pin_body">Set a PIN so only you can open Lumina on this computer while screen sharing is on.</string>
     <string name="onb_ready_title">You’re all set</string>
     <string name="onb_registering">Connecting to the server…</string>
     <string name="onb_open_accessibility">Open Accessibility settings</string>
@@ -246,7 +244,6 @@ lumina-host-agent share pair</string>
     <string name="ux_home_empty_subtitle">Nearby, by address, or set one up.</string>
     <string name="ux_try_again">Try again</string>
     <string name="ux_windows">Windows</string>
-    <string name="ux_more">More</string>
     <string name="ux_screen_setup">Set up screen viewing</string>
     <string name="ux_screen_setup_body">Windows and shortcuts work now. Turn on Sunshine there to see the screen.</string>
     <string name="ux_screen_pair_body">Sunshine supplies the live screen. Start pairing to create a PIN, then enter it in Sunshine on %1$s. You only need to do this once.</string>
@@ -268,10 +265,10 @@ lumina-host-agent share pair</string>
     <string name="ux_support_code_title">Support code</string>
     <string name="ux_existing_service_help">Choose the service already set up on your computer.</string>
     <string name="ux_windows_remote_desktop">Windows Remote Desktop</string>
-    <string name="ux_windows_remote_desktop_body">Connect to a PC using RDP.</string>
+    <string name="ux_windows_remote_desktop_body">Connect to a Windows PC using RDP</string>
     <string name="ux_vnc">VNC</string>
-    <string name="ux_vnc_body">Connect to an existing VNC server.</string>
-    <string name="ux_support_code_body">Enter a temporary 6-digit support code.</string>
+    <string name="ux_vnc_body">Connect to an existing VNC server</string>
+    <string name="ux_support_code_body">Enter a temporary 6-digit support code</string>
     <string name="ux_setup_connection_codes">Set up Lumina IDs</string>
     <string name="ux_setup_connection_codes_body">Add a connection server in Settings › Connections to use Lumina IDs. You can also connect with an address or a pairing link.</string>
     <string name="ux_edit_connection">Edit connection</string>
@@ -331,7 +328,7 @@ lumina-host-agent share pair</string>
     <string name="ui_run_on_the_computer_in_one_tap_9bb48c">Run on the computer in one tap.</string>
     <string name="ui_focused_window_9dfc03">Focused window</string>
     <string name="ui_arrange_focused_window_dfe2a7">Arrange focused window</string>
-    <string name="ui_drag_is_optional_buttons_below_perform_the_sa_d975e2">Drag is optional; buttons below perform the same committed operation.</string>
+    <string name="ui_drag_is_optional_buttons_below_perform_the_sa_d975e2">Prefer not to drag? The buttons below do the same.</string>
     <string name="ui_workspace_87bb59">Workspace</string>
     <string name="ui_reorder_tiles_61a380">Reorder tiles</string>
     <string name="ui_resize_tile_d42cf5">Resize tile</string>
@@ -369,7 +366,7 @@ lumina-host-agent share pair</string>
     <string name="ui_optional_ceiling_for_slower_connections__3d618d">Optional ceiling for slower connections. Applies to your next connection.</string>
     <string name="ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c">Soften a resized picture. Turn off for pixel-sharp text.</string>
     <string name="ui_computer_sound_973abb">Computer sound</string>
-    <string name="ui_play_the_other_computer_s_sound_on_this__b2eedd">Play the other computer's sound on this device. When you share this computer, its sound goes too.</string>
+    <string name="ui_play_the_other_computer_s_sound_on_this__b2eedd">Play the other computer’s sound on this device. When you share this computer, its sound goes too.</string>
     <string name="ui_try_each_encoder_on_this_connection_eca022">Try each encoder on this connection.</string>
     <string name="ui_compare_modes_195e36">Compare modes</string>
     <string name="ui_auto_follows_the_connection_5c8af6">Auto follows the connection.</string>
@@ -473,7 +470,7 @@ lumina-host-agent share pair</string>
     <string name="ui_loading_recording_3d4d87">Loading recording…</string>
     <string name="ui_recordings_38adb0">Recordings</string>
     <string name="ui_connection_server_d15504">Connection server</string>
-    <string name="ui_start_sharing_then_copy_a_private_invitation_for_86bb10">Start sharing, then copy a private invitation for the other device. </string>
+    <string name="ui_start_sharing_then_copy_a_private_invitation_for_86bb10">Start sharing, then copy a private invitation for the other device.</string>
     <string name="ui_the_connection_server_helps_your_devices_find_ea_16a730">The connection server helps your devices find each other. It can’t see your screen; only people you invite get in.</string>
     <string name="ui_create_a_pin_20c3e3">Create a PIN</string>
     <string name="ui_pin_3adadd">PIN</string>
@@ -506,7 +503,7 @@ lumina-host-agent share pair</string>
     <string name="ui_window_actions_fe0e3a">Window actions</string>
     <string name="ui_previous_window_in_this_workspace_95f59f">Previous window in this workspace</string>
     <string name="ui_next_window_in_this_workspace_ba7330">Next window in this workspace</string>
-    <string name="ui_workspace_layout_tap_a_window_to_focus_in_arrange__c06100">Workspace layout. Tap a window to focus. In arrange mode, hold a tile and release on a measured target to commit; release outside to cancel.</string>
+    <string name="ui_workspace_layout_tap_a_window_to_focus_in_arrange__c06100">Workspace layout. Tap a window to focus it. While arranging, hold a window and let go where it should go; let go outside to cancel.</string>
     <string name="ui_move_focused_window_hold_and_drag_to_a_workspace_o_2d80b8">Move focused window. Hold and drag to a workspace, or choose Move from the menu.</string>
     <string name="ui_done_arranging_a1016e">Done arranging</string>
     <string name="ui_focus_previous_window_0c907d">Focus previous window</string>

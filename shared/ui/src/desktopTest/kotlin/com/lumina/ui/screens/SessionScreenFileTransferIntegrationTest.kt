@@ -98,7 +98,7 @@ import com.lumina.ui.res.ui_remove_from_history_5c3f6c
 import com.lumina.ui.res.ui_send_file_b6c178
 import com.lumina.ui.res.ui_send_image_b6efd3
 import com.lumina.ui.res.ui_view_69bd4e
-import com.lumina.ui.res.ux_more
+import com.lumina.ui.res.common_more
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
@@ -161,7 +161,7 @@ class SessionScreenFileTransferIntegrationTest {
                         ),
                     )
                 }
-                fixture.tap(fixture.buttonText(l10n(Res.string.ux_more)))
+                fixture.tap(fixture.buttonText(l10n(Res.string.common_more)))
                 if (supported) {
                     assertTrue(fixture.buttonsText(l10n(Res.string.common_transfer_session)).isNotEmpty())
                     fixture.tap(fixture.buttonText(l10n(Res.string.common_switch_sides)))
@@ -191,7 +191,7 @@ class SessionScreenFileTransferIntegrationTest {
                     )
                 }
                 fixture.tap(
-                    if (native) fixture.buttonNamed(l10n(Res.string.ux_more)) else fixture.buttonText(l10n(Res.string.ux_more)),
+                    if (native) fixture.buttonNamed(l10n(Res.string.common_more)) else fixture.buttonText(l10n(Res.string.common_more)),
                 )
                 if (native) fixture.tap(fixture.buttonText(l10n(Res.string.ui_view_69bd4e)))
                 fixture.tap(fixture.buttonText(l10n(Res.string.common_switch_display)))
@@ -218,7 +218,7 @@ class SessionScreenFileTransferIntegrationTest {
                 // The real current-owner observer registers an independently validated local receipt.
                 // Native EOF authority has separate live/Rust gates; this test exercises actual route retirement.
                 fixture.await { fixture.history.entries.value.singleOrNull()?.token == fixture.authorizedToken }
-                fixture.tap(fixture.buttonNamed(l10n(Res.string.ux_more)))
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.common_more)))
                 fixture.tap(fixture.buttonText(l10n(Res.string.common_disconnect)))
                 fixture.await { fixture.vm.container.stateFlow.value.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
                 fixture.awaitNoTransientLayers()
@@ -727,7 +727,7 @@ class SessionScreenFileTransferIntegrationTest {
         }
         fun openFileMenu() {
             awaitNoTransientLayers()
-            tap(buttonNamed(l10n(Res.string.ux_more)))
+            tap(buttonNamed(l10n(Res.string.common_more)))
             tap(buttonText(l10n(Res.string.ui_capture_share_3da814)))
             await { buttonsText("Send file…").size == 1 && buttonsText("Browse remote files").size == 1 }
         }

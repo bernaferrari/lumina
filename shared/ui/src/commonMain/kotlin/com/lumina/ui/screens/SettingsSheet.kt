@@ -66,7 +66,7 @@ fun SettingsScreen(
     onOpenSavedComputers: (() -> Unit)? = null,
     viewModel: HomeViewModel,
 ) {
-    val l10nBack = stringResource(Res.string.screens_back)
+    val l10nBack = stringResource(Res.string.back)
     val l10nBackToSettings = stringResource(Res.string.screens_back_to_settings)
     val page = SettingsPage.fromRoute(section)
 

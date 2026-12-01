@@ -95,7 +95,7 @@ fun LuminaInvitationSheet(
                         modifier = Modifier.heightIn(min = 48.dp),
                         shape = LuminaCorners.Pane,
                     ) {
-                        Text(stringResource(Res.string.settings_done))
+                        Text(stringResource(Res.string.done))
                     }
                 }
             }
@@ -151,7 +151,7 @@ fun LuminaInvitationSheet(
 private fun InviteTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Column(
         Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .semantics { this.selected = selected }
             .clickable(role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,

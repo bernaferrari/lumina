@@ -2,6 +2,7 @@
 
 package com.lumina.ui.components.session
 
+import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.Image
@@ -331,9 +332,9 @@ private fun Controls(
 @Composable
 fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val count = recordings.size
-    com.lumina.ui.components.OmarchyTextButton(onClick = onOpen, modifier = modifier.heightIn(min = 44.dp)) {
-        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Medium))
-        Spacer(Modifier.width(8.dp))
+    com.lumina.ui.components.OmarchyTextButton(onClick = onOpen, modifier = modifier.heightIn(min = 48.dp)) {
+        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Small))
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
         Text(
             text = pluralStringResource(Res.plurals.sui_recordings_count, count, count),
             style = MaterialTheme.typography.labelLarge,
