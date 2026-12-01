@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -31,6 +32,12 @@ import com.lumina.ui.components.settings.SettingsSecurityPage
 import com.lumina.ui.components.settings.SettingsStreamingPage
 import com.lumina.ui.components.settings.SettingsTrustedDevicesPage
 import com.lumina.ui.res.Res
+import com.lumina.domain.model.TransportPreference
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.ui.res.lumina_theme
+import com.lumina.ui.res.aui_transport_auto_summary
+import com.lumina.ui.res.aui_transport_moq_summary
+import com.lumina.ui.res.ux_advanced_transport
 import com.lumina.ui.res.aui_picture_quality_summary
 import com.lumina.ui.res.settings_resolution_cap
 import com.lumina.ui.res.ui_optional_ceiling_for_slower_connections__3d618d
@@ -42,6 +49,7 @@ import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.viewmodel.HomeSettingsState
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -77,6 +85,73 @@ class SettingsPagesLayoutTest {
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
             assertTrue(l10n(Res.string.ui_optional_ceiling_for_slower_connections__3d618d) in expandedTexts)
             assertTrue(l10n(Res.string.ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c) in texts)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun savedExperimentalTransportExplainsTheEffectiveChoice() {
+        for (developerMode in listOf(false, true)) {
+            val scene = ImageComposeScene(390, 1400, Density(1f)) {
+                LuminaTheme {
+                    Column {
+                        settingsPage(SettingsPage.Network, HomeSettingsState(developerMode = developerMode, transportPreference = TransportPreference.MOQ))
+                    }
+                }
+            }
+            try {
+                scene.render().close()
+                val disclosure = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
+                    it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == l10n(Res.string.ux_advanced_transport) } &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
+                disclosure.config[SemanticsActions.OnClick].action!!.invoke()
+                Snapshot.sendApplyNotifications()
+                scene.render().close()
+                val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                    .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+                assertTrue(l10n(if (developerMode) Res.string.aui_transport_moq_summary else Res.string.aui_transport_auto_summary) in texts)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test fun appearanceOpensTheGalleryOnDemandAndSavesThePaletteAndModeTogether() {
+        val config = mutableStateOf(LuminaConfig())
+        var writes = 0
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme {
+                Column {
+                    SettingsAppPage(
+                        settings = HomeSettingsState(accent = config.value.app.accent, theme = config.value.app.theme),
+                        updateSetting = { change -> config.value = change(config.value); writes++ },
+                    )
+                }
+            }
+        }
+        fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        fun SemanticsNode.hasText(label: String) = this.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+        fun draw() {
+            Snapshot.sendApplyNotifications()
+            scene.render().close()
+        }
+        fun click(label: String) {
+            nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null && descendants(it).any { node -> node.hasText(label) } }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            draw()
+        }
+        try {
+            draw()
+            assertFalse(nodes().any { it.hasText("Tokyo Night") })
+            click(l10n(Res.string.lumina_theme))
+            assertTrue(nodes().any { it.hasText("Gruvbox") })
+            click("Tokyo Night")
+            assertEquals(1, writes)
+            assertEquals("omarchy:tokyo-night", config.value.app.accent)
+            assertEquals("dark", config.value.app.theme)
+            assertFalse(nodes().any { it.hasText("Gruvbox") })
+            assertTrue(nodes().any { it.hasText("Tokyo Night") })
         } finally {
             scene.close()
         }

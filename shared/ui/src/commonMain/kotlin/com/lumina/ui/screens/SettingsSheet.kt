@@ -1,7 +1,9 @@
 package com.lumina.ui.screens
 
 import com.lumina.ui.theme.LuminaIconSize
-import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -179,11 +181,12 @@ internal fun SettingsBody(
         Text(stringResource(Res.string.ui_lumina_ids_on_this_server_will_stop_working_n_dffa95))
     }
 
-    val pageScrollState = remember(page) { ScrollState(0) }
+    val pageScrollState = key(page) { rememberScrollState() }
 
     Column(
         modifier =
         modifier
+            .imePadding()
             .verticalScroll(pageScrollState)
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 40.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(8.dp),

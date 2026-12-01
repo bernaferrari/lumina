@@ -33,6 +33,7 @@ import com.lumina.ui.components.LuminaLoadingIndicator
 import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaRenameHostDialog
 import com.lumina.ui.components.home.ComputerDetailsPane
+import com.lumina.domain.model.availableIn
 import com.lumina.ui.components.home.ComputerSearchDialog
 import com.lumina.ui.components.home.ComputerSearchEntry
 import com.lumina.ui.components.home.FloatingAddComputerButton
@@ -450,6 +451,7 @@ fun HomeScreen(
                                 reachability = hostReachability,
                                 transportOverrides = state.transportOverrides,
                                 defaultTransport = state.settings.transportPreference,
+                                developerMode = state.settings.developerMode,
                                 onAdd = { openAddComputer() },
                                 // iOS 26 keeps Add in the system toolbar; Android phones float it.
                                 addPlacement = when {
@@ -566,7 +568,7 @@ fun HomeScreen(
                                     recent = computers.filter { it.id in state.settings.lastConnectedAt }
                                         .sortedByDescending { state.settings.lastConnectedAt[it.id] }
                                         .take(4),
-                                    transport = state.transportOverrides[selected.id] ?: state.settings.transportPreference,
+                                    transport = (state.transportOverrides[selected.id] ?: state.settings.transportPreference).availableIn(state.settings.developerMode),
                                     onConnect = { connectFromHome(selected) },
                                     onOpenCompanion = if (selected.capabilities.transport ==
                                         com.lumina.domain.model.TransportType.GLIFF

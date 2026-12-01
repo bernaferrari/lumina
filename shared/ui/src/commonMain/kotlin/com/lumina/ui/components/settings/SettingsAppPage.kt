@@ -2,7 +2,7 @@ package com.lumina.ui.components.settings
 
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,14 +18,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.lumina.ui.components.LuminaConnectionDialog
+import com.lumina.ui.theme.isAutomaticAppearance
+import com.lumina.ui.theme.omarchyWebsiteTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.LuminaConfig
@@ -53,21 +58,39 @@ internal fun SettingsAppPage(
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
     showHostNotificationToggle: Boolean = supportsHostNotificationSetting,
 ) {
-    OmarchyThemePicker(
-        selectedAccent = settings.accent,
-        onAccentSelected = { accent ->
-            updateSetting { it.copy(app = it.app.copy(accent = accent)) }
-        },
-        onModeSelected = { theme ->
-            updateSetting { it.copy(app = it.app.copy(theme = theme)) }
-        },
-        selectedMode = settings.theme,
+    var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    val themeName = omarchyWebsiteTheme(settings.accent)?.name ?: stringResource(
+        if (isAutomaticAppearance(settings.accent, settings.theme)) Res.string.aui_transport_label_auto else Res.string.settings_custom_appearance,
     )
+    SettingsActionRow(
+        title = stringResource(Res.string.lumina_theme),
+        description = themeName,
+        onClick = { choosingTheme = true },
+    )
+    if (choosingTheme) {
+        LuminaConnectionDialog(
+            title = stringResource(Res.string.screens_omarchy_themes),
+            onDismiss = { choosingTheme = false },
+            maxPanelWidth = 680.dp,
+        ) {
+            OmarchyThemePicker(
+                selectedAccent = settings.accent,
+                selectedMode = settings.theme,
+                onSelected = { accent, mode ->
+                    updateSetting { it.copy(app = it.app.copy(accent = accent, theme = mode)) }
+                    choosingTheme = false
+                },
+            )
+        }
+    }
     ThemePicker(
         selected = settings.theme,
         selectedAccent = settings.accent,
-        onSelected = { theme ->
-            updateSetting { it.copy(app = it.app.copy(theme = theme)) }
+        onSelected = { mode ->
+            updateSetting {
+                val accent = if (it.app.accent.startsWith("omarchy:")) "omarchy" else it.app.accent
+                it.copy(app = it.app.copy(theme = mode, accent = accent))
+            }
         },
         onAccentSelected = { accent ->
             updateSetting { it.copy(app = it.app.copy(accent = accent)) }
@@ -165,12 +188,6 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
     val l10nAuto = stringResource(Res.string.settings_auto)
     val l10nCustomAppearance = stringResource(Res.string.settings_custom_appearance)
     val l10nChooseADisplayMode = stringResource(Res.string.settings_choose_a_display_mode_and_accent)
-    fun selectMode(mode: String) {
-        // A named website palette owns its light/dark mode. Returning to an
-        // explicit mode makes that choice clear and restores the base Omarchy accent.
-        if (selectedAccent.startsWith("omarchy:")) onAccentSelected("omarchy")
-        onSelected(mode)
-    }
     val modes =
         listOf(
             Triple("light", l10nLight, com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
@@ -193,7 +210,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
             options = modes.map { (value, label, _) -> value to label },
             // A named Omarchy theme owns its mode, so no mode is selected while one is active.
             selected = if (selectedAccent.startsWith("omarchy:")) "theme" else selected,
-            onSelected = ::selectMode,
+            onSelected = onSelected,
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsRowText(stringResource(Res.string.ui_accent_233064), null)
@@ -238,13 +255,10 @@ private fun accentLabel(accent: String): StringResource? = when (accent) {
 
 @Composable
 private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
-    val l10nSelected = stringResource(Res.string.settings_selected)
-    val l10nNotSelected = stringResource(Res.string.settings_not_selected)
     val displayColor = seedColor ?: dynamicColor
     Column(
         modifier = Modifier.widthIn(min = 64.dp).clip(LuminaCorners.Pane)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .semantics { stateDescription = if (isSelected) l10nSelected else l10nNotSelected }
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),

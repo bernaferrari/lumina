@@ -131,6 +131,16 @@ fun ConnectionFormField(
     }
 }
 
+/** A tap that explicitly opens text entry should put the caret and keyboard in the field. */
+@Composable
+internal fun FocusForTextEntry(focus: FocusRequester) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(focus) {
+        withFrameNanos { }
+        if (focus.requestFocus()) keyboard?.show()
+    }
+}
+
 /** A search box: magnifier, a clear button once there's a query, and no visible label. */
 @Composable
 fun LuminaSearchField(
@@ -144,8 +154,10 @@ fun LuminaSearchField(
     onSubmit: (() -> Unit)? = null,
     colors: TextFieldColors = omarchyTextFieldColors(),
     autoFocus: Boolean = false,
+    openKeyboard: Boolean = false,
 ) {
     val focus = focusRequester ?: remember { FocusRequester() }
+    if (openKeyboard) FocusForTextEntry(focus)
     // Text set from outside (a seeded or cleared search) puts the cursor at its end,
     // so the next key extends the query instead of landing in front of it.
     var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
@@ -175,7 +187,7 @@ fun LuminaSearchField(
         showLabel = false,
         fieldModifier = fieldModifier,
         colors = colors,
-        autoFocus = autoFocus,
+        autoFocus = autoFocus && !openKeyboard,
     )
 }
 

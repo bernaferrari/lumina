@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.components.ConnectionFormField
+import com.lumina.ui.components.FocusForTextEntry
 import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.LuminaChoiceDivider
 import com.lumina.ui.components.LuminaChoiceGroup
@@ -473,9 +474,14 @@ private fun AddressOrInvitation(
     supportHint: String? = null,
 ) {
     val focus = remember { FocusRequester() }
-    val inputMode = LocalInputModeManager.current
-    LaunchedEffect(Unit) {
-        if (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard) focus.requestFocus()
+    val startTyping = remember { value.isBlank() && !busy }
+    if (startTyping) {
+        FocusForTextEntry(focus)
+    } else {
+        val inputMode = LocalInputModeManager.current
+        LaunchedEffect(Unit) {
+            if (!busy && (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard)) focus.requestFocus()
+        }
     }
     prefillNote?.let { note ->
         Text(

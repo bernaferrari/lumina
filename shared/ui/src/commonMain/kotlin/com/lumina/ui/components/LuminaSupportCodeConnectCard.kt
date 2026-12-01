@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,8 +61,12 @@ fun LuminaSupportCodeConnectCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val focus = remember { FocusRequester() }
+            val startTyping = remember { embedded && initialCode.isEmpty() && !busy }
+            if (startTyping) FocusForTextEntry(focus)
             ConnectionFormField(
-                autoFocus = true,
+                focusRequester = focus,
+                autoFocus = !embedded,
                 value = code,
                 onValueChange = {
                     if (!busy) {

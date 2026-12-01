@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ButtonDefaults
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.LuminaCorners
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -45,7 +44,7 @@ import com.lumina.domain.model.DiscoverySighting
 import com.lumina.domain.model.HostOnlineStatus
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportPreference
-import com.lumina.domain.model.userLabel
+import com.lumina.domain.model.availableIn
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
@@ -204,6 +203,7 @@ internal fun OmarchyHome(
     onSetTransport: ((RemoteHost, TransportPreference) -> Unit)? = null,
     transportOverrides: Map<String, TransportPreference> = emptyMap(),
     defaultTransport: TransportPreference = TransportPreference.AUTO,
+    developerMode: Boolean = false,
     desktopLayout: Boolean = false,
     /** Opens Add computer on its ID-or-address page: the AnyDesk path, one click from first run. */
     onEnterId: (() -> Unit)? = null,
@@ -243,9 +243,7 @@ internal fun OmarchyHome(
             if (isEmpty) {
                 // While the first scan runs, say so: "No computers yet" would be wrong a second later.
                 item(key = "empty") {
-                    androidx.compose.animation.Crossfade(discovering, label = "empty-home") { looking ->
-                        if (looking) LookingHome(onAdd) else EmptyHome(onAdd = onAdd, onEnterId = onEnterId)
-                    }
+                    EmptyHome(discovering, onAdd, onEnterId)
                 }
                 return@LazyColumn
             }
@@ -297,7 +295,8 @@ internal fun OmarchyHome(
                             com.lumina.domain.model.TransportType.GLIFF
                     }
                         ?.let { open -> { open(host) } },
-                    transport = transportOverrides[host.id] ?: defaultTransport,
+                    transport = (transportOverrides[host.id] ?: defaultTransport).availableIn(developerMode),
+                    developerMode = developerMode,
                     onSetTransport = onSetTransport
                         ?.takeUnless {
                             isVncHostId(host.id) ||
@@ -326,6 +325,7 @@ private fun LuminaHostRow(
     onRemove: () -> Unit,
     onOpenCompanion: (() -> Unit)?,
     transport: TransportPreference,
+    developerMode: Boolean,
     onSetTransport: ((TransportPreference) -> Unit)?,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
@@ -373,10 +373,10 @@ private fun LuminaHostRow(
                 ComputerMenuItem(
                     stringResource(Res.string.ui_connection_6512ee),
                     OmarchyHomeIcons.Route,
-                    trailing = transport.userLabel(),
+                    trailing = stringResource(transport.settingsLabel),
                 ) { choosingRoute = !choosingRoute }
                 if (choosingRoute) {
-                    HostTransportMenuItems(selected = transport) { preference ->
+                    HostTransportMenuItems(selected = transport, developerMode = developerMode) { preference ->
                         dismiss()
                         onSetTransport(preference)
                     }
@@ -447,55 +447,9 @@ internal fun AddComputerButton(onAdd: () -> Unit, label: String, modifier: Modif
     }
 }
 
-/** The first moments: Lumina is looking on this network, and computers appear as they answer. */
+/** Discovery changes the heading while both ways to add a computer stay within reach. */
 @Composable
-private fun LookingHome(onAdd: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 40.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Three squares lighting in turn, the pixel language of the wordmark.
-        val phase by androidx.compose.animation.core.rememberInfiniteTransition(label = "looking").animateFloat(
-            initialValue = 0f,
-            targetValue = 2.999f,
-            androidx.compose.animation.core.infiniteRepeatable(
-                androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing),
-            ),
-            label = "looking-phase",
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(3) { index ->
-                val lit = phase.toInt() == index
-                Box(Modifier.size(12.dp).background(if (lit) colors.primary else colors.primary.copy(alpha = 0.25f)))
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-        Text(
-            stringResource(Res.string.nearby_searching_title),
-            style = MaterialTheme.typography.headlineMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(Res.string.ui_on_this_network_and_your_tailnet_they_show_up_d3ded9),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(20.dp))
-        OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(
-                stringResource(Res.string.ui_add_one_by_address_or_id_df7951),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-    }
-}
-
-/** First run: one clear action. Add computer covers nearby, an address, and setting one up. */
-@Composable
-private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
+private fun EmptyHome(discovering: Boolean, onAdd: () -> Unit, onEnterId: (() -> Unit)?) {
     Column(
         Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 40.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -511,7 +465,7 @@ private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
         }
         Spacer(Modifier.height(24.dp))
         Text(
-            stringResource(Res.string.ux_home_empty_title),
+            stringResource(if (discovering) Res.string.nearby_searching_title else Res.string.ux_home_empty_title),
             style = MaterialTheme.typography.headlineMedium,
             textAlign = TextAlign.Center,
         )

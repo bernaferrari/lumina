@@ -153,14 +153,15 @@ export class StreamCanvas {
   zoomAt(clientX, clientY, factor, dx = 0, dy = 0) {
     if (!Number.isFinite(factor) || factor <= 0) return;
     const rect = this.canvas.getBoundingClientRect();
+    if (!this.frameWidth || !this.frameHeight || !rect.width || !rect.height) return;
     const previous = this.zoom;
     this.zoom = Math.min(4, Math.max(1, this.zoom * factor));
     if (this.zoom !== previous) this.canvas.classList?.toggle("zoomed", this.zoom > 1);
     const ratio = this.zoom / previous;
     const x = clientX - rect.left - rect.width / 2;
     const y = clientY - rect.top - rect.height / 2;
-    this.panX = x - (x - this.panX) * ratio + dx;
-    this.panY = y - (y - this.panY) * ratio + dy;
+    this.panX = x - (x - dx - this.panX) * ratio;
+    this.panY = y - (y - dy - this.panY) * ratio;
     this.layout(rect.width, rect.height);
     this.redraw();
   }

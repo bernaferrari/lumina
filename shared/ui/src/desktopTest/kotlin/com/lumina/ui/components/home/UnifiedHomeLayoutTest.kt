@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -20,6 +21,7 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_setup_step1_title
 import com.lumina.ui.res.home_lumina
 import com.lumina.ui.res.home_search_computers
+import com.lumina.ui.res.ui_have_a_lumina_id_type_it_in_52e6e3
 import com.lumina.ui.res.settings_title
 import com.lumina.ui.res.ux_vnc
 import com.lumina.ui.res.ux_add_computer
@@ -146,6 +148,29 @@ class UnifiedHomeLayoutTest {
             } finally {
                 scene.close()
             }
+        }
+    }
+
+    @Test fun discoveryKeepsBothFirstRunActionsAvailable() {
+        val discovering = mutableStateOf(true)
+        val actions = mutableListOf<String>()
+        val scene = scene(390, 800) {
+            OmarchyHome(
+                hosts = emptyList(), discovering = discovering.value, onConnect = {},
+                onAdd = { actions += "add" }, onEnterId = { actions += "address" },
+            )
+        }
+        try {
+            for (scanning in listOf(true, false)) {
+                discovering.value = scanning
+                Snapshot.sendApplyNotifications()
+                scene.render(System.nanoTime())
+                scene.click(l10n(Res.string.ux_add_computer))
+                scene.click(l10n(Res.string.ui_have_a_lumina_id_type_it_in_52e6e3))
+            }
+            assertEquals(listOf("add", "address", "add", "address"), actions)
+        } finally {
+            scene.close()
         }
     }
 

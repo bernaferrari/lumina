@@ -230,7 +230,7 @@ export function createViewerChrome({
 
     byId("btn-cancel-connect")?.addEventListener("click", viewerSession.disconnect);
     byId("btn-back-to-computers")?.addEventListener("click", viewerSession.disconnect);
-    els.btnDisconnect.addEventListener("click", () => {
+    els.btnDisconnect.addEventListener("click", (/** @type {PointerEvent} */ event) => {
       const leftSharedScreen = state.connectMode === "wormhole" && state.e2eeReady;
       viewerSession.disconnect();
       if (leftSharedScreen) {
@@ -238,8 +238,12 @@ export function createViewerChrome({
         view.updateConnectionActions();
         view.setStatus("You left the shared screen.", "instruction");
       }
-      els.hostInput.focus();
-      els.hostInput.select();
+      if (event.pointerType === "touch" || event.pointerType === "pen") {
+        byId(leftSharedScreen ? "connection-feedback" : "connect-heading")?.focus();
+      } else {
+        els.hostInput.focus();
+        els.hostInput.select();
+      }
     });
     els.btnReconnect.addEventListener("click", () => {
       viewerSession.stopAutoReconnect();
@@ -279,13 +283,21 @@ export function createViewerChrome({
       byId("watch-options")?.hidePopover();
       view.toggleFullscreen();
     });
-    byId("watch-options")?.addEventListener("toggle", () => {
+    byId("watch-help")?.addEventListener("click", () => {
+      byId("watch-options")?.hidePopover();
+      byId("watch-options-toggle")?.focus();
+      view.openHelp();
+    });
+    byId("watch-options")?.addEventListener("beforetoggle", () => {
       updateZoom();
       const fullscreen = byId("watch-fullscreen");
       if (fullscreen) fullscreen.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
     });
 
-    els.btnHelp?.addEventListener("click", view.openHelp);
+    if (els.btnHelp) {
+      els.btnHelp.addEventListener("click", view.openHelp);
+      els.btnHelp.disabled = false;
+    }
     els.helpClose?.addEventListener("click", view.closeHelp);
     // Native <dialog>: clicking the backdrop (the dialog element itself, not its
     // form) closes the help overlay.

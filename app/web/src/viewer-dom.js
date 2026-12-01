@@ -285,6 +285,18 @@ export function createViewerView({ els, doc = document, win = window }) {
 
   function openHelp() {
     if (!els.helpDialog) return;
+    const app = byId("app");
+    const viewing = !!app?.classList.contains("session-open");
+    const sharing = !viewing && els.hostCard?.hidden === false;
+    const watching = !!app?.classList.contains("watching-screen");
+    const title = byId("help-title");
+    if (title) title.textContent = viewing ? "Viewing controls" : sharing ? "Sharing help" : "Connection help";
+    byId("help-connect")?.toggleAttribute("hidden", viewing || sharing);
+    byId("help-share")?.toggleAttribute("hidden", !sharing);
+    byId("help-view")?.toggleAttribute("hidden", !viewing);
+    byId("help-watch")?.toggleAttribute("hidden", !watching);
+    const keys = /** @type {HTMLDetailsElement | null} */ (byId("help-keys"));
+    if (keys) keys.open = viewing && !!win.matchMedia?.("(pointer: fine)").matches;
     if (typeof els.helpDialog.showModal === "function") els.helpDialog.showModal();
     else els.helpDialog.setAttribute("open", "");
   }

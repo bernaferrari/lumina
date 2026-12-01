@@ -144,6 +144,20 @@ test("watching allows local pan and pinch without sending mouse input", () => {
   assert.deepEqual(f.events, [["zoom", 20, 15, 1, 10, 5], ["zoom", 40, 15, 2, 10, 0]]);
 });
 
+test("a finger left on a shared screen can pan immediately after a pinch", () => {
+  const { touch, events } = touchFixture({ viewOnly: () => true });
+  touch.down(1, 40, 50); touch.down(2, 80, 50);
+  touch.move(2, 120, 50); touch.up(2);
+  touch.cancelPointer(2);
+  touch.move(1, 52, 45);
+  assert.deepEqual(events.at(-1), ["zoom", 52, 45, 1, 12, -5]);
+  touch.cancelPointer(1);
+  const count = events.length;
+  touch.move(1, 60, 40);
+  assert.equal(events.length, count);
+  assert.ok(events.every(([action]) => action === "zoom"));
+});
+
 test("numpad digits, operators, Enter and Insert all have host codes", () => {
   for (let digit = 0; digit <= 9; digit++) assert.equal(hostKeyCode({ code: `Numpad${digit}` }), 96 + digit);
   for (const [code, expected] of Object.entries({ NumpadEnter: 13, NumpadAdd: 107, NumpadSubtract: 109, NumpadMultiply: 106, NumpadDivide: 111, NumpadDecimal: 110, Insert: 45 })) {
@@ -159,6 +173,25 @@ test("zoomed viewport drawing and input use the same transform and Fit restores 
   assert.deepEqual(stream.mapEvent(50, 100), { x: 50, y: 50 });
   stream.resetViewport();
   assert.deepEqual(stream.mapEvent(50, 100), { x: 25, y: 50 });
+});
+
+test("a pinch before the first video frame cannot corrupt the next viewport", () => {
+  const rect = { left: 0, top: 0, width: 200, height: 200 };
+  const stream = new StreamCanvas({ getContext: () => ({}), getBoundingClientRect: () => rect });
+  stream.zoomAt(100, 100, 2);
+  assert.deepEqual([stream.zoom, stream.panX, stream.panY], [1, 0, 0]);
+  stream.frameWidth = stream.frameHeight = 200;
+  assert.deepEqual(stream.mapEvent(100, 100), { x: 100, y: 100 });
+});
+
+test("the same remote pixel stays between moving fingertips during a pinch", () => {
+  const rect = { left: 12, top: 24, width: 200, height: 200 };
+  const canvas = { getContext: () => ({}), getBoundingClientRect: () => rect };
+  const stream = new StreamCanvas(canvas);
+  stream.frameWidth = stream.frameHeight = 200;
+  const original = stream.mapEvent(102, 134);
+  stream.zoomAt(122, 144, 2, 20, 10);
+  assert.deepEqual(stream.mapEvent(122, 144), original);
 });
 
 test("failed screen-share startup returns an actionable error on the visible connection form", async () => {

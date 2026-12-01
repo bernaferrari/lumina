@@ -1,6 +1,7 @@
 package com.lumina.ui.components.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.input.KeyboardType
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
@@ -31,6 +32,7 @@ internal fun ConnectionServerSettings(
         label = stringResource(Res.string.ui_connection_server_d15504),
         description = l10nLuminaIdsUseThis,
         value = address,
+        keyboardType = KeyboardType.Uri,
         onValueChange = onAddressChanged,
         placeholder = localizedSettingsRelayPlaceholder,
         error = when {

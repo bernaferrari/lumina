@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -72,7 +73,7 @@ internal fun LuminaPaletteFrame(
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
         val keyboardHints = !prefersOnScreenKeyboard || LocalInputModeManager.current.inputMode == InputMode.Keyboard
         var searchFocused by remember { mutableStateOf(false) }
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
             val showHints = keyboardHints && maxHeight >= 500.dp
             val topInset = if (maxHeight < 500.dp || maxWidth < 600.dp) 12.dp else 72.dp

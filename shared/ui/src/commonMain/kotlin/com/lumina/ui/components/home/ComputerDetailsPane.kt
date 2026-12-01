@@ -32,7 +32,6 @@ import com.lumina.domain.model.DiscoverySighting
 import com.lumina.domain.model.HostOnlineStatus
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.TransportPreference
-import com.lumina.domain.model.userLabel
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.res.*
@@ -121,7 +120,7 @@ internal fun ComputerDetailsPane(
             val address = host.address?.let { "$it:${host.port}" }
             if (address != null) Fact(stringResource(Res.string.home_details_address), address)
             Fact(stringResource(Res.string.home_details_reached), homeConnectionPathLabel(host, available))
-            Fact(stringResource(Res.string.ui_connection_6512ee), transport.userLabel())
+            Fact(stringResource(Res.string.ui_connection_6512ee), stringResource(transport.settingsLabel))
             pairedSecurityCode(host.id)?.let { Fact(stringResource(Res.string.home_details_security_code), it, mono = true) }
             Fact(
                 stringResource(Res.string.home_details_last_connected),

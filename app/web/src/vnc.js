@@ -235,11 +235,12 @@ els.connectForm.addEventListener("submit", async (event) => {
   });
 });
 
-els.btnDisconnect.addEventListener("click", () => {
+els.btnDisconnect.addEventListener("click", event => {
   const wasConnected = !els.vncContainer.hidden;
   disconnect();
   setStatus(wasConnected ? "Left the VNC session." : "Connection canceled.");
-  els.hostInput.focus();
+  if (event.pointerType === "touch" || event.pointerType === "pen") els.statusLabel.focus();
+  else els.hostInput.focus();
 });
 
 if (typeof window !== "undefined") {

@@ -556,17 +556,17 @@ class MarketingShotsTest {
     @Test fun themes() {
         shot("theme-picker-elsewhere", 1100, 600) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
-                OmarchyThemePicker("omarchy", {}, {}, selectedMode = "system", localTheme = null)
+                OmarchyThemePicker("omarchy", { _, _ -> }, selectedMode = "system", localTheme = null)
             }
         }
         shot("theme-picker-phone", 412, 1000) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
-                OmarchyThemePicker("omarchy:tokyo-night", {}, {}, selectedMode = "dark", localTheme = null)
+                OmarchyThemePicker("omarchy:tokyo-night", { _, _ -> }, selectedMode = "dark", localTheme = null)
             }
         }
         shot("theme-picker", 1100, 1400) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp)) {
-                OmarchyThemePicker("omarchy", {}, {}, selectedMode = "system", localTheme = omarchyWebsiteTheme("omarchy:tokyo-night"))
+                OmarchyThemePicker("omarchy", { _, _ -> }, selectedMode = "system", localTheme = omarchyWebsiteTheme("omarchy:tokyo-night"))
             }
         }
     }

@@ -11,7 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.TransportPreference
-import com.lumina.domain.model.userLabel
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,11 +24,12 @@ class HostTransportMenuItemsTest {
     @Test
     fun exactlyOnePersistedPreferenceIsSelectedAndChangingItMovesTheCheck() {
         val selected = mutableStateOf(TransportPreference.WEBRTC)
+        val developerMode = mutableStateOf(true)
         var requested: TransportPreference? = null
         val scene = ImageComposeScene(480, 400, Density(1f)) {
             LuminaTheme {
                 Column {
-                    HostTransportMenuItems(selected.value) { requested = it }
+                    HostTransportMenuItems(selected.value, developerMode.value) { requested = it }
                 }
             }
         }
@@ -45,7 +46,7 @@ class HostTransportMenuItemsTest {
                 val text = descendants(checked.single()).flatMap {
                     it.config.getOrNull(SemanticsProperties.Text).orEmpty()
                 }.map { it.text }
-                assertEquals(listOf(expected.userLabel()), text)
+                assertEquals(listOf(l10n(expected.settingsLabel)), text)
             }
             render()
             assertEquals(TransportPreference.entries.size, options().size)
@@ -58,6 +59,11 @@ class HostTransportMenuItemsTest {
             assertSelection(TransportPreference.WEBRTC)
             selected.value = requested!!
             render()
+            assertSelection(TransportPreference.AUTO)
+            selected.value = TransportPreference.MOQ
+            developerMode.value = false
+            render()
+            assertEquals(3, options().size)
             assertSelection(TransportPreference.AUTO)
         } finally {
             scene.close()

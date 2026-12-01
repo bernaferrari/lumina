@@ -98,11 +98,12 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
       }
       return;
     }
-    if (points.size !== 1 || multi || suppressTap || held || !origin) return;
+    if (points.size !== 1) return;
     if (viewOnly()) {
       zoom(x, y, 1, x - before.x, y - before.y);
       return;
     }
+    if (multi || suppressTap || held || !origin) return;
     moved ||= distance(origin, { x, y }) > 8;
     if (!moved && !drag) return;
     stopTimer();
@@ -138,6 +139,8 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
   }
   return {
     down, move, up, cancel,
+    /** Implicit capture loss after pointerup belongs to a finger already lifted. @param {number} id */
+    cancelPointer(id) { if (points.has(id)) cancel(); },
     /** @param {string} value */
     setMode(value) { cancel(); mode = value === "trackpad" ? "trackpad" : "direct"; },
     /** @param {boolean} value */

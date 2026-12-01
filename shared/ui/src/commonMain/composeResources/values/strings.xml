@@ -296,9 +296,7 @@ lumina-host-agent share pair</string>
     <string name="ui_making_an_invitation_adaa33">Making an invitation…</string>
     <string name="ui_encrypted_by_default_e19c61">Encrypted by default</string>
     <string name="ui_connection_servers_can_route_a_session_but_th_1fbde8">Connection servers can route a session, but they can’t read it.</string>
-    <string name="ui_on_this_network_and_your_tailnet_they_show_up_d3ded9">On this network and your tailnet. They show up here as they answer.</string>
-    <string name="ui_add_one_by_address_or_id_df7951">Add one by address or ID</string>
-    <string name="ui_have_a_lumina_id_type_it_in_52e6e3">Have a Lumina ID? Type it in</string>
+    <string name="ui_have_a_lumina_id_type_it_in_52e6e3">Enter an address or invitation link</string>
     <string name="ui_shown_under_the_id_f36f75">Shown under the ID</string>
     <string name="ui_e_g_picking_this_up_on_the_laptop_806bc9">e.g. Picking this up on the laptop</string>
     <string name="ui_keyboard_and_desktop_controls_remain_availabl_6968f5">Keyboard and desktop controls remain available.</string>
@@ -417,7 +415,7 @@ lumina-host-agent share pair</string>
     <string name="ui_reconnect_automatically_after_a_brief_ne_112a8b">Reconnect automatically after a brief network interruption.</string>
     <string name="settings_overview_summary">Make Lumina work the way you do.</string>
     <string name="settings_streaming_summary">Picture quality and smooth playback.</string>
-    <string name="settings_network_summary">Nearby computers, remote access, and reconnecting.</string>
+    <string name="settings_network_summary">Connection server, support codes, and Tailscale.</string>
     <string name="settings_security_summary">App lock and access rules.</string>
     <string name="settings_trusteddevices_title">Allowed computers</string>
     <string name="settings_trusteddevices_summary">Limit which computers Lumina connects to.</string>
@@ -510,7 +508,6 @@ lumina-host-agent share pair</string>
     <string name="ui_type_on_the_computer_1ebff1">Type on the computer</string>
     <string name="ui_hide_trackpad_478c72">Hide trackpad</string>
     <string name="ui_current_window_eaa1ee">Current window</string>
-    <string name="ui_go_to_b7d991">Go to…</string>
     <string name="ui_search_windows_workspaces_and_actions_3c42f3">Search windows, workspaces and actions</string>
     <string name="ui_some_downloads_didn_t_finish_8084f8">Some downloads didn’t finish</string>
     <string name="ui_try_again_to_finish_them_47bf96">Try again to finish them.</string>
@@ -551,6 +548,8 @@ lumina-host-agent share pair</string>
     <string name="inline_keyboard_hide">Hide keyboard</string>
     <string name="desktop_layout">Workspace layout</string>
     <string name="desktop_workspace_maps">Workspace maps</string>
+    <string name="lumina_theme">Lumina theme</string>
+    <string name="default_workspace_layout">Default workspace layout</string>
     <string name="desktop_workspace_layout">Workspace %1$d layout</string>
     <string name="desktop_tiling_hint">Arrange windows in tiles.</string>
     <string name="desktop_scrolling_hint">Scroll through columns of windows.</string>

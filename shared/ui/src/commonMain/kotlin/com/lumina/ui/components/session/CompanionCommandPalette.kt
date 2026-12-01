@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,7 +48,7 @@ internal data class PaletteEntry(
     /** Extra words that should match, such as the app class or a workspace number. */
     val keywords: String = "",
     val chord: List<com.lumina.engine.sunshine.SunshineInputEvent>? = null,
-    /** The host's active Omarchy theme, for a theme entry. */
+    /** The host already uses this theme or workspace layout. */
     val current: Boolean = false,
 )
 
@@ -80,6 +79,9 @@ internal data class PaletteCopy(
     val displaySize: String,
     val workspace: String,
     val workspaceNamed: String,
+    val workspaceLayout: String,
+    val defaultLayout: String,
+    val modeLabels: Map<WorkspaceMode, String>,
     val valuePair: String,
     val emptyWorkspace: String,
     val windowCounts: Map<Int, String>,
@@ -100,6 +102,9 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     val displaySize = stringResource(Res.string.sui_display_size)
     val workspace = stringResource(Res.string.session_workspace)
     val workspaceNamed = stringResource(Res.string.sui_workspace_named)
+    val workspaceLayout = stringResource(Res.string.desktop_workspace_layout)
+    val defaultLayout = stringResource(Res.string.default_workspace_layout)
+    val modeLabels = WorkspaceMode.entries.associateWith { stringResource(it.label) }
     val valuePair = stringResource(Res.string.sui_value_pair)
     val emptyWorkspace = stringResource(Res.string.session_empty)
     val keyNames = rememberHyprlandKeyNames()
@@ -107,7 +112,7 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     val defaultAgentItem = stringResource(Res.string.menu_default_agent_item)
     return remember(
         windowCounts, screenOffTitle, screenOffDetail, screenOnTitle, screenOnDetail, displaySize,
-        workspace, workspaceNamed, valuePair, emptyWorkspace, keyNames, installItem, defaultAgentItem,
+        workspace, workspaceNamed, workspaceLayout, defaultLayout, modeLabels, valuePair, emptyWorkspace, keyNames, installItem, defaultAgentItem,
     ) {
         PaletteCopy(
             screenOffTitle = screenOffTitle,
@@ -117,6 +122,9 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
             displaySize = displaySize,
             workspace = workspace,
             workspaceNamed = workspaceNamed,
+            workspaceLayout = workspaceLayout,
+            defaultLayout = defaultLayout,
+            modeLabels = modeLabels,
             valuePair = valuePair,
             emptyWorkspace = emptyWorkspace,
             windowCounts = windowCounts,
@@ -199,24 +207,40 @@ internal fun companionPaletteEntries(
             ),
         )
     }
-    val menuById = snapshot.menu.associateBy { it.id }
+    val activeWorkspace = snapshot.workspaces.firstOrNull { it.active && it.id > 0 }
+    if ("workspace_layout" in snapshot.capabilities && activeWorkspace != null) {
+        WorkspaceMode.entries.forEach { mode ->
+            val target = "${activeWorkspace.id}@${mode.id}"
+            add(
+                PaletteEntry(
+                    key = "layout:$target",
+                    kind = PaletteKind.Action,
+                    title = copy.modeLabels.getValue(mode),
+                    detail = copy.workspaceLayout.fill(activeWorkspace.id),
+                    action = DesktopCompanionAction("workspace_layout", target),
+                    keywords = if (mode == WorkspaceMode.Floating) "mouse mode traditional desktop floating windows" else "layout ${mode.id}",
+                    current = mode.id == activeWorkspace.layout,
+                ),
+            )
+        }
+    }
+    val menu = CompanionMenuIndex(snapshot.menu)
     val activeTheme = snapshot.theme?.let { com.lumina.ui.theme.hostOmarchyTheme(it.name, it.background, it.foreground, it.accent) }
-    snapshot.menu.forEach { item ->
+    menu.actions.forEach { item ->
         val action = item.action ?: return@forEach
-        val path = generateSequence(item.parentId?.let(menuById::get)) { it.parentId?.let(menuById::get) }
-            .map { it.label }.toList().asReversed()
+        val path = menu.breadcrumb(item.parentId, separator = " › ")
         add(
             PaletteEntry(
                 key = "menu:${item.id}",
                 kind = PaletteKind.Action,
                 title = companionMenuActionLabel(item, copy.installItem, copy.defaultAgentItem),
-                detail = if (isTerminalAgentLaunch(action)) {
-                    item.description
-                } else {
-                    path.takeIf { it.isNotEmpty() }?.joinToString(" › ") ?: item.description
+                detail = when {
+                    isTerminalAgentLaunch(action) -> item.description
+                    action.type == "menu_action" && action.target.orEmpty().startsWith("appearance.workspace-layout.") -> copy.defaultLayout
+                    else -> path.ifEmpty { item.description }
                 },
                 action = action,
-                keywords = path.joinToString(" "),
+                keywords = path,
                 current = action.type == "theme" &&
                     activeTheme != null &&
                     (action.target == activeTheme.id || item.label.equals(activeTheme.name, ignoreCase = true)),
@@ -224,11 +248,11 @@ internal fun companionPaletteEntries(
         )
     }
     // The host's own bindings, pressed as keys: the same thing the person's hands would do.
-    snapshot.keybinds.forEach { bind ->
+    snapshot.keybinds.distinct().forEach { bind ->
         val label = keybindLabel(bind, copy.keyNames)
         add(
             PaletteEntry(
-                key = "keys:$label",
+                key = "keys:${bind.modifiers}:${bind.key}:${bind.description}",
                 kind = PaletteKind.Keybind,
                 title = bind.description.replaceFirstChar(Char::uppercase),
                 detail = label,
@@ -304,7 +328,6 @@ internal fun CompanionCommandPalette(
     val l10nCanTBePressed = stringResource(Res.string.session_can_t_be_pressed_from_here)
     val operationUnavailableReason = localizedCompanionOperationUnavailableReason(snapshot.operation)
     val l10nNeedsScreenViewing = stringResource(Res.string.session_needs_screen_viewing)
-    val localizedGoTo = stringResource(Res.string.ui_go_to_b7d991)
     val localizedSearchWindowsWorkspacesAndActions = stringResource(Res.string.ui_search_windows_workspaces_and_actions_3c42f3)
 
     var query by remember { mutableStateOf("") }
@@ -316,11 +339,11 @@ internal fun CompanionCommandPalette(
         companionPaletteEntries(snapshot, displayTarget, virtualDisplayLab, copy)
     }
     val results = remember(entries, query) { filterPalette(entries, query) }
-    var selected by remember { mutableIntStateOf(0) }
-    LaunchedEffect(query) { selected = 0 }
+    var selectedKey by remember(query) { mutableStateOf<String?>(null) }
+    val selected = results.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
     val list = rememberLazyListState()
-    LaunchedEffect(selected) { if (results.isNotEmpty()) list.animateScrollToItem(selected.coerceIn(0, results.lastIndex)) }
-    fun runnable(entry: PaletteEntry) = enabled &&
+    LaunchedEffect(query, selected) { if (results.isNotEmpty()) list.scrollToItem(selected) }
+    fun runnable(entry: PaletteEntry) = enabled && !(entry.current && entry.action?.type == "workspace_layout") &&
         (
             entry.action?.let { !companionOperationBlocksAction(it, snapshot.operation) } ?: (entry.chord != null && onChord != null)
             )
@@ -341,11 +364,11 @@ internal fun CompanionCommandPalette(
             if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
             when (event.key) {
                 Key.DirectionDown -> {
-                    if (results.isNotEmpty()) selected = (selected + 1).coerceAtMost(results.lastIndex)
+                    if (results.isNotEmpty()) selectedKey = results[(selected + 1).coerceAtMost(results.lastIndex)].key
                     true
                 }
                 Key.DirectionUp -> {
-                    selected = (selected - 1).coerceAtLeast(0)
+                    selectedKey = results.getOrNull((selected - 1).coerceAtLeast(0))?.key
                     true
                 }
                 Key.Enter, Key.NumPadEnter -> {
@@ -360,11 +383,10 @@ internal fun CompanionCommandPalette(
                 query = query,
                 onQueryChange = { query = it },
                 label = localizedSearchWindowsWorkspacesAndActions,
-                placeholder = localizedGoTo,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 fieldModifier = fieldModifier,
                 colors = com.lumina.ui.components.bareSearchFieldColors(),
-                autoFocus = true,
+                openKeyboard = true,
                 onSubmit = { results.getOrNull(selected)?.let(::run) },
             )
         },

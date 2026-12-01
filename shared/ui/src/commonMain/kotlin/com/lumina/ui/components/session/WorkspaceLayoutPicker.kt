@@ -19,7 +19,7 @@ import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-private enum class WorkspaceMode(val id: String, val label: StringResource, val hint: StringResource) {
+internal enum class WorkspaceMode(val id: String, val label: StringResource, val hint: StringResource) {
     Tiling("dwindle", Res.string.desktop_tiling, Res.string.desktop_tiling_hint),
     Scrolling("scrolling", Res.string.desktop_scrolling, Res.string.desktop_scrolling_hint),
     Floating("floating", Res.string.desktop_floating, Res.string.desktop_floating_hint),

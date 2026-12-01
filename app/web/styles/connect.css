@@ -35,27 +35,11 @@
   color: inherit;
 }
 .browser-viewer .theme-toggle { font-family: system-ui, sans-serif; font-size: 20px; }
-.keyboard-glyph {
-  position: relative;
-  width: 23px;
-  height: 16px;
-  border: 1.5px solid currentColor;
-  border-radius: 3px;
-}
-.keyboard-glyph::before {
-  content: "";
-  position: absolute;
-  inset: 2px 2px 5px;
-  background: radial-gradient(circle, currentColor 1px, transparent 1.1px) left top / 4px 4px;
-}
-.keyboard-glyph::after {
-  content: "";
-  position: absolute;
-  bottom: 2px;
-  left: 5px;
-  right: 5px;
-  border-bottom: 1.5px solid currentColor;
-}
+.browser-viewer .btn-help { min-width: 48px; width: auto; padding-inline: 10px; font-size: .9rem; }
+.help-dialog .help-content:not([hidden]) { display: grid; gap: 12px; }
+.help-dialog summary { min-height: 44px; }
+.help-content p { margin: 0; line-height: 1.5; }
+.help-content a { display: flex; align-items: center; min-height: 44px; color: inherit; }
 .stage:has(> .connect-home:not([hidden])) { padding: clamp(32px, 6vw, 84px) 32px; }
 .connect-home {
   display: grid;
@@ -240,7 +224,7 @@
 .host-details .quality-chip.active { background: var(--action); color: var(--on-action); }
 .known-computers .recent-hosts { margin: 0 0 8px; }
 .browser-viewer .host-device-id { color: var(--subtle-ink); font-size: 14px; }
-.screen-share-view .remote-input-help { display: none; }
+.help-dialog.screen-share-view .remote-input-help { display: none; }
 .browser-viewer .session-open { background: var(--paper); }
 .browser-viewer .session-open :is(.top-bar, .bottom-bar) { background: var(--paper); border-color: var(--rule); }
 .browser-viewer .session-open .brand-name { background: var(--ink); }
@@ -253,16 +237,16 @@
   .session-open .health-panel { left: 0; right: auto; max-width: 100%; }
 }
 
-:is(#share-dialog, #verify-viewer) {
+:is(#share-dialog, #verify-viewer, #help-dialog) {
   background: var(--paper);
   color: var(--ink);
   border-color: var(--rule);
   border-radius: 14px;
 }
-:is(#share-dialog, #verify-viewer) form { padding: clamp(20px, 5vw, 32px); }
-:is(#share-dialog, #verify-viewer) h2 { font-size: 1.5rem; letter-spacing: -.035em; }
-:is(#share-dialog, #verify-viewer) p { margin: 0; color: var(--subtle-ink); line-height: 1.5; }
-:is(#share-dialog, #verify-viewer) .btn.primary { background: var(--action); color: var(--on-action); }
+:is(#share-dialog, #verify-viewer, #help-dialog) form { padding: clamp(20px, 5vw, 32px); }
+:is(#share-dialog, #verify-viewer, #help-dialog) h2 { font-size: 1.5rem; letter-spacing: -.035em; }
+:is(#share-dialog, #verify-viewer, #help-dialog) p { margin: 0; color: var(--subtle-ink); line-height: 1.5; }
+:is(#share-dialog, #verify-viewer, #help-dialog) .btn.primary { background: var(--action); color: var(--on-action); }
 .share-code, .verification-number {
   padding: 16px;
   background: var(--field);
@@ -359,7 +343,7 @@
 }
 .watching-screen .watch-options-button { min-width: 44px; letter-spacing: 2px; }
 .watching-screen #btn-disconnect { font-weight: 600; }
-.watching-screen .top-actions button:is(:hover, :focus-visible) { background: #303135; }
+.watching-screen .top-actions button:focus-visible { background: #303135; }
 .watching-screen .top-actions button:focus-visible { outline: 2px solid currentColor; }
 .watching-screen .stage { padding: 0; }
 .watching-screen #stream-canvas.zoomed { cursor: grab; }
@@ -394,7 +378,11 @@
   text-align: left;
   cursor: pointer;
 }
-#watch-options :is(button, summary):is(:hover, :focus-visible) { background: #353639; }
+#watch-options :is(button, summary):focus-visible { background: #353639; }
+@media (hover: hover) and (pointer: fine) {
+  .watching-screen .top-actions button:hover { background: #303135; }
+  #watch-options :is(button, summary):hover { background: #353639; }
+}
 #watch-options :is(button, summary):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .zoom-controls { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid #45464a; }
 .zoom-controls button { height: 44px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: 20px/1 system-ui, sans-serif; cursor: pointer; }

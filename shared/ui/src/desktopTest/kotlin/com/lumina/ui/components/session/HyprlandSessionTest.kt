@@ -12,7 +12,13 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.scene.ComposeScenePointer
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.theme.LuminaTheme
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionShortcut
@@ -21,6 +27,8 @@ import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.menu_default_agent_item
+import com.lumina.ui.res.desktop_workspace_layout
+import com.lumina.ui.res.default_workspace_layout
 import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.sui_palette_screen_on_title
@@ -156,6 +164,64 @@ class HyprlandSessionTest {
         assertEquals(0x70, hyprlandKeyCode("F1"))
         assertEquals(0x42, hyprlandKeyCode("b"))
         assertEquals(0xAF, hyprlandKeyCode("XF86AudioRaiseVolume"))
+    }
+
+    @Test fun mouseModeSearchTargetsTheCurrentWorkspaceAndSeparatesTheHostDefault() {
+        val target = "appearance.workspace-layout.floating"
+        val hostDefault = DesktopCompanionMenuItem(target, label = "Floating", action = DesktopCompanionAction("menu_action", target))
+        val capable = snapshot.copy(
+            capabilities = listOf("workspace_layout"),
+            workspaces = listOf(DesktopCompanionWorkspace(7, "studio", active = true, windows = 0, layout = "floating")),
+            menu = listOf(hostDefault),
+        )
+        val entries = paletteEntries(capable)
+        val floating = filterPalette(entries, "mouse mode").single()
+        assertEquals(DesktopCompanionAction("workspace_layout", "7@floating"), floating.action)
+        assertTrue(floating.current)
+        assertEquals(l10n(Res.string.desktop_workspace_layout, 7), floating.detail)
+        assertEquals(l10n(Res.string.default_workspace_layout), entries.single { it.action == hostDefault.action }.detail)
+        assertTrue(filterPalette(paletteEntries(capable.copy(capabilities = emptyList())), "mouse mode").isEmpty())
+        assertTrue(filterPalette(paletteEntries(capable.copy(workspaces = emptyList())), "mouse mode").isEmpty())
+    }
+
+    @Test fun phonePaletteSearchRunsFloatingOnTheFocusedWorkspace() {
+        val desktop = snapshot.copy(capabilities = listOf("workspace_layout"), generation = 3, revision = 9)
+        val calls = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme { CompanionCommandPalette(desktop, true, calls::add, {}) }
+        }
+        fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+        fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        fun draw() {
+            Snapshot.sendApplyNotifications()
+            scene.render().close()
+        }
+        try {
+            draw()
+            nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
+                .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("mouse mode"))
+            draw()
+            assertTrue(calls.isEmpty())
+            val row = nodes().single { node ->
+                node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                    node.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+            row.config[SemanticsActions.OnClick].action!!.invoke()
+            assertEquals(listOf(DesktopCompanionAction("workspace_layout", "2@floating").scopedTo(desktop)), calls)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun repeatedBindingsAndIncompleteMenuBranchesStillProduceUniqueUsableResults() {
+        val bind = snapshot.keybinds.first()
+        val entries = paletteEntries(snapshot.copy(
+            keybinds = listOf(bind, bind, bind.copy(description = "Launch shell")),
+            menu = listOf(DesktopCompanionMenuItem("orphan", parentId = "missing", label = "Hidden", action = DesktopCompanionAction("menu_action", "orphan"))),
+        ))
+        assertEquals(entries.map { it.key }.distinct().size, entries.size)
+        assertEquals(2, entries.count { it.kind == PaletteKind.Keybind })
+        assertTrue(filterPalette(entries, "Hidden").isEmpty())
     }
 
     @Test fun workspaceStepsWrapAroundTheExistingOnes() {

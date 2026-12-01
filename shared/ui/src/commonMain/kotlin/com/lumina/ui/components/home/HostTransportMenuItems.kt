@@ -16,18 +16,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.TransportPreference
-import com.lumina.domain.model.userLabel
+import com.lumina.domain.model.availableIn
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import com.lumina.ui.components.OmarchyDropdownMenuItem
+
+internal val TransportPreference.settingsLabel: StringResource
+    get() = when (this) {
+        TransportPreference.AUTO -> Res.string.settings_auto
+        TransportPreference.QUIC -> Res.string.settings_quic
+        TransportPreference.WEBRTC -> Res.string.settings_webrtc
+        TransportPreference.MOQ -> Res.string.settings_moq
+    }
 
 /** The checked preference is the persisted host override, or the app default. */
 @Composable
-internal fun HostTransportMenuItems(selected: TransportPreference, onSelect: (TransportPreference) -> Unit) {
-    TransportPreference.entries.forEach { preference ->
-        val isSelected = preference == selected
+internal fun HostTransportMenuItems(selected: TransportPreference, developerMode: Boolean, onSelect: (TransportPreference) -> Unit) {
+    TransportPreference.entries.filter { it.availableIn(developerMode) == it }.forEach { preference ->
+        val isSelected = preference == selected.availableIn(developerMode)
         OmarchyDropdownMenuItem(
             text = {
                 Text(
-                    preference.userLabel(),
+                    stringResource(preference.settingsLabel),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )

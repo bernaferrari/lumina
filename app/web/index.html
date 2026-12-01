@@ -55,7 +55,7 @@
               <input type="checkbox" id="smooth-scaling" checked />
               <span>Smooth</span>
             </label>
-            <button type="button" class="btn ghost btn-help" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><span class="keyboard-glyph" aria-hidden="true"></span></button>
+            <button type="button" class="btn ghost btn-help" id="btn-help" disabled aria-haspopup="dialog" aria-controls="help-dialog">Help</button>
             <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
             <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle dark and light theme" title="Toggle theme (light/dark)">☾</button>
             <button type="button" class="watch-options-button" id="watch-options-toggle" popovertarget="watch-options" aria-label="Viewing options" title="Viewing options" hidden>
@@ -70,7 +70,7 @@
             <div class="computer-print" aria-hidden="true">
               <img src="/icons/remote-computer.png" alt="" width="512" height="352" />
             </div>
-            <h1 id="connect-heading">Connect to a computer</h1>
+            <h1 id="connect-heading" tabindex="-1">Connect to a computer</h1>
             <p class="lede">Ask the person sharing for their six-digit support code or invitation link.</p>
           </div>
           <div class="connect-controls">
@@ -80,6 +80,7 @@
                 <input
                   type="text"
                   id="host-input"
+                  enterkeyhint="go"
                   name="host"
                   spellcheck="false"
                   autocapitalize="off"
@@ -100,7 +101,7 @@
                 />
               </label>
               <p class="field-error" id="relay-password-error" role="alert" hidden></p>
-              <p class="connection-feedback" id="connection-feedback" role="status" hidden></p>
+              <p class="connection-feedback" id="connection-feedback" tabindex="-1" role="status" hidden></p>
               <div class="invitation-action" id="invitation-action" hidden>
                 <p id="invitation-message" role="status"></p>
                 <a class="btn primary btn-large" id="invitation-open" referrerpolicy="no-referrer"></a>
@@ -241,6 +242,7 @@
         </div>
         <button type="button" id="watch-fit">Fit screen</button>
         <button type="button" id="watch-fullscreen">Full screen</button>
+        <button type="button" id="watch-help" aria-haspopup="dialog" aria-controls="help-dialog">Viewing controls</button>
         <details id="watch-diagnostics">
           <summary>Connection details</summary>
         </details>
@@ -337,21 +339,34 @@
 
     <dialog id="help-dialog" class="dialog help-dialog" aria-labelledby="help-title">
       <form method="dialog">
-        <h2 id="help-title">Viewer shortcuts</h2>
-        <p class="remote-input-help">Click the remote screen to send keystrokes. Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> to return to the viewer controls.</p>
-        <details class="remote-input-help">
-          <summary>Touch controls</summary>
-          <p>In Direct touch, tap to click and slide to drag. In Trackpad, slide to move the pointer and tap to click. Turn on Drag to hold the mouse button.</p>
-          <p>Hold or tap with two fingers to right-click. Slide two fingers to scroll, or pinch to zoom. Fit screen resets the zoom.</p>
-        </details>
-        <p>These shortcuts work when the viewer controls have focus.</p>
-        <ul class="shortcut-list">
-          <li class="remote-input-help"><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span><span class="shortcut-desc">Paste clipboard to remote</span></li>
-          <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span><span class="shortcut-desc">Capture a screenshot</span></li>
-          <li class="remote-input-help"><span class="shortcut-keys"><kbd>Esc</kbd></span><span class="shortcut-desc">Disconnect from the remote desktop</span></li>
-          <li><span class="shortcut-keys"><kbd>F11</kbd></span><span class="shortcut-desc">Toggle fullscreen</span></li>
-          <li><span class="shortcut-keys"><kbd>?</kbd></span><span class="shortcut-desc">Show this help</span></li>
-        </ul>
+        <h2 id="help-title" tabindex="-1" autofocus>Connection help</h2>
+        <div id="help-connect" class="help-content">
+          <p>Ask the person sharing for their six-digit support code. Enter it here, then compare the numbers you both see before joining.</p>
+          <p>If they sent an invitation link, open it or paste it into the same field.</p>
+          <a href="/install.html">Set up a computer</a>
+        </div>
+        <div id="help-share" class="help-content" hidden>
+          <p>Choose Invite a viewer and give them the six-digit code. When they join with the code, compare the numbers on both screens.</p>
+          <p>You keep control of your computer. Choose Stop sharing to end the session.</p>
+        </div>
+        <div id="help-view" class="help-content" hidden>
+          <p id="help-watch" hidden>Pinch to zoom and drag to move around the shared screen. Choose Fit screen in Viewing options to see the whole screen again.</p>
+          <div class="remote-input-help help-content">
+            <p>In Direct touch, tap to click and slide to drag. In Trackpad, slide to move the pointer and tap to click.</p>
+            <p>Hold or tap with two fingers to right-click. Slide two fingers to scroll, or pinch to zoom.</p>
+          </div>
+          <details id="help-keys">
+            <summary>Keyboard shortcuts</summary>
+            <p class="remote-input-help">Click the remote screen to type. Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> to return to the viewer controls.</p>
+            <ul class="shortcut-list">
+              <li class="remote-input-help"><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span><span>Paste clipboard to remote</span></li>
+              <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span><span>Capture a screenshot</span></li>
+              <li class="remote-input-help"><span class="shortcut-keys"><kbd>Esc</kbd></span><span>Disconnect</span></li>
+              <li><span class="shortcut-keys"><kbd>F11</kbd></span><span>Toggle full screen</span></li>
+              <li><span class="shortcut-keys"><kbd>?</kbd></span><span>Show help</span></li>
+            </ul>
+          </details>
+        </div>
         <div class="dialog-actions">
           <button type="button" class="btn primary" id="help-close">Got it</button>
         </div>

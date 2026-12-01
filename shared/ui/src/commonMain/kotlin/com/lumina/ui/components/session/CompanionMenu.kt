@@ -368,9 +368,12 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
     }
     private val byId = valid.associateBy { it.id }
 
+    private val parentIds = valid.mapNotNullTo(mutableSetOf()) { it.parentId }
+    val actions get() = valid.filterNot(::isFolder)
+
     fun action(id: String): DesktopCompanionAction? = byId[id]?.takeUnless(::isFolder)?.action
 
-    fun isFolder(item: DesktopCompanionMenuItem): Boolean = item.action == null || valid.any { it.parentId == item.id }
+    fun isFolder(item: DesktopCompanionMenuItem): Boolean = item.action == null || item.id in parentIds
     fun folder(id: String?): DesktopCompanionMenuItem? = byId[id]?.takeIf(::isFolder)
     fun visibleItems(parentId: String?, query: String): List<DesktopCompanionMenuItem> {
         val search = query.trim()
@@ -391,14 +394,14 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
             )
         }
     }
-    fun breadcrumb(id: String?): String {
+    fun breadcrumb(id: String?, separator: String = " / "): String {
         val labels = mutableListOf<String>()
         var cursor = id
         repeat(13) {
-            val item = byId[cursor] ?: return labels.reversed().joinToString(" / ")
+            val item = byId[cursor] ?: return labels.reversed().joinToString(separator)
             labels += item.label
             cursor = item.parentId
         }
-        return labels.reversed().joinToString(" / ")
+        return labels.reversed().joinToString(separator)
     }
 }

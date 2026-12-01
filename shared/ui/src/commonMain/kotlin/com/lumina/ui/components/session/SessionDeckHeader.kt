@@ -531,10 +531,11 @@ internal fun SessionDeckMoreMenu(
         // On the phone bar, search and notifications ride the ⋯ menu.
         leading = if (phoneBar) {
             listOfNotNull(
-                SessionMenuAction(stringResource(Res.string.ui_search_bce064)) {
-                    paletteOpen = true
-                } to
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Search,
+                if (snapshot?.supported == true) {
+                    SessionMenuAction(stringResource(Res.string.ui_search_bce064)) {
+                        paletteOpen = true
+                    } to com.lumina.ui.components.home.OmarchyHomeIcons.Search
+                } else null,
                 snapshot?.notifications?.takeIf {
                     snapshot.notificationsAvailable
                 }?.let { notes ->

@@ -3,6 +3,8 @@ package com.lumina.ui.components.session
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.menu_default_agent_item
+import com.lumina.ui.res.desktop_workspace_layout
+import com.lumina.ui.res.default_workspace_layout
 import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.session_workspace
@@ -25,6 +27,9 @@ internal fun resolvedPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     displaySize = l10n(Res.string.sui_display_size),
     workspace = l10n(Res.string.session_workspace),
     workspaceNamed = l10n(Res.string.sui_workspace_named),
+    workspaceLayout = l10n(Res.string.desktop_workspace_layout),
+    defaultLayout = l10n(Res.string.default_workspace_layout),
+    modeLabels = WorkspaceMode.entries.associateWith { l10n(it.label) },
     valuePair = l10n(Res.string.sui_value_pair),
     emptyWorkspace = l10n(Res.string.session_empty),
     windowCounts = snapshot.workspaces.map { it.windows }.filter { it > 0 }.distinct()

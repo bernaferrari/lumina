@@ -206,7 +206,7 @@ export function createViewerInput({
     const releasePointer = (event) => {
       if (state.watchOnly || event.pointerType === "touch") {
         if (event.type === "pointerup") touch.up(event.pointerId);
-        else touch.cancel();
+        else touch.cancelPointer(event.pointerId);
         return;
       }
       held.releaseButton(event.pointerId);

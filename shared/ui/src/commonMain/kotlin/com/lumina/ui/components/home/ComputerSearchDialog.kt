@@ -139,7 +139,7 @@ internal fun ComputerSearchDialog(
                 },
                 label = searchLabel,
                 placeholder = stringResource(Res.string.home_search_placeholder),
-                autoFocus = true,
+                openKeyboard = true,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 fieldModifier = fieldModifier,
                 colors = com.lumina.ui.components.bareSearchFieldColors(),

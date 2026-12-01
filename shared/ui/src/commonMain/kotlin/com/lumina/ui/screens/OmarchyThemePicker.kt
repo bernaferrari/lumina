@@ -44,16 +44,14 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun OmarchyThemePicker(
     selectedAccent: String,
-    onAccentSelected: (String) -> Unit,
-    onModeSelected: (String) -> Unit,
+    onSelected: (accent: String, mode: String) -> Unit,
     selectedMode: String = "",
     localTheme: OmarchyWebsiteTheme? = rememberLocalOmarchyTheme(),
 ) {
-    val l10nOmarchyThemes = stringResource(Res.string.screens_omarchy_themes)
     val l10nEachThemeSetsIts = stringResource(Res.string.screens_each_theme_sets_its_own_colors)
     val automatic = isAutomaticAppearance(selectedAccent, selectedMode)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        com.lumina.ui.components.settings.SettingsSectionHeader(l10nOmarchyThemes, l10nEachThemeSetsIts)
+        Text(l10nEachThemeSetsIts, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
             val columns = if (maxWidth >= 560.dp) 3 else 2
             // Automatic leads the grid: it is the default, and on Omarchy it is "my theme".
@@ -64,8 +62,7 @@ internal fun OmarchyThemePicker(
                         row.forEach { theme ->
                             if (theme == null) {
                                 AutomaticThemePreview(localTheme, automatic, Modifier.weight(1f)) {
-                                    onAccentSelected("omarchy")
-                                    onModeSelected("system")
+                                    onSelected("omarchy", "system")
                                 }
                             } else {
                                 ThemePreview(
@@ -73,8 +70,7 @@ internal fun OmarchyThemePicker(
                                     !automatic && selectedAccent == "omarchy:${theme.id}",
                                     Modifier.weight(1f),
                                 ) {
-                                    onAccentSelected("omarchy:${theme.id}")
-                                    onModeSelected(if (theme.dark) "dark" else "light")
+                                    onSelected("omarchy:${theme.id}", if (theme.dark) "dark" else "light")
                                 }
                             }
                         }
@@ -141,7 +137,6 @@ private fun ThemeCard(
     onClick: () -> Unit,
     desktop: @Composable () -> Unit,
 ) {
-    val l10nSelected = stringResource(Res.string.settings_selected)
     val ring by animateDpAsState(if (selected) 2.5.dp else 1.dp, label = "themeRing")
     Box(modifier) {
         Surface(
@@ -165,13 +160,13 @@ private fun ThemeCard(
         }
         if (selected) {
             Box(
-                Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(24.dp)
+                Modifier.align(Alignment.TopEnd).padding(4.dp).size(24.dp)
                     .background(ground.accent, CircleShape).border(2.dp, ground.background, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                    contentDescription = l10nSelected,
+                    contentDescription = null,
                     tint = ground.background,
                     modifier = Modifier.size(LuminaIconSize.Small),
                 )
