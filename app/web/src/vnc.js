@@ -83,6 +83,8 @@ els.connectForm.addEventListener("submit", async (event) => {
   const endpoint = validateVncEndpoint(els.hostInput.value, els.portInput.value);
   if (!endpoint.ok) {
     const input = endpoint.field === "port" ? els.portInput : els.hostInput;
+    const advanced = input.closest("details");
+    if (advanced) advanced.open = true;
     input.setAttribute("aria-invalid", "true");
     input.setAttribute("aria-describedby", "connection-feedback");
     setStatus(
@@ -102,8 +104,6 @@ els.connectForm.addEventListener("submit", async (event) => {
     const url = new URL(gateway);
     if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) throw new Error();
   } catch {
-    const details = els.gatewayInput.closest("details");
-    if (details) details.open = true;
     els.gatewayInput.setAttribute("aria-invalid", "true");
     els.gatewayInput.setAttribute("aria-describedby", "connection-feedback");
     setStatus("Enter the ws:// or wss:// gateway address supplied by your administrator.", true);
@@ -176,10 +176,6 @@ els.btnDisconnect.addEventListener("click", disconnect);
 
 if (typeof window !== "undefined") {
   const params = new URLSearchParams(window.location.search);
-  if (!params.get("gateway")) {
-    const details = els.gatewayInput.closest("details");
-    if (details) details.open = true;
-  }
   const hostParam = params.get("host");
   if (hostParam) {
     els.hostInput.value = hostParam;

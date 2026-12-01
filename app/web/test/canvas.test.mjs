@@ -87,6 +87,31 @@ function makeCanvas() {
   sc.dispose();
 }
 
+// Session recovery is satisfied only by a successfully drawn frame.
+{
+  const canvas = makeCanvas();
+  const rect = canvas.getBoundingClientRect();
+  canvas.getBoundingClientRect = () => rect;
+  const sc = new StreamCanvas(canvas);
+  const drawn = [];
+  sc.onPresented = first => drawn.push(first);
+  rect.width = 0;
+  sc.present(makeFrame());
+  sc.drawPendingFrame();
+  assert.deepEqual(drawn, []);
+  rect.width = 200;
+  sc.resizeToDisplay();
+  sc.redraw();
+  assert.deepEqual(drawn, [true], "a resized canvas presents the retained frame exactly once");
+  sc.present(makeFrame());
+  sc.drawPendingFrame();
+  sc.dispose();
+  sc.present(makeFrame());
+  sc.drawPendingFrame();
+  assert.deepEqual(drawn, [true, false, true]);
+  sc.dispose();
+}
+
 // --- dispose() closes the currently-displayed bitmap and resets state ---
 {
   const sc = new StreamCanvas(makeCanvas());

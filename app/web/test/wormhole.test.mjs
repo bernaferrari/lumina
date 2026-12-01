@@ -61,6 +61,8 @@ assert.equal(invitationUrl.search, "", "endpoint secret must not enter HTTP quer
 assert.deepEqual(parseEndpointShare(invitationUrl.hash), { code: "123456", deviceId: "123456789", credential: endpointSecret });
 assert.equal(parseEndpointShare("#code=123456"), null, "relay-provided support code cannot authenticate an endpoint");
 assert.equal(parseEndpointShare(invitationUrl.hash + "&key=duplicate"), null);
+assert.equal(parseShareCode(invitationUrl.hash + "&gatewayToken=other"), null);
+assert.equal(parseShareCode("#code012345"), null);
 assert.equal(parseEndpointShare(invitationUrl.hash.replace("device=123456789", "device=1")), null);
 assert.throws(() => generateEndpointShareUrl("http://viewer.example", "123456", "123456789", endpointSecret), /secure/);
 assert.throws(() => generateEndpointShareUrl("https://viewer.example", "123456", "123456789", "relay-minted"), /Invalid/);

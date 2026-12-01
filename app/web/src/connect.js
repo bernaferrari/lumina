@@ -163,6 +163,7 @@ export function parseHostInput(input) {
     return { mode: "relay", deviceId: raw, label: raw };
   }
 
+  if (/^\d+$/.test(digits)) throw new Error("A connection code needs its complete pairing invitation");
   const explicit = /^wss?:\/\//i.test(raw);
   const secure = location.protocol === "https:";
   if (!explicit && !/^(?:\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d+)?$/i.test(raw)) throw new Error("Invalid gateway address");

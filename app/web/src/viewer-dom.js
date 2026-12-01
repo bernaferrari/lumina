@@ -5,7 +5,8 @@
 import { clearFieldError, connectionRequest } from "./connect-form.js";
 import { gatewayUrlForHost } from "./connect.js";
 
-export const THEME_STORAGE_KEY = "lumina.theme";
+import { THEME_STORAGE_KEY, storedTheme } from "./theme.js";
+export { THEME_STORAGE_KEY };
 
 /**
  * Query and return typed DOM references for the web viewer shell.
@@ -92,17 +93,24 @@ export function queryViewerElements(doc = document) {
     shareDialog: /** @type {HTMLDialogElement} */ (byId("share-dialog")),
     shareQr: /** @type {HTMLElement} */ (byId("share-qrcode")),
     shareCodeText: /** @type {HTMLElement} */ (byId("share-code")),
+    shareCopyCode: byId("share-copy-code"),
+    shareRenew: byId("share-renew"),
+    shareExpiry: byId("share-expiry"),
+    shareViewerAddress: byId("share-viewer-address"),
+    shareRelayHint: byId("share-relay-hint"),
     shareUrl: /** @type {HTMLInputElement} */ (byId("share-url")),
     btnShareCopy: /** @type {HTMLButtonElement} */ (byId("btn-share-copy")),
     shareStatus: /** @type {HTMLElement} */ (byId("share-status")),
     shareDone: /** @type {HTMLButtonElement} */ (byId("share-done")),
+    screenShareStatus: byId("screen-share-status"),
+    screenShareLabel: byId("screen-share-label"),
     btnScreenShare: /** @type {HTMLButtonElement} */ (byId("btn-screen-share")),
     hostEnrollment: /** @type {HTMLElement} */ (byId("host-enrollment")),
     hostEnrollmentDestination: /** @type {HTMLElement} */ (byId("host-enrollment-destination")),
     hostEnrollmentToken: /** @type {HTMLInputElement} */ (byId("host-enrollment-token")),
-    btnHostEnroll: /** @type {HTMLButtonElement} */ (byId("btn-host-enroll")),
     hostCard: /** @type {HTMLElement} */ (byId("host-card")),
     hostDeviceId: /** @type {HTMLElement} */ (byId("host-device-id")),
+    hostHeading: byId("host-heading"),
     hostStatus: /** @type {HTMLElement} */ (byId("host-status")),
     btnStopShare: /** @type {HTMLButtonElement} */ (byId("btn-stop-share")),
     btnCopyDeviceId: /** @type {HTMLButtonElement} */ (byId("btn-copy-device-id")),
@@ -154,8 +162,9 @@ export function createViewerView({ els, doc = document, win = window }) {
     els.statusLabel.textContent = text;
     const feedback = byId("connection-feedback");
     if (feedback && !els.connectCard.hidden) {
-      feedback.hidden = tone !== "error";
-      feedback.textContent = tone === "error" ? text : "";
+      feedback.hidden = !["error", "connecting", "instruction"].includes(tone);
+      feedback.dataset.tone = tone;
+      feedback.textContent = feedback.hidden ? "" : text;
     }
     const dataTone =
       tone === "ok" || tone === "success"
@@ -173,8 +182,18 @@ export function createViewerView({ els, doc = document, win = window }) {
     els.statusLabel.style.color = "";
   }
 
+  /** @param {boolean} pending */
+  function setGatewayPending(pending) {
+    const cancel = byId("btn-cancel-connect");
+    if (cancel) cancel.hidden = !pending;
+    els.connectForm.setAttribute("aria-busy", String(pending));
+    els.connectButton.disabled = pending;
+    els.connectButton.textContent = pending ? "Connecting…" : "Connect";
+  }
+
   /** @param {boolean} visible */
   function showSession(visible) {
+    setGatewayPending(false);
     byId("app")?.classList.toggle("session-open", visible);
     els.connectCard.hidden = visible;
     els.canvasWrap.hidden = !visible;
@@ -183,6 +202,38 @@ export function createViewerView({ els, doc = document, win = window }) {
     els.metrics.hidden = !visible;
     const scalingControl = byId("scaling-control");
     if (scalingControl) scalingControl.hidden = !visible;
+  }
+
+  /** @param {boolean} enabled @param {boolean} ready */
+  function showWatchLayout(enabled, ready) {
+    const app = byId("app");
+    const optionsButton = byId("watch-options-toggle");
+    if (optionsButton) optionsButton.hidden = !enabled || !ready;
+    if (enabled) {
+      els.btnDisconnect.textContent = ready ? "Leave" : "Cancel";
+      const label = byId("watch-mode-label");
+      if (label) label.textContent = ready ? "View only" : "Connecting…";
+    }
+    if (!app || app.classList.contains("watching-screen") === enabled) return;
+    app.classList.toggle("watching-screen", enabled);
+    const diagnostics = /** @type {HTMLDetailsElement} */ (byId("watch-diagnostics"));
+    const readings = byId("health-readings");
+    if (enabled) {
+      diagnostics.append(els.metrics);
+      if (readings) els.healthSummary?.before(readings);
+      const fullscreen = byId("watch-fullscreen");
+      if (fullscreen) fullscreen.hidden = !doc.fullscreenEnabled;
+    } else {
+      els.btnDisconnect.textContent = "Disconnect";
+      byId("watch-options")?.hidePopover?.();
+      if (doc.fullscreenElement === app) doc.exitFullscreen().catch(() => {});
+      diagnostics.open = false;
+      if (readings) els.healthSummary?.prepend(readings);
+      app.querySelector(".top-actions")?.before(els.metrics);
+    }
+    if (els.healthPanel) els.healthPanel.hidden = true;
+    if (els.healthSummary) els.healthSummary.hidden = enabled;
+    els.healthSummary?.setAttribute("aria-expanded", "false");
   }
 
   /**
@@ -194,6 +245,8 @@ export function createViewerView({ els, doc = document, win = window }) {
     els.overlay.hidden = !visible;
     els.overlayMessage.textContent = message;
     els.btnReconnect.hidden = !showReconnect;
+    const back = byId("btn-back-to-computers");
+    if (back) back.hidden = !showReconnect;
   }
 
   /** @param {string} label */
@@ -225,6 +278,8 @@ export function createViewerView({ els, doc = document, win = window }) {
   }
 
   function anyDialogOpen() {
+    const options = byId("watch-options");
+    if (options?.showPopover && options.matches(":popover-open")) return true;
     return Array.from(doc.querySelectorAll("dialog")).some((d) => d.open);
   }
 
@@ -241,19 +296,19 @@ export function createViewerView({ els, doc = document, win = window }) {
   }
 
   function toggleFullscreen() {
-    const el = els.canvasWrap || doc.documentElement;
+    const app = byId("app");
+    const el = app?.classList.contains("watching-screen") ? app : els.canvasWrap || doc.documentElement;
     try {
-      if (!doc.fullscreenElement) el?.requestFullscreen?.();
-      else doc.exitFullscreen?.();
+      if (!doc.fullscreenElement) el?.requestFullscreen?.().catch(() => {});
+      else doc.exitFullscreen?.().catch(() => {});
     } catch {
       /* fullscreen may be blocked — ignore */
     }
   }
 
   function resolveInitialTheme() {
-    let stored;
-    try { stored = localStorage.getItem(THEME_STORAGE_KEY); } catch { /* Follow the system theme. */ }
-    if (stored === "dark" || stored === "light") return stored;
+    const stored = storedTheme();
+    if (stored) return stored;
     // No pinned choice -> follow the system (light match -> light, else dark).
     return win.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
   }
@@ -283,8 +338,10 @@ export function createViewerView({ els, doc = document, win = window }) {
     resolveWsUrl,
     setStatus,
     showSession,
+    showWatchLayout,
     showOverlay,
     setPathChip,
+    setGatewayPending,
     updateConnectionActions,
     anyDialogOpen,
     isTypingTarget,

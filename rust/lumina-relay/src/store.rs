@@ -133,7 +133,7 @@ struct SqlitePool(Pool<SqliteConnectionManager>);
 
 impl SqlitePool {
     fn file(path: &Path) -> Result<Self> {
-        let manager = SqliteConnectionManager::file(path).with_init(configure_connection);
+        let manager = file_connection_manager(path)?;
         let pool = Pool::builder()
             .max_size(FILE_POOL_SIZE)
             .connection_timeout(POOL_CHECKOUT_TIMEOUT)
@@ -163,10 +163,17 @@ impl SqlitePool {
 }
 
 /// Shared by the registry and the SSO store (same database file).
+pub(crate) fn file_connection_manager(path: &Path) -> rusqlite::Result<SqliteConnectionManager> {
+    // Changing journal mode needs an exclusive lock. Do it once before the
+    // pool starts opening connections concurrently on a fresh database.
+    let connection = Connection::open(path)?;
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    Ok(SqliteConnectionManager::file(path).with_init(configure_connection))
+}
+
 pub(crate) fn configure_connection(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
+        "PRAGMA synchronous = NORMAL;
          PRAGMA busy_timeout = 1000;",
     )
 }

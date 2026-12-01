@@ -84,8 +84,10 @@ export interface ViewerSessionUi {
 }
 
 export interface ViewerView {
+  setGatewayPending: (pending: boolean) => void;
   setStatus: (text: string, tone?: string) => void;
   showSession: (visible: boolean) => void;
+  showWatchLayout?: (enabled: boolean, ready: boolean) => void;
   showOverlay: (message: string, visible?: boolean, opts?: { showReconnect?: boolean }) => void;
   setPathChip: (label: string) => void;
 }
@@ -97,6 +99,9 @@ export interface ViewerDecoder {
 }
 
 export interface ViewerSessionElements {
+  bottomBar?: HTMLElement | null;
+  helpDialog?: HTMLDialogElement | null;
+  btnCollab?: HTMLButtonElement | null;
   canvas?: HTMLCanvasElement | null;
   overlay?: HTMLElement | null;
   overlayMessage?: HTMLElement | null;
@@ -125,7 +130,6 @@ export interface ViewerVideoDeps {
     clear: () => void;
   };
   sessionCollab: { renderCollabCursors: () => void };
-  onFirstFrame?: () => void;
   runtime: Pick<ViewerRuntime, "connectionAttempt" | "cursorFrameSize">;
   probeDecoderSupportFn?: () => Promise<string[]>;
 }
@@ -206,6 +210,7 @@ export interface ViewerGatewayDeps {
   setupDragDropFn?: typeof setupDragDrop;
   readSessionCredentialFn?: typeof readSessionCredential;
   storage?: Pick<Storage, "setItem"> | null;
+  framesPresented: () => number;
   connectTimeoutMs?: number;
 }
 
@@ -232,7 +237,7 @@ export interface ViewerSessionDeps {
   state: ViewerTransportState;
   sessionUi: ViewerSessionUi;
   view: ViewerView;
-  stream: { dispose: () => void };
+  stream: { framesPresented: number; dispose: () => void };
   decoder: ViewerDecoder;
   latestVideoSlot: ViewerVideoDeps["latestVideoSlot"];
   remoteAudio: ViewerEventsDeps["remoteAudio"] & { stop: () => void };

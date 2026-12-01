@@ -197,7 +197,7 @@ internal fun SessionDeckHeader(
                 }
             }
         }
-        if (snapshot != null && "workspace_layout" in snapshot.capabilities) {
+        if (snapshot != null) {
             WorkspaceLayoutPicker(snapshot, enabled, onInvokeAction)
         }
         // The bell lives in Lumina's own header, never over the remote's Waybar.

@@ -112,8 +112,18 @@ internal fun SettingsTrustedDevicesPage(
         }
     }
 
-    var choosingComputer by remember { mutableStateOf(false) }
     val candidates = savedComputers.filterKeys { id -> settings.trustedHosts.none { it.equals(id, ignoreCase = true) } }
+    if (candidates.isEmpty()) {
+        SettingsInfoRow(
+            icon = OmarchyHomeIcons.Computer,
+            title = stringResource(
+                if (savedComputers.isEmpty()) Res.string.settings_no_saved_computers else Res.string.review_all_saved_computers_allowed,
+            ),
+            description = if (savedComputers.isEmpty()) stringResource(Res.string.review_save_computer_first) else null,
+        )
+        return
+    }
+    var choosingComputer by remember { mutableStateOf(false) }
     SettingsActionRow(
         title = stringResource(Res.string.review_allow_saved_computer),
         description = stringResource(Res.string.review_allow_saved_computer_help),
@@ -124,15 +134,11 @@ internal fun SettingsTrustedDevicesPage(
             title = stringResource(Res.string.review_allow_saved_computer),
             onDismiss = { choosingComputer = false },
         ) {
-            if (candidates.isEmpty()) {
-                Text(stringResource(Res.string.review_no_saved_computers_to_allow))
-            } else {
-                candidates.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
-                    SettingsActionRow(title = name, description = id, onClick = {
-                        onTrustHost(id)
-                        choosingComputer = false
-                    })
-                }
+            candidates.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
+                SettingsActionRow(title = name, description = id, onClick = {
+                    onTrustHost(id)
+                    choosingComputer = false
+                })
             }
         }
     }

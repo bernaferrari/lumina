@@ -16,9 +16,8 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.platform.supportsGliff
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_address_or_invite
-import com.lumina.ui.res.add_other
-import com.lumina.ui.res.add_other_title
-import com.lumina.ui.res.add_other_without_gliff
+import com.lumina.ui.res.add_other_services
+import com.lumina.ui.res.add_other_services_without_gliff
 import com.lumina.ui.res.add_scan
 import com.lumina.ui.res.add_setup
 import com.lumina.ui.res.add_setup_guide
@@ -31,6 +30,7 @@ import com.lumina.ui.res.back
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.connect
 import com.lumina.ui.res.home_opens_in_nconnection_server
+import com.lumina.ui.res.msg_enter_the_6_digit_support_code
 import com.lumina.ui.res.msg_invalid_pairing_link
 import com.lumina.ui.res.nearby_empty_title
 import com.lumina.ui.res.nearby_error_title
@@ -158,8 +158,10 @@ class AddComputerFlowTest {
     }
 
     @Test fun supportCodeKeepsItsValueAndInlineFailureUntilTheUserRetries() = Sheet(makeBusyOnRequest = true).use { sheet ->
-        sheet.click(l10n(if (supportsGliff) Res.string.add_other else Res.string.add_other_without_gliff))
         sheet.click(l10n(Res.string.ux_support_code_title))
+        sheet.input("123456789")
+        assertTrue(sheet.hasText(l10n(Res.string.msg_enter_the_6_digit_support_code)))
+        assertTrue(sheet.button(l10n(Res.string.connect)).config.contains(SemanticsProperties.Disabled))
         sheet.input("12 34 56")
         sheet.pointerClick(l10n(Res.string.connect))
         assertEquals(listOf("support:123456"), sheet.calls)
@@ -282,23 +284,30 @@ class AddComputerFlowTest {
         sheet.click(l10n(Res.string.ux_nearby))
         assertEquals(listOf("discover"), sheet.calls)
         sheet.back()
-        sheet.click(l10n(if (supportsGliff) Res.string.add_other else Res.string.add_other_without_gliff))
+        sheet.click(l10n(if (supportsGliff) Res.string.add_other_services else Res.string.add_other_services_without_gliff))
         sheet.click(l10n(Res.string.ux_windows_remote_desktop))
         sheet.click(l10n(Res.string.ux_vnc))
         assertEquals(listOf("discover", "rdp", "vnc"), sheet.calls)
         assertFalse(sheet.hasText(l10n(Res.string.platform_lumina_id)), "Lumina IDs belong to ID or address, not other services")
+        sheet.back()
         sheet.click(l10n(Res.string.ux_support_code_title))
         sheet.input("12 34 56")
         sheet.click(l10n(Res.string.connect))
         assertEquals("support:123456", sheet.calls.last())
         sheet.back()
-        assertTrue(sheet.hasText(l10n(Res.string.add_other_title)))
-        sheet.back()
         assertTrue(sheet.hasText(l10n(Res.string.ux_add_computer)))
     }
 
+    @Test fun addressFieldRecognizesGroupedSupportCodesAndPreservesLeadingZeroes() = Sheet(makeBusyOnRequest = true).use { sheet ->
+        sheet.click(l10n(Res.string.add_address_or_invite))
+        sheet.input("007-123")
+        sheet.click(l10n(Res.string.connect))
+        assertEquals(listOf("support:007123"), sheet.calls)
+        assertTrue(sheet.hasText(l10n(Res.string.common_connecting)))
+    }
+
     @Test fun missingRelayShowsRecoveryWithoutPretendingToConnect() = Sheet(relayEnabled = false).use { sheet ->
-        sheet.click(l10n(if (supportsGliff) Res.string.add_other else Res.string.add_other_without_gliff))
+        sheet.click(l10n(if (supportsGliff) Res.string.add_other_services else Res.string.add_other_services_without_gliff))
         assertFalse(sheet.hasText(l10n(Res.string.ux_support_code_title)))
         assertTrue(sheet.calls.isEmpty())
     }

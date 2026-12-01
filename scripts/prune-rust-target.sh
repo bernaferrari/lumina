@@ -63,6 +63,11 @@ PY
   fi
 }
 
+# The selective prune takes and holds Cargo's debug profile lock itself.
+if [[ "${1:-}" == old-tests ]]; then
+  exec python3 "$ROOT/scripts/prune-old-rust-executables.py" "$TARGET_DIR/debug"
+fi
+
 ensure_no_active_rust_builds
 
 before="$(du -sh "$TARGET_DIR" 2>/dev/null | cut -f1 || echo "?")"
@@ -151,8 +156,9 @@ case "$MODE" in
     prune_debug_profile
     ;;
   *)
-    echo "Usage: $0 [mobile|incremental|dsym|debug|light|all]"
+    echo "Usage: $0 [mobile|incremental|dsym|old-tests|debug|light|all]"
     echo "  mobile       — iOS/Android cross-target dirs (~6GB) after jniLibs/xcframework copy"
+    echo "  old-tests    — older duplicate test and example executables (keeps compiled libraries)"
     echo "  incremental  — cargo incremental caches (~1–3GB)"
     echo "  dsym         — macOS .dSYM debug bundles"
     echo "  debug        — entire target/debug tree (~7GB)"

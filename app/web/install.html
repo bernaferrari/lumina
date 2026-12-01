@@ -4,22 +4,28 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: wss: ws:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <script type="module" src="/src/theme.js"></script>
     <title>Set up a computer — Lumina</title>
     <link rel="preload" href="fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="fonts/dm-sans.css" />
     <link rel="stylesheet" href="styles/main.css" />
+    <link rel="stylesheet" href="styles/connect.css" />
   </head>
-  <body>
+  <body class="browser-viewer utility-page">
     <main class="stage">
       <article class="connect-card setup-guide">
+        <a href="/">Back to computers</a>
         <h1>Connect with Lumina</h1>
-        <p class="lede">On the remote computer, open Lumina and choose <strong>Share this computer</strong>.</p>
+        <h2>Have a six-digit support code?</h2>
+        <p>Enter the code in the browser viewer. Read the next number to the person sharing. Once you both confirm it matches, you can watch their screen.</p>
+        <a class="btn primary" href="/">Open viewer</a>
+        <h2>Sharing from your browser?</h2>
+        <p>Choose <strong>Share my screen</strong> in the desktop browser viewer, choose what to share, then select <strong>Invite a viewer</strong>. Read out the code or send the invitation link.</p>
         <h2>Have a viewer link?</h2>
         <p>Open it in your browser, or paste it into the viewer. A relay invitation may also ask for the password from the person sharing.</p>
-        <a class="btn primary" href="/">Open viewer</a>
-        <h2 id="browser-gateway">Have a direct invitation or QR code?</h2>
-        <p>Open the invitation in the Lumina app, or scan the QR code with Lumina on your phone.</p>
-        <p>For browser access, the person running the gateway can give you its viewer link. To run your own gateway on a trusted computer with the gateway installed and a private pairing file, use:</p>
+        <h2 id="browser-gateway">Have a direct invitation from the Lumina app?</h2>
+        <p>Open the invitation in Lumina, or scan its QR code with Lumina on your phone. For browser access, ask the person running the gateway for its viewer link.</p>
+        <p>To run the gateway on a trusted computer with a private pairing file, use this command.</p>
         <pre><code>lumina-web-gateway --local-viewer --pairing-file pairing.lumina</code></pre>
         <p>Open the URL it prints on that same computer. Keep the gateway running while you use the viewer.</p>
         <p><a href="https://github.com/bernaferrari/lumina/blob/main/docs/DISTRIBUTION.md#browser-gateway-setup">Start from a source checkout or a managed Linux host</a></p>

@@ -12,8 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
@@ -102,25 +100,22 @@ internal fun ComputerSearchDialog(
     var query by remember { mutableStateOf(initialQuery) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     val results = remember(entries, query) { filterLauncher(entries, query) }
-    val selectedIndex = results.indexOfFirst { it.id == selectedId }
-    val focus = remember { FocusRequester() }
+    val selectedIndex = results.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     fun connect(entry: ComputerSearchEntry) {
         onDismiss()
         entry.onConnect()
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedIndex) { if (selectedIndex >= 0) listState.animateScrollToItem(selectedIndex) }
+    LaunchedEffect(selectedIndex, query) { if (results.isNotEmpty()) listState.scrollToItem(selectedIndex) }
     LuminaPaletteFrame(
         onDismiss = onDismiss,
         footer = l10nMoveEnterOpenEsc,
-        onKeyEvent = { event ->
+        onSearchKey = { event ->
             if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
             when (event.key) {
                 Key.DirectionDown, Key.DirectionUp -> {
                     if (results.isNotEmpty()) {
                         val nextIndex = when {
-                            selectedIndex < 0 && event.key == Key.DirectionDown -> 0
-                            selectedIndex < 0 -> results.lastIndex
                             event.key == Key.DirectionDown -> (selectedIndex + 1).coerceAtMost(results.lastIndex)
                             else -> (selectedIndex - 1).coerceAtLeast(0)
                         }
@@ -129,32 +124,29 @@ internal fun ComputerSearchDialog(
                     true
                 }
                 Key.Enter, Key.NumPadEnter -> {
-                    results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect)
-                    true
-                }
-                Key.Escape -> {
-                    onDismiss()
+                    results.getOrNull(selectedIndex)?.let(::connect)
                     true
                 }
                 else -> false
             }
         },
+        searchField = { fieldModifier ->
+            LuminaSearchField(
+                query = query,
+                onQueryChange = {
+                    query = it
+                    selectedId = null
+                },
+                label = searchLabel,
+                placeholder = stringResource(Res.string.home_search_placeholder),
+                autoFocus = true,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                fieldModifier = fieldModifier,
+                colors = com.lumina.ui.components.bareSearchFieldColors(),
+                onSubmit = { results.getOrNull(selectedIndex)?.let(::connect) },
+            )
+        },
     ) {
-        LuminaSearchField(
-            query = query,
-            onQueryChange = {
-                query = it
-                selectedId = null
-            },
-            label = searchLabel,
-            placeholder = stringResource(Res.string.home_search_placeholder),
-            focusRequester = focus,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            colors = com.lumina.ui.components.bareSearchFieldColors(),
-            onSubmit = { results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect) },
-        )
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         if (results.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.home_search_empty), style = MaterialTheme.typography.titleSmall)
@@ -169,8 +161,6 @@ internal fun ComputerSearchDialog(
                 }) { Text(stringResource(Res.string.ux_add_computer)) }
             }
         } else {
-            // Unselected, Enter opens the first result, so it shows as chosen.
-            val shown = selectedIndex.takeIf { it >= 0 } ?: 0
             LazyColumn(Modifier.heightIn(max = 420.dp), state = listState) {
                 itemsIndexed(results, key = { _, entry -> entry.id }) { index, entry ->
                     LuminaPaletteRow(
@@ -184,7 +174,7 @@ internal fun ComputerSearchDialog(
                             else -> l10nAction
                         },
                         trailingAccent = entry.current,
-                        selected = index == shown,
+                        selected = index == selectedIndex,
                         onClick = { connect(entry) },
                     ) {
                         val swatch = entry.swatch
@@ -196,7 +186,7 @@ internal fun ComputerSearchDialog(
                                 null,
                                 Modifier.size(LuminaIconSize.Small),
                                 tint = if (index ==
-                                    shown
+                                    selectedIndex
                                 ) {
                                     MaterialTheme.colorScheme.primary
                                 } else {

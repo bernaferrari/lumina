@@ -3,6 +3,7 @@
  * handshake inbox for WebHost.
  */
 
+import { readSupportMessage, verifyHost } from "./support-verification.js";
 import { MAX_VIDEO_PAYLOAD_BYTES } from "./protocol.js";
 import { CodecError } from "./errors.js";
 import {
@@ -159,15 +160,32 @@ export async function acceptHostSession(host, session) {
     }
     const credential = host.endpointCredential;
     host.onStatus("Verifying invitation…");
-    performNativeServerHandshake(inbox, credential).then(async (keys) => {
+    let comparingNumbers = false;
+    async function authenticate() {
+      const first = await inbox.waitForBinary(3000);
+      if (!first || host.pc !== pc) return null;
+      const request = readSupportMessage(first);
+      if (!request) return performNativeServerHandshake(inbox, credential, first);
+      if (request.step !== "request" || !host.supportCode || request.code !== host.supportCode) return null;
+      const code = host.supportCode;
+      host.supportCode = null; // Each issued code permits one comparison.
+      comparingNumbers = true;
+      host.onStatus("Waiting for the viewer to confirm the number…");
+      const secret = await verifyHost(inbox, pc, code, request.value, signaling.controller.signal);
+      comparingNumbers = false;
+      if (host.pc !== pc || credential !== host.endpointCredential || !host.invitationIsCurrent()) return null;
+      return performNativeServerHandshake(inbox, secret);
+    }
+    authenticate().then(async (keys) => {
       if (host.pc !== pc) return;
       if (!keys || credential !== host.endpointCredential || !host.invitationIsCurrent()) {
         host.retireViewerTransport();
-        host.onStatus("This viewer needs your invitation link. Share a fresh invitation to try again.", true);
         host.onState("waiting");
         host.resumeViewerPolling();
+        host.onStatus("Couldn’t verify the viewer. Share a new support code or invitation link.", true);
         return;
       }
+      host.supportCode = null; // A verified full link also redeemed the one-time routing code.
       host.controlRecords = new ControlRecords(keys.controlSendRaw, keys.controlRaw);
       host.videoRecords = new EncryptedRecordSender(keys.videoRaw, MAX_VIDEO_PAYLOAD_BYTES - 28);
       host.sessionInbox = createSessionInbox();
@@ -205,11 +223,12 @@ export async function acceptHostSession(host, session) {
     }).catch((error) => {
       if (host.pc !== pc) return;
       host.retireViewerTransport();
-      host.onStatus(error instanceof CodecError
-        ? "This viewer cannot decode the formats available in your browser."
-        : "Update Lumina on the viewing device, then share a fresh invitation to try again.", true);
       host.onState("waiting");
       host.resumeViewerPolling();
+      host.onStatus(error instanceof CodecError
+        ? "This viewer cannot decode the formats available in your browser."
+        : comparingNumbers ? "Screen sharing wasn’t approved. Invite the viewer again for a new code."
+        : "Update Lumina on the viewing device, then share a fresh invitation to try again.", true);
     });
   };
 
@@ -247,6 +266,12 @@ export async function acceptHostSession(host, session) {
     }
     channel.binaryType = "arraybuffer";
     channel.onopen = startWhenReady;
+    channel.onclose = () => {
+      if (host.pc !== pc) return;
+      host.retireViewerTransport();
+      host.resumeViewerPolling();
+      host.onStatus("Viewer disconnected. Create a new invitation to share again.");
+    };
     startWhenReady();
   };
 
@@ -256,7 +281,6 @@ export async function acceptHostSession(host, session) {
     clearTimeout(host.viewerConnectionGrace);
     host.viewerConnectionGrace = null;
     const retire = () => {
-      host.onViewer(false);
       host.onStatus("Viewer disconnected");
       host.retireViewerTransport();
       host.resumeViewerPolling();

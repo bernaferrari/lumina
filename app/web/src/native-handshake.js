@@ -326,14 +326,15 @@ export async function performNativeClientHandshake(control, password) {
  * Host parity with lumina_transport::server_handshake_io. Credentials stay local.
  * @param {NativeHandshakeControl} control
  * @param {string} credential
+ * @param {ArrayBuffer} [firstFrame] Already received client hello.
  */
-export async function performNativeServerHandshake(control, credential) {
+export async function performNativeServerHandshake(control, credential, firstFrame) {
   let shared;
   let authKey;
   let secret;
   try {
     if (!credential || !supportsNativeX25519()) return null;
-    const clientBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
+    const clientBuffer = firstFrame ?? await control.waitForBinary(HELLO_TIMEOUT_MS);
     if (!clientBuffer) return null;
     const clientEnvelope = parseControlEnvelope(clientBuffer);
     if (clientEnvelope?.kind !== MSG_HANDSHAKE) return null;

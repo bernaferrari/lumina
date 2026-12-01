@@ -19,6 +19,10 @@ export class StreamCanvas {
     this.panX = 0;
     this.panY = 0;
     this.framesPresented = 0;
+    this.bitmapPresented = false;
+    this.hasPresentedFrame = false;
+    /** @type {((first: boolean) => void) | null} */
+    this.onPresented = null;
     /** @type {number | null} */
     this.presentedFrameUs = null;
     /** @type {DOMRect | null} */
@@ -84,19 +88,19 @@ export class StreamCanvas {
       }
     }
     this.bitmap = videoFrame;
+    this.bitmapPresented = false;
+    this.presentedFrameUs = null;
     this.frameWidth = videoFrame.displayWidth;
     this.frameHeight = videoFrame.displayHeight;
     if (!this.viewport || !this.resizeObserver) this.resizeToDisplay(false);
-    if (this.redraw()) {
-      this.framesPresented++;
-    } else {
-      this.presentedFrameUs = null;
-    }
+    this.redraw();
   }
   dispose() {
+    this.hasPresentedFrame = false;
     this.presentedFrameUs = null;
     // Reset the backing bitmap as well as retiring frame references.
     this.canvas.width = this.canvas.width;
+    this.canvas.classList?.remove("zoomed");
     this.zoom = 1; this.panX = this.panY = 0;
     this.frameWidth = 0;
     this.frameHeight = 0;
@@ -134,6 +138,7 @@ export class StreamCanvas {
   }
 
   resetViewport() {
+    this.canvas.classList?.remove("zoomed");
     this.zoom = 1; this.panX = this.panY = 0;
     this.redraw();
   }
@@ -150,6 +155,7 @@ export class StreamCanvas {
     const rect = this.canvas.getBoundingClientRect();
     const previous = this.zoom;
     this.zoom = Math.min(4, Math.max(1, this.zoom * factor));
+    if (this.zoom !== previous) this.canvas.classList?.toggle("zoomed", this.zoom > 1);
     const ratio = this.zoom / previous;
     const x = clientX - rect.left - rect.width / 2;
     const y = clientY - rect.top - rect.height / 2;
@@ -197,6 +203,13 @@ export class StreamCanvas {
     this.ctx.imageSmoothingQuality = this.smoothScaling ? "high" : "low";
     this.ctx.drawImage(this.bitmap, offsetX, offsetY, drawW, drawH);
     this.presentedFrameUs = this.bitmap.timestamp;
+    if (!this.bitmapPresented) {
+      this.bitmapPresented = true;
+      this.framesPresented++;
+      const first = !this.hasPresentedFrame;
+      this.hasPresentedFrame = true;
+      this.onPresented?.(first);
+    }
     return true;
   }
 

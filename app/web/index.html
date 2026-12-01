@@ -15,30 +15,27 @@
     <link rel="preload" href="fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="fonts/dm-sans.css" />
     <link rel="stylesheet" href="styles/main.css?v=4" />
+    <link rel="stylesheet" href="styles/connect.css" />
   </head>
-  <body>
+  <body class="browser-viewer">
     <div id="app" class="app">
         <header class="top-bar" id="top-bar">
+          <div class="watch-title">
+            <h1>Shared screen</h1>
+            <span class="watching-label" id="watch-mode-label">View only</span>
+          </div>
           <div class="brand">
-            <span class="brand-mark" aria-hidden="true"></span>
             <div>
               <p class="brand-name">Lumina</p>
               <p class="brand-sub" id="status-label" role="status" aria-live="polite">Remote desktop</p>
             </div>
           </div>
           <div class="metrics" id="metrics" hidden>
-            <button type="button" class="health-summary" id="health-summary" aria-expanded="false" aria-haspopup="true" title="Connection health">
-              <span class="health-metric">
-                <span class="health-label">RTT</span>
-                <span class="health-value" id="hd-rtt">—</span>
-              </span>
-              <span class="health-metric">
-                <span class="health-label">FPS</span>
-                <span class="health-value" id="hd-fps">—</span>
-              </span>
-              <span class="health-metric">
-                <span class="health-label">Mbps</span>
-                <span class="health-value" id="hd-bitrate">—</span>
+            <button type="button" class="health-summary" id="health-summary" aria-expanded="false" aria-controls="health-panel" title="Connection health">
+              <span id="health-readings">
+                <span class="health-metric"><span class="metric-name">Latency</span><span class="health-value" id="hd-rtt">—</span><span class="metric-unit">ms</span></span>
+                <span class="health-metric"><span class="metric-name">Frame rate</span><span class="health-value" id="hd-fps">—</span><span class="metric-unit">fps</span></span>
+                <span class="health-metric"><span class="metric-name">Bitrate</span><span class="health-value" id="hd-bitrate">—</span><span class="metric-unit">Mbps</span></span>
               </span>
               <span class="signal-bars" id="signal-bars" aria-hidden="true">
                 <span class="bar"></span>
@@ -50,7 +47,7 @@
             <select id="display-select" class="display-select" hidden aria-label="Switch remote display"></select>
             <div class="health-panel" id="health-panel" hidden>
               <canvas id="rtt-sparkline" width="240" height="56" aria-label="RTT history"></canvas>
-              <p class="health-panel-label">RTT · last 30s</p>
+              <p class="health-panel-label">Latency over the last 30 seconds</p>
             </div>
           </div>
           <div class="top-actions">
@@ -58,121 +55,144 @@
               <input type="checkbox" id="smooth-scaling" checked />
               <span>Smooth</span>
             </label>
-            <button type="button" class="btn ghost btn-help" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+            <button type="button" class="btn ghost btn-help" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><span class="keyboard-glyph" aria-hidden="true"></span></button>
             <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
             <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle dark and light theme" title="Toggle theme (light/dark)">☾</button>
+            <button type="button" class="watch-options-button" id="watch-options-toggle" popovertarget="watch-options" aria-label="Viewing options" title="Viewing options" hidden>
+              <span aria-hidden="true">•••</span>
+            </button>
           </div>
         </header>
 
       <main class="stage" id="stage">
-        <section class="connect-card" id="connect-card">
-          <h1>Connect to a computer</h1>
-          <p class="lede">Paste the invitation from the computer you want to use.</p>
-          <form id="connect-form" class="connect-form" novalidate>
-            <label>
-              <span>Invitation or gateway address</span>
-              <input
-                type="text"
-                id="host-input"
-                name="host"
-                spellcheck="false"
-                autocapitalize="off"
-                placeholder="Link or office.local"
-                autocomplete="off"
-                required
-              />
-            </label>
-            <p class="field-error" id="host-input-error" role="alert" hidden></p>
-            <label id="relay-password-row" hidden>
-              <span>Relay connection password</span>
-              <input
-                type="password"
-                id="relay-password"
-                name="relayPassword"
-                placeholder="From the person hosting"
-                autocomplete="current-password"
-              />
-            </label>
-            <p class="field-error" id="relay-password-error" role="alert" hidden></p>
-            <p class="connection-feedback" id="connection-feedback" role="status" hidden></p>
-            <ul class="recent-hosts" id="recent-hosts" hidden></ul>
-            <ul class="recent-hosts" id="relay-devices" hidden></ul>
-            <div class="invitation-action" id="invitation-action" hidden>
-              <p id="invitation-message" role="status"></p>
-              <a class="btn primary btn-large" id="invitation-open" referrerpolicy="no-referrer"></a>
-              <a id="invitation-setup" href="/install.html#browser-gateway">Use this invitation in a browser</a>
+        <section class="connect-home" id="connect-card" aria-labelledby="connect-heading">
+          <div class="connect-intro">
+            <div class="computer-print" aria-hidden="true">
+              <img src="/icons/remote-computer.png" alt="" width="512" height="352" />
             </div>
-            <button type="submit" class="btn primary btn-large" id="btn-connect">Connect</button>
-            <button type="button" class="btn ghost btn-sso" id="btn-sso" hidden>
-              Sign in with SSO
-            </button>
-            <p class="hint" id="sso-user-chip" hidden></p>
-          <details class="advanced" id="advanced">
-            <summary>Advanced connection</summary>
-            <label>
-              <span>Relay server</span>
-              <input type="url" id="relay-url" name="relayUrl" placeholder="https://relay.example.com" autocomplete="off" spellcheck="false" />
-            </label>
-            <p class="field-error" id="relay-url-error" role="alert" hidden></p>
-            <label>
-              <span>Custom gateway address</span>
-              <input
-                type="url"
-                id="ws-url"
-                name="wsUrl"
-                spellcheck="false"
-                autocapitalize="off"
-                placeholder="ws://127.0.0.1:8090"
-                autocomplete="off"
-              />
-            </label>
-            <p class="field-error" id="ws-url-error" role="alert" hidden></p>
-            <p class="advanced-help">Enter an override only if your administrator supplied one.</p>
-          </details>
-          <nav class="connect-links" id="connect-hint" aria-label="Other connection options">
-            <a href="/install.html" id="extension-link">Setup help</a>
-            <a href="/vnc.html">Use VNC</a>
-            <span class="hint-dev" id="connect-hint-dev" hidden>
-              Developer setup: see the project README.
-            </span>
-          </nav>
-          <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
-            Install app
-          </button>
-          <button type="button" class="btn ghost btn-share" id="btn-share" hidden>
-            Share this computer
-          </button>
-          <button type="button" class="btn ghost btn-screen-share" id="btn-screen-share">
-            Share screen (view only)
-          </button>
-          </form>
-          <div id="host-enrollment" hidden>
-            <p id="host-enrollment-destination" class="hint"></p>
-            <label>
-              <span>Relay enrollment token</span>
-              <input id="host-enrollment-token" type="password" autocomplete="off" spellcheck="false" />
-            </label>
-            <button type="button" class="btn ghost" id="btn-host-enroll">Enroll this browser</button>
+            <h1 id="connect-heading">Connect to a computer</h1>
+            <p class="lede">Ask the person sharing for their six-digit support code or invitation link.</p>
+          </div>
+          <div class="connect-controls">
+            <form id="connect-form" class="connect-form" novalidate>
+              <label>
+                <span>Support code, invitation, or address</span>
+                <input
+                  type="text"
+                  id="host-input"
+                  name="host"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  placeholder="123 456, link, or hostname"
+                  autocomplete="off"
+                  required
+                />
+              </label>
+              <p class="field-error" id="host-input-error" role="alert" hidden></p>
+              <label id="relay-password-row" hidden>
+                <span>Relay connection password</span>
+                <input
+                  type="password"
+                  id="relay-password"
+                  name="relayPassword"
+                  placeholder="From the person hosting"
+                  autocomplete="current-password"
+                />
+              </label>
+              <p class="field-error" id="relay-password-error" role="alert" hidden></p>
+              <p class="connection-feedback" id="connection-feedback" role="status" hidden></p>
+              <div class="invitation-action" id="invitation-action" hidden>
+                <p id="invitation-message" role="status"></p>
+                <a class="btn primary btn-large" id="invitation-open" referrerpolicy="no-referrer"></a>
+                <a id="invitation-setup" href="/install.html#browser-gateway">Use this invitation in a browser</a>
+              </div>
+              <button type="submit" class="btn primary btn-large" id="btn-connect">Connect</button>
+              <button type="button" class="btn ghost" id="btn-cancel-connect" hidden>Cancel connection</button>
+              <details class="advanced known-computers" id="known-computers" hidden>
+                <summary>Known computers</summary>
+                <ul class="recent-hosts" id="recent-hosts" aria-label="Recent gateway connections" hidden></ul>
+                <ul class="recent-hosts" id="relay-devices" aria-label="Relay computers" hidden></ul>
+              </details>
+              <button type="button" class="btn ghost btn-sso" id="btn-sso" hidden>
+                Sign in with SSO
+              </button>
+              <p class="hint" id="sso-user-chip" hidden></p>
+              <details class="advanced" id="advanced">
+                <summary>Advanced connection</summary>
+                <label>
+                  <span>Relay server</span>
+                  <input type="url" id="relay-url" name="relayUrl" placeholder="https://relay.example.com" autocomplete="off" spellcheck="false" />
+                </label>
+                <p class="field-error" id="relay-url-error" role="alert" hidden></p>
+                <label>
+                  <span>Custom gateway address</span>
+                  <input
+                    type="url"
+                    id="ws-url"
+                    name="wsUrl"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    placeholder="ws://127.0.0.1:8090"
+                    autocomplete="off"
+                  />
+                </label>
+                <p class="field-error" id="ws-url-error" role="alert" hidden></p>
+                <p class="advanced-help">Enter an override only if your administrator supplied one.</p>
+              </details>
+              <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
+                Install app
+              </button>
+              <button type="button" class="btn ghost btn-share" id="btn-share" hidden>
+                Share this computer
+              </button>
+            </form>
+            <div class="connect-secondary">
+              <button type="button" class="share-screen-link" id="btn-screen-share" aria-labelledby="screen-share-label" aria-describedby="screen-share-hint" hidden>
+                <span class="screen-glyph" aria-hidden="true"></span>
+                <span class="share-copy">
+                  <span id="screen-share-label">Share my screen</span>
+                  <span id="screen-share-hint">Invite someone to watch. You keep control.</span>
+                </span>
+              </button>
+              <p id="screen-share-status" class="sharing-feedback" role="status" hidden></p>
+              <nav class="connect-links" id="connect-hint" aria-label="Other connection options">
+                <a href="/install.html" id="extension-link">Setup guide</a>
+                <a href="/vnc.html">VNC viewer</a>
+                <span class="hint-dev" id="connect-hint-dev" hidden>
+                  Developer setup: see the project README.
+                </span>
+              </nav>
+            </div>
+            <form id="host-enrollment" hidden>
+              <p id="host-enrollment-destination" class="hint"></p>
+              <label>
+                <span>Relay enrollment token</span>
+                <input id="host-enrollment-token" type="password" autocomplete="off" spellcheck="false" />
+              </label>
+              <button type="submit" class="btn ghost" id="btn-host-enroll">Enroll this browser</button>
+            </form>
           </div>
         </section>
 
         <section class="host-card" id="host-card" hidden>
-          <h2>Sharing screen · view only</h2>
-          <div class="host-device-row">
-            <span class="host-label">Device ID:</span>
-            <code class="host-device-id" id="host-device-id">—</code>
-          </div>
-          <p class="host-status" id="host-status">Initializing…</p>
-          <p class="host-conn-info" id="host-conn-info" hidden></p>
-          <div class="host-quality" id="host-quality" hidden>
-            <button type="button" data-quality="quality" class="quality-chip" aria-pressed="false">Quality</button>
-            <button type="button" data-quality="balanced" class="quality-chip active" aria-pressed="true">Balanced</button>
-            <button type="button" data-quality="data-saver" class="quality-chip" aria-pressed="false">Data Saver</button>
-          </div>
+          <h2 id="host-heading">Ready to share</h2>
+          <p class="host-status" id="host-status" role="status">Preparing to share…</p>
           <div class="host-actions">
-            <button type="button" class="btn primary" id="btn-stop-share">Stop sharing</button>
-            <button type="button" class="btn ghost" id="btn-copy-device-id">Invitation link</button>
+            <button type="button" class="btn primary" id="btn-copy-device-id">Invite a viewer</button>
+            <button type="button" class="btn ghost" id="btn-stop-share">Stop sharing</button>
           </div>
+          <details class="host-details">
+            <summary>Sharing settings</summary>
+            <fieldset class="host-quality" id="host-quality" hidden>
+              <legend>Video quality</legend>
+              <button type="button" data-quality="quality" class="quality-chip" aria-pressed="false">High quality</button>
+              <button type="button" data-quality="balanced" class="quality-chip active" aria-pressed="true">Balanced</button>
+              <button type="button" data-quality="data-saver" class="quality-chip" aria-pressed="false">Data saver</button>
+            </fieldset>
+            <p class="host-conn-info" id="host-conn-info" hidden></p>
+            <span class="host-label">Relay device ID</span>
+            <code class="host-device-id" id="host-device-id">—</code>
+          </details>
         </section>
 
         <div class="canvas-wrap" id="canvas-wrap" hidden>
@@ -180,8 +200,9 @@
           <div class="collab-cursors" id="collab-cursors" aria-hidden="true"></div>
           <div class="canvas-overlay" id="canvas-overlay" hidden>
             <div class="overlay-content">
-              <p id="overlay-message">Connecting…</p>
+              <p id="overlay-message" role="status">Connecting…</p>
               <button type="button" class="btn primary" id="btn-reconnect" hidden>Reconnect</button>
+              <button type="button" class="btn ghost" id="btn-back-to-computers" hidden>Back to computers</button>
               <button type="button" class="btn ghost" id="btn-reconnect-cancel" hidden>Cancel</button>
             </div>
           </div>
@@ -212,6 +233,18 @@
         <span class="assistive-status" id="file-announcement" role="status"></span>
         <span class="path-chip" id="path-chip">Direct</span>
       </footer>
+      <div id="watch-options" popover="auto" role="group" aria-label="Viewing options">
+        <div class="zoom-controls" role="group" aria-label="Zoom">
+          <button type="button" id="watch-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <output id="watch-zoom-level" aria-label="Zoom level">100%</output>
+          <button type="button" id="watch-zoom" aria-label="Zoom in" title="Zoom in">+</button>
+        </div>
+        <button type="button" id="watch-fit">Fit screen</button>
+        <button type="button" id="watch-fullscreen">Full screen</button>
+        <details id="watch-diagnostics">
+          <summary>Connection details</summary>
+        </details>
+      </div>
     </div>
 
     <dialog id="display-dialog" class="dialog" aria-labelledby="display-title">
@@ -263,33 +296,59 @@
     </dialog>
     <dialog id="share-dialog" class="dialog" aria-labelledby="share-title">
       <form method="dialog" id="share-form">
-        <h2 id="share-title">Share this computer</h2>
-        <p class="lede">
-          Send this invitation link to your viewer. They can watch in their browser without installing an app.
-        </p>
-        <div class="share-qr" id="share-qrcode" role="img" aria-label="QR code for the share link"></div>
-        <p class="share-code" hidden><strong id="share-code"></strong></p>
-        <label class="share-url-field">
-          <span>Share link</span>
-          <input type="url" id="share-url" readonly placeholder="https://…" autocomplete="off" />
-        </label>
-        <p class="hint" id="share-status" data-tone="muted">Generating support code…</p>
+        <h2 id="share-title">Invite someone to watch</h2>
+        <p class="lede">Ask the viewer to enter this code at <strong id="share-viewer-address">Lumina</strong>. You’ll both see a second number to compare before they can watch.</p>
+        <p id="share-relay-hint" class="hint" hidden></p>
+        <div class="share-code">
+          <span>Support code</span>
+          <strong id="share-code">—</strong>
+          <button type="button" class="copy-code" id="share-copy-code" aria-label="Copy code" disabled>Copy</button>
+        </div>
+        <details class="share-alternative">
+          <summary>Use an invitation link</summary>
+          <p>Anyone with this link can watch until it expires.</p>
+          <div class="share-qr" id="share-qrcode" role="img" aria-label="Scan to open the invitation"></div>
+          <label class="share-url-field">
+            <span>Invitation link</span>
+            <input type="url" id="share-url" readonly autocomplete="off" />
+          </label>
+          <button type="button" class="btn ghost" id="btn-share-copy" disabled>Copy link</button>
+        </details>
+        <p class="hint" id="share-expiry"></p>
+        <p class="hint" id="share-status" role="status" data-tone="muted">Creating invitation…</p>
         <div class="dialog-actions">
-          <button type="button" class="btn ghost" id="share-done">Done</button>
-          <button type="button" class="btn primary" id="btn-share-copy">Copy link</button>
+          <button type="button" class="btn ghost" id="share-renew">New code</button>
+          <button type="button" class="btn primary" id="share-done">Done</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="verify-viewer" class="dialog" aria-labelledby="verify-title" aria-describedby="verify-instruction">
+      <form method="dialog">
+        <h2 id="verify-title">Verify screen sharing</h2>
+        <p id="verify-instruction">Read this number to each other. Continue only if both screens show the same number.</p>
+        <output class="verification-number"></output>
+        <div class="dialog-actions">
+          <button class="btn ghost" value="cancel" autofocus>Cancel</button>
+          <button class="btn primary" value="allow">Numbers match</button>
         </div>
       </form>
     </dialog>
 
     <dialog id="help-dialog" class="dialog help-dialog" aria-labelledby="help-title">
       <form method="dialog">
-        <h2 id="help-title">Keyboard shortcuts and touch</h2>
-        <p>Direct touch: tap to click, slide to drag. Trackpad: slide to move the pointer, tap to click; turn on Drag to drag. In either mode, hold or tap with two fingers to right-click, slide two fingers to scroll, and pinch to zoom and pan. Fit screen resets zoom.</p>
-        <p>While the remote desktop is focused, keys and shortcuts go to the computer. Press Ctrl+Alt+Escape to return to Lumina controls. The shortcuts below apply when the remote desktop is not focused.</p>
+        <h2 id="help-title">Viewer shortcuts</h2>
+        <p class="remote-input-help">Click the remote screen to send keystrokes. Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> to return to the viewer controls.</p>
+        <details class="remote-input-help">
+          <summary>Touch controls</summary>
+          <p>In Direct touch, tap to click and slide to drag. In Trackpad, slide to move the pointer and tap to click. Turn on Drag to hold the mouse button.</p>
+          <p>Hold or tap with two fingers to right-click. Slide two fingers to scroll, or pinch to zoom. Fit screen resets the zoom.</p>
+        </details>
+        <p>These shortcuts work when the viewer controls have focus.</p>
         <ul class="shortcut-list">
-          <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span><span class="shortcut-desc">Paste clipboard to remote</span></li>
+          <li class="remote-input-help"><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span><span class="shortcut-desc">Paste clipboard to remote</span></li>
           <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span><span class="shortcut-desc">Capture a screenshot</span></li>
-          <li><span class="shortcut-keys"><kbd>Esc</kbd></span><span class="shortcut-desc">Disconnect / close overlay</span></li>
+          <li class="remote-input-help"><span class="shortcut-keys"><kbd>Esc</kbd></span><span class="shortcut-desc">Disconnect from the remote desktop</span></li>
           <li><span class="shortcut-keys"><kbd>F11</kbd></span><span class="shortcut-desc">Toggle fullscreen</span></li>
           <li><span class="shortcut-keys"><kbd>?</kbd></span><span class="shortcut-desc">Show this help</span></li>
         </ul>

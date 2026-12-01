@@ -99,6 +99,7 @@ export class WebHost {
     // Never supplied to registration or signaling: only the owner's invitation.
     /** @type {string | null} */
     this.endpointCredential = null;
+    this.supportCode = null;
     /** @type {any} */
     this.controlRecords = null;
     /** @type {any} */
@@ -403,6 +404,7 @@ export class WebHost {
 
   /** Retire one viewer's resources while retaining the captured screen. */
   retireViewerTransport() {
+    const wasStreaming = Boolean(this.negotiatedProfile);
     if (this.viewerConnectionGrace !== null) clearTimeout(this.viewerConnectionGrace);
     this.viewerConnectionGrace = null;
     this.cancelViewerWait?.();
@@ -451,6 +453,7 @@ export class WebHost {
     this.currentSessionId = null;
     this.currentSessionToken = null;
     this.currentSessionRelayBaseUrl = null;
+    if (wasStreaming) this.onViewer(false);
   }
 
   /** @param {{ relayBaseUrl: string, sessionId: string, sessionToken: string }} room */
@@ -481,6 +484,7 @@ export class WebHost {
     this.deviceId = null;
     this.token = null;
     this.endpointCredential = null;
+    this.supportCode = null;
     this.retiredSessions.clear();
     this.onState("stopped");
     this.onStatus("Stopped");
@@ -493,15 +497,22 @@ export class WebHost {
 
   getInvitation() {
     if (!this.capturing || !this.invitationIsCurrent() || !this.deviceId || !this.token) return null;
-    return { deviceId: this.deviceId, token: this.token, credential: this.endpointCredential };
+    return {
+      deviceId: this.deviceId,
+      token: this.token,
+      credential: this.endpointCredential,
+      code: this.supportCode,
+      expiresAt: Date.now() + (this.invitationDeadline - performance.now()),
+    };
   }
 
   /** Fresh owner authorization; relay code expiry never grants a longer lifetime. */
-  createInvitation(lifetimeSeconds = 300) {
+  createInvitation(lifetimeSeconds = 300, supportCode = "") {
     if (!this.capturing || !this.deviceId || !this.token) throw new Error("Start sharing your screen first.");
     const lifetimeMs = Math.min(300, Math.max(1, Number(lifetimeSeconds) || 300)) * 1000;
     this.retireViewerTransport();
     if (this.invitationTimer) clearTimeout(this.invitationTimer);
+    this.supportCode = /^\d{6}$/.test(supportCode) ? supportCode : null;
     this.endpointCredential = bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
     this.invitationDeadline = performance.now() + lifetimeMs;
     const credential = this.endpointCredential;
@@ -524,10 +535,10 @@ export class WebHost {
     this.invitationTimer = null;
     this.invitationDeadline = 0;
     this.endpointCredential = null;
+    this.supportCode = null;
     this.retireViewerTransport();
-    this.onViewer(false);
     this.onState("waiting");
-    this.onStatus("Invitation expired. Create a new invitation link to keep sharing.");
+    this.onStatus("Sharing access expired. Invite the viewer again for a new code or link.");
   }
 
   resumeViewerPolling() {

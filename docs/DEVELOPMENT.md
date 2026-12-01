@@ -110,12 +110,11 @@ Before capturing, dismiss the computer's notifications. Check every image for pe
   can't connect.
 - **Rust changes need a restart.** Hot Reload only reloads Kotlin UI. After changing Rust, rebuild the
   debug native build and relaunch.
-- **Rust dev profile defaults.** `rust/Cargo.toml` sets `debug = false` and `incremental = false` in
-  `[profile.dev]` to keep `rust/target/` from growing to multiple gigabytes across crates and mobile
-  targets. When iterating locally on Rust code or debugging native crashes, opt into fast incremental
-  rebuilds and line-table symbols with environment variables:
-  `CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_DEBUG=line-tables-only cargo test ...` (or export them in
-  your shell, and reclaim space later with `make rust-prune`).
+- **Rust dev builds** keep incremental compilation for local crates and omit DWARF in dev and test.
+  For source locations in a local debug build, use `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+  To reclaim space while keeping dependency libraries and incremental caches, run
+  `./scripts/prune-rust-target.sh old-tests`. This keeps the newest build of each test or example,
+  any copy built in the last 48 hours, and executables linked to another output.
 - **Signing.** Android release signing reads `lumina.android.signing.*` Gradle properties or
   `LUMINA_ANDROID_*` environment variables (see [`app/android/build.gradle.kts`](../app/android/build.gradle.kts)).
   Never commit keystores. Without one, the release APK is unsigned, unless

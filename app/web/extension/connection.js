@@ -1,8 +1,13 @@
+export class ViewerUrlError extends Error {}
+
 /** Keep configuration errors in the popup rather than opening a broken tab. */
 export function buildConnectUrl(viewerUrl, host) {
   const url = parseViewerUrl(viewerUrl);
-  if (!host.trim()) throw new Error("Enter a computer address or complete pairing invitation.");
-  if (/^\d{9}$/.test(host.trim())) throw new Error("Paste the computer’s complete pairing invitation. A 9-digit ID alone cannot authenticate the viewer.");
+  if (!host.trim()) throw new Error("Enter a support code, invitation link, or computer address.");
+  if (/^\d{3}[ -]?\d{3}[ -]?\d{3}$/.test(host.trim())) throw new Error("Paste the computer’s complete pairing invitation. A 9-digit ID alone cannot authenticate the viewer.");
+  if (/^[\d -]+$/.test(host.trim()) && !/^\d{3}[ -]?\d{3}$/.test(host.trim())) {
+    throw new Error("Enter all six digits of the support code.");
+  }
   const invitation = invitationFragment(host);
   if (invitation) {
     url.searchParams.delete("host");
@@ -17,12 +22,12 @@ export function buildConnectUrl(viewerUrl, host) {
 
 function parseViewerUrl(value) {
   let url;
-  try { url = new URL(value.trim()); } catch { throw new Error("Enter the viewer URL supplied by your administrator."); }
+  try { url = new URL(value.trim()); } catch { throw new ViewerUrlError("Enter the viewer URL from your Lumina setup."); }
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
-    throw new Error("Use an http:// or https:// viewer URL without a username or password.");
+    throw new ViewerUrlError("Use an http:// or https:// viewer URL without a username or password.");
   }
   if ([...url.searchParams.keys()].some(key => /key|token|password/i.test(key))) {
-    throw new Error("Enter a viewer URL without credentials.");
+    throw new ViewerUrlError("Enter a viewer URL without credentials.");
   }
   url.hash = "";
   return url;
@@ -35,12 +40,20 @@ export function rememberableViewerUrl(value) {
 
 function invitationFragment(input, wrapped = false) {
   const value = input.trim();
+  if (/^\d{3}[ -]?\d{3}$/.test(value)) {
+    return new URLSearchParams({ code: value.replace(/[ -]/g, "") }).toString();
+  }
   if (/^lumina:\/\//i.test(value)) {
     return new URLSearchParams({ pairing: value.replace(/^lumina:\/\//i, "lumina://") }).toString();
   }
   let source;
   try { source = new URL(value); } catch { return null; }
   const fragment = new URLSearchParams(source.hash.slice(1));
+  if (fragment.has("code") && !fragment.has("key")) {
+    const code = fragment.get("code");
+    if ([...fragment.keys()].length === 1 && /^\d{6}$/.test(code)) return fragment.toString();
+    throw new Error("Use the complete invitation link from the computer.");
+  }
   if (fragment.has("pairing")) {
     const nested = !wrapped && invitationFragment(fragment.get("pairing"), true);
     if (nested) return nested;
@@ -75,6 +88,7 @@ function invitationFragment(input, wrapped = false) {
 
 export function rememberableHost(value) {
   const host = value.trim();
+  if (/^[\d -]+$/.test(host)) return "";
   try { return invitationFragment(host) ? "" : host; }
   catch { return ""; }
 }

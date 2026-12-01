@@ -23,6 +23,10 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.desktop_floating
+import com.lumina.ui.res.desktop_scrolling
+import com.lumina.ui.res.desktop_tiling
+import com.lumina.ui.res.desktop_workspace_layout
 import com.lumina.ui.res.companion_close_keyboard
 import com.lumina.ui.res.settings_selected
 import com.lumina.ui.res.fine_controls_unavailable
@@ -42,7 +46,9 @@ import com.lumina.ui.res.session_exit_full_screen
 import com.lumina.ui.res.session_full_screen
 import com.lumina.ui.res.session_hide
 import com.lumina.ui.res.companion_video_not_streaming
-import com.lumina.ui.res.msg_mode
+import com.lumina.ui.res.session_trackpad
+import com.lumina.ui.res.sui_pointer_tap_to_click
+import com.lumina.ui.res.desktop_workspace_maps
 import com.lumina.ui.res.session_open
 import com.lumina.ui.res.session_options_for
 import com.lumina.ui.res.session_session_tools
@@ -57,7 +63,7 @@ import com.lumina.ui.res.common_disconnect
 import com.lumina.ui.res.ui_fit_desktop_264c45
 import com.lumina.ui.res.ui_menu_57f5f5
 import com.lumina.ui.res.ui_pinned_f93121
-import com.lumina.ui.res.ui_pointer_bc5de0
+import com.lumina.ui.res.sui_pointer_mode
 import com.lumina.ui.res.ui_refresh_controls_24873c
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_save_screenshot_e56ce5
@@ -102,6 +108,45 @@ class FineControlLayoutTest {
         File("build/outputs/fine-control/$name.png").apply {
             parentFile.mkdirs()
             writeBytes(image.encodeToData()!!.bytes)
+        }
+    }
+
+    @Test fun windowsCanSetEachLayoutOnTheActiveWorkspace() {
+        var snapshot by mutableStateOf(fineControlFixture())
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionWindowPicker(snapshot, true, actions::add, {})
+            }
+        }
+        try {
+            val label = l10n(Res.string.desktop_workspace_layout, 1)
+            scene.draw("windows-without-layout-support")
+            assertFalse(scene.nodes().any { it.named(label) })
+            snapshot = snapshot.copy(capabilities = snapshot.capabilities + "workspace_layout")
+            scene.draw("windows-with-layout-control")
+            val modes = listOf(
+                "floating" to Res.string.desktop_floating,
+                "scrolling" to Res.string.desktop_scrolling,
+                "dwindle" to Res.string.desktop_tiling,
+            )
+            for ((mode, name) in modes) {
+                val modeName = l10n(name)
+                scene.nodes().single { it.named(label) }.config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("workspace-layout-menu")
+                val option = scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.Selected) == false && descendants(node).any { it.text(modeName) }
+                }
+                option.config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("layout-awaiting-host")
+                assertEquals(DesktopCompanionAction("workspace_layout", "1@$mode").scopedTo(snapshot), actions.single())
+                actions.clear()
+                snapshot = snapshot.copy(workspaces = snapshot.workspaces.map { if (it.active) it.copy(layout = mode) else it })
+                scene.draw("layout-confirmed")
+                assertEquals(modeName, scene.nodes().single { it.named(label) }.config[SemanticsProperties.StateDescription])
+            }
+        } finally {
+            scene.close()
         }
     }
 
@@ -181,6 +226,12 @@ class FineControlLayoutTest {
             }
             try {
                 scene.draw("picker-overview-$width-$scale")
+                assertFalse(scene.nodes().any { it.named(l10n(Res.string.session_tile, "camera.rs")) })
+                val maps = scene.nodes().single {
+                    it.text(l10n(Res.string.desktop_workspace_maps)) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
+                maps.config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("picker-overview-expanded-$width-$scale")
                 val header = scene.nodes().single { node ->
                     node.config.getOrNull(SemanticsProperties.ContentDescription)?.any {
                         it.startsWith("Workspace 1,")
@@ -504,6 +555,7 @@ class FineControlLayoutTest {
         var error by mutableStateOf<String?>(null)
         var status by mutableStateOf<String?>(null)
         var refreshes = 0
+        var hostRecovered = false
         val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
         val actions = mutableListOf<DesktopCompanionAction>()
         val snapshot = fineControlFixture().copy(
@@ -515,7 +567,7 @@ class FineControlLayoutTest {
                     true, snapshot, false, error, false,
                     onRefresh = {
                         refreshes++
-                        error = null
+                        if (hostRecovered) error = null
                     }, onDismiss = {}, onDisconnect = {},
                     onInvokeAction = {
                         actions += it
@@ -531,7 +583,7 @@ class FineControlLayoutTest {
         }
         fun settle() = repeat(3) {
             Snapshot.sendApplyNotifications()
-            scene.render()
+            scene.render().close()
         }
         fun click(node: SemanticsNode) {
             node.config[SemanticsActions.OnClick].action!!.invoke()
@@ -583,13 +635,16 @@ class FineControlLayoutTest {
                 settle()
             }
             click(expectNode { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            val refresh = expectNode {
+                it.text(l10n(Res.string.ui_refresh_controls_24873c)) && it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+            // Background polls keep observing the outage until the host recovers.
+            hostRecovered = true
             val beforeRefresh = refreshes
-            click(
-                expectNode {
-                    it.text(l10n(Res.string.ui_refresh_controls_24873c)) && it.config.getOrNull(SemanticsActions.OnClick) != null
-                },
-            )
+            refresh.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(beforeRefresh + 1, refreshes)
+            settle()
+            assertFalse(scene.nodes().any { it.text(failure) })
             assertEquals(listOf(action), actions, "Refreshing metadata must never rerun a command")
             assertEquals(videoBounds, expectNode { it.named(l10n(Res.string.ui_remote_desktop_video_3d41ec)) }.boundsInRoot)
         } finally {
@@ -709,19 +764,19 @@ class FineControlLayoutTest {
             }
             assertFalse(
                 scene.nodes().any {
-                    it.text(l10n(Res.string.msg_mode, "Trackpad"))
+                    it.text(l10n(Res.string.session_trackpad))
                 },
                 "Pointer choices stay inside their section",
             )
-            scene.nodes().single { it.text(l10n(Res.string.ui_pointer_bc5de0)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.text(l10n(Res.string.sui_pointer_mode)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("overflow-pointer")
             val trackpad = scene.nodes().single {
-                it.text(l10n(Res.string.msg_mode, "Trackpad")) &&
+                it.text(l10n(Res.string.session_trackpad)) &&
                     it.config.getOrNull(SemanticsProperties.Selected) != null
             }
             val touch = scene.nodes().single {
-                it.text(l10n(Res.string.msg_mode, "Touch")) &&
+                it.text(l10n(Res.string.sui_pointer_tap_to_click)) &&
                     it.config.getOrNull(SemanticsProperties.Selected) != null
             }
             assertTrue(trackpad.config[SemanticsProperties.Selected])
@@ -745,7 +800,7 @@ class FineControlLayoutTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(start + frame * 16_000_000L)
             }
-            assertFalse(scene.nodes().any { it.text(l10n(Res.string.msg_mode, "Trackpad")) }, "Escape returns to the parent menu")
+            assertFalse(scene.nodes().any { it.text(l10n(Res.string.session_trackpad)) }, "Escape returns to the parent menu")
             assertTrue(scene.nodes().any { it.text(l10n(Res.string.settings_title)) }, "The parent menu remains open")
             scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
@@ -799,7 +854,7 @@ class FineControlLayoutTest {
             listOf(
                 l10n(Res.string.ui_view_69bd4e),
                 l10n(Res.string.ui_capture_share_3da814),
-                l10n(Res.string.ui_pointer_bc5de0),
+                l10n(Res.string.sui_pointer_mode),
                 l10n(Res.string.settings_title),
                 l10n(Res.string.session_reconnect),
                 l10n(Res.string.common_disconnect),

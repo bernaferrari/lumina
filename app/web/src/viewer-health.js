@@ -147,6 +147,7 @@ export function createHealthMonitor({ els, stream, getWebRtc, setPathChip, doc =
     healthTimer = null;
     rttHistory = [];
     Object.assign(latestMetrics, { fps: null, bitrateMbps: null, latencyMs: null });
+    renderHealthDashboard();
   }
 
   function start() {

@@ -214,7 +214,7 @@ export async function waitForHostViewer(host) {
   if (!host.deviceId || !host.token) throw new Error("Not registered");
   if (host.viewerWaitPromise) return host.viewerWaitPromise;
   host.onState("waiting");
-  host.onStatus(`Device ID: ${host.deviceId} — waiting for viewer…`);
+  host.onStatus("Waiting for a viewer to use your invitation…");
   const owner = {
     generation: host.registrationGeneration,
     deviceId: host.deviceId,

@@ -26,7 +26,7 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::sso::OidcClaims;
-use crate::store::{StoreResult, configure_connection};
+use crate::store::{StoreResult, configure_connection, file_connection_manager};
 use crate::util::now_epoch;
 
 /// One bound device↔identity row.
@@ -48,7 +48,7 @@ struct SsoPool(Pool<SqliteConnectionManager>);
 
 impl SsoPool {
     fn file(path: &Path) -> Result<Self> {
-        let manager = SqliteConnectionManager::file(path).with_init(configure_connection);
+        let manager = file_connection_manager(path)?;
         Ok(Self(
             Pool::builder()
                 .max_size(4)

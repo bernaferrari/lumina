@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
@@ -21,7 +20,12 @@ import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
-/** One-time 6-digit code from the person sharing their screen (CRD-style remote support). */
+internal fun supportCodeDigits(value: String): String? =
+    value.filterNot { it.isWhitespace() || it == '-' }.takeIf { digits ->
+        digits.length == 6 && digits.all { it in '0'..'9' }
+    }
+
+/** One-time code from the person sharing their screen. */
 @Composable
 fun LuminaSupportCodeConnectCard(
     onConnect: (String) -> Unit,
@@ -29,23 +33,28 @@ fun LuminaSupportCodeConnectCard(
     embedded: Boolean = false,
     busy: Boolean = false,
     error: String? = null,
+    initialCode: String = "",
 ) {
-    var code by rememberSaveable { mutableStateOf("") }
+    var code by remember(initialCode) { mutableStateOf(initialCode) }
+    val digits = supportCodeDigits(code)
+    val invalid = code.any { it !in '0'..'9' } || code.length > 6
     var errorDismissed by remember(error) { mutableStateOf(false) }
-    val visibleError = error.takeUnless { errorDismissed || busy }
+    val visibleError = if (invalid) stringResource(Res.string.msg_enter_the_6_digit_support_code) else error.takeUnless { errorDismissed || busy }
     fun submit() {
-        if (!busy && code.length == 6) {
+        if (!busy && digits != null) {
             errorDismissed = false
-            onConnect(code)
+            onConnect(digits)
         }
     }
     val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = stringResource(Res.string.ui_connect_with_a_support_code_4a8861),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (!embedded) {
+                Text(
+                    text = stringResource(Res.string.ui_connect_with_a_support_code_4a8861),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(Res.string.ui_enter_the_6_digit_code_they_see_while_sharing_no_81c968),
                 style = MaterialTheme.typography.bodyMedium,
@@ -56,7 +65,7 @@ fun LuminaSupportCodeConnectCard(
                 value = code,
                 onValueChange = {
                     if (!busy) {
-                        code = it.filter { character -> character in '0'..'9' }.take(6)
+                        code = it.filterNot { character -> character.isWhitespace() || character == '-' }
                         errorDismissed = true
                     }
                 },
@@ -65,6 +74,7 @@ fun LuminaSupportCodeConnectCard(
                 supportingText = visibleError?.let { { FormFieldHint(it, isError = true) } },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
+                showLabel = !embedded,
                 label = stringResource(Res.string.ux_support_code_title),
                 placeholder = { Text(stringResource(Res.string.ui_6_digit_code_0d1fa0)) },
                 keyboardOptions =
@@ -77,7 +87,7 @@ fun LuminaSupportCodeConnectCard(
             )
             OmarchyButton(
                 onClick = ::submit,
-                enabled = !busy && code.length == 6,
+                enabled = !busy && digits != null,
                 shape = LuminaCorners.Pane,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {

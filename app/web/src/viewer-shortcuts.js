@@ -83,7 +83,7 @@ export function pasteLocalClipboard({
  *   anyDialogOpen: () => boolean,
  *   isTypingTarget: (target: EventTarget | null) => boolean,
  *   hasCanvasFocus: () => boolean,
- *   state: { connected: boolean },
+ *   state: { connected: boolean, watchOnly?: boolean, connectMode?: string | null },
  *   releaseHeldInput: () => void,
  *   openHelp: () => void,
  *   closeHelp: () => void,
@@ -115,7 +115,7 @@ export function handleGlobalKeydown(event, deps) {
     return;
   }
   // The focused remote desktop owns punctuation, shortcuts and function keys.
-  if (deps.hasCanvasFocus()) return;
+  if (deps.hasCanvasFocus() && !deps.state.watchOnly) return;
 
   const mod = event.ctrlKey || event.metaKey;
 
@@ -127,7 +127,7 @@ export function handleGlobalKeydown(event, deps) {
   }
   // Ctrl/Cmd+V -> paste local clipboard to remote.
   if (mod && !event.shiftKey && !event.altKey && (event.code === "KeyV" || event.key === "v" || event.key === "V")) {
-    if (deps.state.connected) {
+    if (deps.state.connected && !deps.state.watchOnly) {
       event.preventDefault();
       deps.pasteLocalClipboard();
     }
@@ -143,7 +143,7 @@ export function handleGlobalKeydown(event, deps) {
   // canvas focused the key belongs to the remote desktop and the canvas key
   // handler forwards code 27 to the host.
   if (event.key === "Escape") {
-    if (deps.hasCanvasFocus()) return;
+    if (deps.hasCanvasFocus() || deps.state.connectMode === "wormhole") return;
     if (deps.state.connected) {
       event.preventDefault();
       deps.disconnect();

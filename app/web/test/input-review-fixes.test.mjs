@@ -29,6 +29,16 @@ test("focused desktop owns question marks, save-as, paste and F11; explicit esca
   assert.deepEqual(actions, ["prevent", "release", "focus"]);
 });
 
+test("Escape preserves a one-time screen share from the header and canvas", () => {
+  for (const focused of [true, false]) {
+    handleGlobalKeydown({ key: "Escape", preventDefault: assert.fail }, {
+      els: {}, state: { connected: true, watchOnly: true, connectMode: "wormhole" },
+      anyDialogOpen: () => false, isTypingTarget: () => false, hasCanvasFocus: () => focused,
+      disconnect: () => assert.fail("leaving a one-time session requires an explicit action"),
+    });
+  }
+});
+
 test("failed send preserves draft ownership; reopening cannot send it to a replacement computer", () => {
   let generation = 1, accepted = false;
   const sent = [];
@@ -68,10 +78,10 @@ test("clipboard denied automatic write retains content for explicit copy; stale 
   assert.deepEqual(changes.at(-1), [null, ""]);
 });
 
-function touchFixture() {
+function touchFixture({ viewOnly = () => false } = {}) {
   let clock = 0, timer;
   const events = [];
-  const touch = createTouchInput({ now: () => clock,
+  const touch = createTouchInput({ now: () => clock, viewOnly,
     schedule: fn => { timer = fn; return 1; }, unschedule: () => { timer = null; },
     moveTo: (...args) => events.push(["to", ...args]), moveBy: (...args) => events.push(["by", ...args]),
     press: button => events.push(["press", button]), release: () => events.push(["release"]),
@@ -123,6 +133,15 @@ test("parallel horizontal finger movement scrolls instead of pinching", () => {
   f.touch.up(1);
   f.touch.up(2);
   assert.deepEqual(f.events, [["scroll", -10, 0]]);
+});
+
+test("watching allows local pan and pinch without sending mouse input", () => {
+  const f = touchFixture({ viewOnly: () => true });
+  f.touch.setDrag(true);
+  f.touch.down(1, 10, 10); f.hold(); f.touch.move(1, 20, 15);
+  f.touch.down(2, 40, 15); f.touch.move(2, 60, 15);
+  f.touch.up(2); f.touch.up(1);
+  assert.deepEqual(f.events, [["zoom", 20, 15, 1, 10, 5], ["zoom", 40, 15, 2, 10, 0]]);
 });
 
 test("numpad digits, operators, Enter and Insert all have host codes", () => {

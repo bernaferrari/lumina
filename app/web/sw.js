@@ -2,7 +2,7 @@
 // state and authorization must always reach the network unchanged.
 // The production image embeds the complete graph's content hashes.
 const ASSET_HASHES = null;
-const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v12";
+const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v16";
 const STORAGE_DEADLINE_MS = 2000;
 const PUBLIC_STATIC = new Set([
   '/',
@@ -10,6 +10,7 @@ const PUBLIC_STATIC = new Set([
   '/install.html',
   '/vnc.html',
   '/styles/main.css',
+  '/styles/connect.css',
   '/styles/vnc.css',
   '/fonts/dm-sans.css',
   '/fonts/dm-sans-latin.woff2',
@@ -17,12 +18,15 @@ const PUBLIC_STATIC = new Set([
   '/fonts/dm-sans-italic-latin.woff2',
   '/fonts/dm-sans-italic-latin-ext.woff2',
   '/manifest.webmanifest',
+  '/icons/wordmark.png',
+  '/icons/remote-computer.png',
   '/icons/icon-128.png',
   '/icons/icon-16.png',
   '/icons/icon-192.png',
   '/icons/icon-32.png',
   '/icons/icon-48.png',
   '/icons/icon-512.png',
+  '/src/theme.js',
   '/src/app.js',
   '/src/audio.js',
   '/src/canvas.js',
@@ -81,6 +85,7 @@ const PUBLIC_STATIC = new Set([
   '/src/vnc.js',
   '/src/webrtc.js',
   '/src/wormhole.js',
+  '/src/support-verification.js',
 ]);
 const PRECACHE = [...PUBLIC_STATIC];
 

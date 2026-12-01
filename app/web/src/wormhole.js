@@ -108,14 +108,15 @@ function validEndpointCredential(value) {
  */
 export function parseEndpointShare(hash) {
   const raw = String(hash || "");
-  const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
+  const params = new URLSearchParams(raw.replace(/^#?\/?/, ""));
   const code = params.get("code");
   const deviceId = params.get("device");
   const credential = params.get("key");
   if (["code", "device", "key"].some(key => params.getAll(key).length !== 1)
       || !code || !isSupportCode(code) || !deviceId || !/^\d{9}$/.test(deviceId) || !credential || !validEndpointCredential(credential)) return null;
   const relayUrl = params.get("relay");
-  if (params.getAll("relay").length > 1) return null;
+  if ([...params.keys()].some(key => !["code", "device", "key", "relay"].includes(key))
+      || params.getAll("relay").length > 1 || relayUrl === "") return null;
   /** @type {{ code: string, deviceId: string, credential: string, relayUrl?: string }} */
   const result = { code, deviceId, credential };
   if (relayUrl) {
@@ -144,11 +145,10 @@ export function parseShareCode(hash) {
   // the last '#', then normalise "code=NNNNNN" into a query string.
   const frag = raw.includes("#") ? raw.slice(raw.lastIndexOf("#") + 1) : raw;
   const stripped = frag.replace(/^\/?/, "");
-  const params = new URLSearchParams(
-    stripped.startsWith("?") ? stripped : stripped.replace(/^code=?/, "code="),
-  );
-  const code = (params.get("code") || "").trim();
-  return isSupportCode(code) ? code : null;
+  const params = new URLSearchParams(stripped);
+  if ([...params.keys()].some(key => key !== "code")) return parseEndpointShare(stripped)?.code ?? null;
+  const codes = params.getAll("code");
+  return codes.length === 1 && isSupportCode(codes[0]) ? codes[0].trim() : null;
 }
 
 /**

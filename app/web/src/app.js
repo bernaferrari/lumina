@@ -100,6 +100,7 @@ const sessionCollab = createSessionCollab({
 });
 
 const sessionFiles = createSessionFiles({
+  canUpload: () => state.connectMode !== "wormhole",
   getEls: () => els,
   getSessionUi: () => sessionUi,
   captureTransport: sessionControl.captureTransport,
@@ -182,6 +183,12 @@ const viewerSession = createViewerSession({
   },
 });
 
+stream.onPresented = (first) => {
+  if (!state.connected) return;
+  if (first && state.transport === "gateway") viewerSession.stopAutoReconnect();
+  if (!els.overlay.hidden) view.showOverlay("", false);
+};
+
 const viewerShortcuts = createViewerShortcuts({
   els,
   state,
@@ -225,12 +232,14 @@ function bootstrap() {
   const params = new URLSearchParams(location.search);
   // A browser gateway prints `<viewer>/#gateway=<ws url>&gatewayToken=<token>`.
   // The token goes to sessionStorage, bound to that gateway, never the URL.
-  const gatewayLink = parseGatewayFragment(location.hash);
+  const fragment = new URLSearchParams(location.hash.replace(/^#\/?/, ""));
+  const isShareLink = fragment.has("code") || fragment.has("key");
+  const gatewayLink = isShareLink ? null : parseGatewayFragment(location.hash);
   if (gatewayLink?.token && gatewayLink.wsUrl) {
     writeSessionCredential(GATEWAY_TOKEN_KEY, gatewayLink.token);
     writeSessionCredential(GATEWAY_TOKEN_URL_KEY, gatewayLink.wsUrl);
   }
-  const pairingFragment = new URLSearchParams(location.hash.slice(1)).get("pairing");
+  const pairingFragment = isShareLink ? null : fragment.get("pairing");
   let host = pairingFragment || params.get("device") || defaultHost();
   if (gatewayLink?.token && gatewayLink.wsUrl) {
     try {
@@ -250,8 +259,7 @@ function bootstrap() {
   // Keep the endpoint credential only in memory and strip it before HTTP calls.
   const invitation = parseEndpointShare(location.hash);
   const wormholeCode = parseShareCode(location.hash);
-  if (invitation) state.lastEndpointPairing = invitation;
-  if (pairingFragment || invitation || wormholeCode || gatewayLink) history.replaceState(null, "", location.pathname + location.search);
+  if (pairingFragment || isShareLink || gatewayLink) history.replaceState(null, "", location.pathname + location.search);
   try {
     const relay = invitation?.relayUrl || localStorage.getItem("lumina.relayBaseUrl") || "";
     setRelayBaseUrl(relay);
@@ -278,10 +286,22 @@ function bootstrap() {
     return;
   }
 
+  if (isShareLink && !wormholeCode) {
+    els.hostInput.value = "";
+    view.updateConnectionActions();
+    view.setStatus("This invitation is incomplete. Ask the person sharing for a new support code or link.", "error");
+    els.hostInput.focus();
+    return;
+  }
   if (wormholeCode) {
     // The code is one-time — strip it from the URL so a refresh doesn't replay
     // a dead code into "invalid or expired".
-    viewerSession.connectWormhole(wormholeCode);
+    if (invitation) viewerSession.connectWormhole(wormholeCode, invitation);
+    else {
+      els.hostInput.value = wormholeCode;
+      view.updateConnectionActions();
+      view.setStatus("Choose Connect to use this support code.", "instruction");
+    }
     return;
   }
 
@@ -305,7 +325,7 @@ function bootstrap() {
       if (password) viewerSession.connectRelay(parsed.deviceId, password);
       return;
     }
-    view.setStatus(`Review the destination ${parsed.host}, then choose Connect.`);
+    view.setStatus(`Review the destination ${parsed.host}, then choose Connect.`, "instruction");
     els.hostInput.focus();
   }
 }
@@ -314,7 +334,8 @@ function bootstrap() {
 // Run the same bootstrap and credential cleanup as a newly opened viewer.
 window.addEventListener("hashchange", () => {
   const hash = location.hash;
-  if (parseGatewayFragment(hash) || new URLSearchParams(hash.slice(1)).has("pairing") || parseShareCode(hash)) {
+  const fragment = new URLSearchParams(hash.replace(/^#\/?/, ""));
+  if (parseGatewayFragment(hash) || ["pairing", "code", "key"].some(key => fragment.has(key))) {
     location.reload();
   }
 });

@@ -550,6 +550,11 @@ lumina-host-agent share pair</string>
     <string name="inline_keyboard_type_here">Type here</string>
     <string name="inline_keyboard_hide">Hide keyboard</string>
     <string name="desktop_layout">Workspace layout</string>
+    <string name="desktop_workspace_maps">Workspace maps</string>
+    <string name="desktop_workspace_layout">Workspace %1$d layout</string>
+    <string name="desktop_tiling_hint">Arrange windows in tiles.</string>
+    <string name="desktop_scrolling_hint">Scroll through columns of windows.</string>
+    <string name="desktop_floating_hint">Move windows with the mouse and minimize them to the dock.</string>
     <string name="desktop_tiling">Tiling</string>
     <string name="desktop_scrolling">Scrolling</string>
     <string name="desktop_floating">Floating</string>

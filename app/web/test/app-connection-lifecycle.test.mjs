@@ -20,7 +20,7 @@ function fixture() {
     sessionUi: { collabCursors: new Map() },
     view: {
       setStatus: text => statuses.push(text),
-      showSession() {},
+      setGatewayPending() {}, showSession() {},
       showOverlay() {},
       setPathChip() {},
     },

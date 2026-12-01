@@ -48,6 +48,7 @@ test("viewer-health maps RTT thresholds to tones and signal bars and renders das
   assert.equal(els.hdBitrate.textContent, "4.2");
   assert.equal(els.signalBars.dataset.level, "4");
   monitor.stop();
+  assert.deepEqual([els.hdRtt.textContent, els.hdFps.textContent, els.hdBitrate.textContent], ["—", "—", "—"]);
   assert.deepEqual(monitor.latestMetrics, { fps: null, bitrateMbps: null, latencyMs: null });
 });
 
@@ -104,7 +105,6 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
   const statuses = [];
   const decoded = [];
   let cursorRenders = 0;
-  let firstFrames = 0;
   let closed = 0;
   const runtime = { connectionAttempt: 1, cursorFrameSize: "" };
   const state = { webrtc: null, e2eeReady: false, sessionCryptoKey: null };
@@ -122,7 +122,6 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
     latestVideoSlot: new LatestVideoSlot(),
     sessionCollab: { renderCollabCursors() { cursorRenders += 1; } },
     runtime,
-    onFirstFrame: () => { firstFrames++; },
     probeDecoderSupportFn: async () => ["H264"],
   });
 
@@ -142,7 +141,7 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
   assert.equal(dropped, null);
   assert.equal(video.stats.droppedUnencrypted, 1);
 
-  // Cleartext gateway ingest decodes, clears overlay, and notifies collab cursor layout once per resolution.
+  // Submitting a packet to the decoder updates geometry. Only presentation clears the overlay.
   state.webrtc = null;
   state.e2eeReady = false;
   await video.ingestVideoPacket({
@@ -154,12 +153,10 @@ test("viewer-video tracks stats, drops cleartext under WebRTC E2EE, validates co
   assert.equal(decoded.length, 1);
   assert.equal(runtime.cursorFrameSize, "1280x720");
   assert.equal(cursorRenders, 1);
-  assert.equal(overlays.at(-1).visible, false);
-
-  assert.equal(firstFrames, 1);
+  assert.ok(!overlays.some(overlay => overlay.visible === false));
   await video.ingestVideoPacket(decoded[0]);
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.equal(firstFrames, 1, "later frames must not reset the retry budget again");
+  assert.equal(cursorRenders, 1);
 
   // Codec selection checks offered codecs and decoder errors.
   assert.deepEqual(video.selectGatewayCodec("H264", ["H264"]), { ok: true });
@@ -239,7 +236,7 @@ function makeHarness(WebSocketClass, connectTimeoutMs = 15_000, options = {}) {
     state,
     runtime,
     view: {
-      showSession() {},
+      setGatewayPending() {}, showSession() {},
       setPathChip() {},
       setStatus: (text, tone) => statuses.push({ text, tone }),
       showOverlay: (message, visible, opts) => overlays.push({ message, visible, opts }),
@@ -252,7 +249,8 @@ function makeHarness(WebSocketClass, connectTimeoutMs = 15_000, options = {}) {
     sessionAudio: { resetAudioState() {} },
     sessionFiles: { clearFileTransfers() {} },
     health: { start() {} },
-    reconnectScheduler: { clearTimers() {} },
+    reconnectScheduler: { clearTimers() {}, stopAutoReconnect() {} },
+    framesPresented: options.framesPresented ?? (() => 0),
     teardownTransports() { teardowns += 1; },
     resetSessionUi() {},
     handleJsonMessage: options.handleJsonMessage ?? (() => {}),
@@ -321,6 +319,23 @@ test("viewer-gateway handles WebSocket constructor errors, auth refusal 1008, an
   h5.state.socket.emit("message", { data: JSON.stringify({ type: "connected" }) });
   t.mock.timers.tick(10);
   assert.equal(h5.state.socket.closed, false);
+
+  t.mock.timers.tick(15_000);
+  assert.equal(h5.state.socket.closed, false, "a slow first frame can still recover");
+  assert.match(h5.overlays.at(-1).message, /no video/i);
+  assert.equal(h5.overlays.at(-1).opts.showReconnect, true);
+
+  // A frame drawn during this attempt satisfies the video deadline.
+  let frames = 4;
+  const healthy = makeHarness(FakeSocket, 10, {
+    framesPresented: () => frames,
+    handleJsonMessage: () => { healthy.state.connected = true; },
+  });
+  await healthy.connector.connect("ws://127.0.0.1:8090");
+  healthy.state.socket.emit("message", { data: JSON.stringify({ type: "connected" }) });
+  frames++;
+  t.mock.timers.tick(15_000);
+  assert.equal(healthy.state.socket.closed, false);
 
   // 6. URL-history storage failure is nonessential and must not block scoped token authentication.
   const sent = [];

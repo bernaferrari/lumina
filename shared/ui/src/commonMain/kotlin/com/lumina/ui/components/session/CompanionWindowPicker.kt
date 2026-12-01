@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.ui.components.LuminaSearchField
+import com.lumina.ui.components.settings.SettingsDisclosure
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.platform.reducedMotionRequested
@@ -41,6 +42,7 @@ import org.jetbrains.compose.resources.stringResource
 internal class WindowPickerState {
     var query by mutableStateOf("")
     var order by mutableStateOf(emptyList<String>())
+    var showMaps by mutableStateOf(false)
     val list = LazyListState()
 }
 
@@ -107,7 +109,7 @@ internal fun CompanionWindowPicker(
     // A window on its way to another workspace has no geometry there until the host places it.
     val incoming = (arrange.pending?.target as? WindowDropTarget.Move)?.let { arrange.pending?.sourceAddress }
     val mapGroups = arrangedWindowGroups(windowPickerGroups(snapshot, currentOrder, ""), arrange.pending)
-        .associate { group -> group.workspaceId to group.windows.filter { it.address != incoming } }
+        .associate { group -> group.workspaceId to group.windows.filter { it.address != incoming && !it.minimized } }
     val candidates = groups.flatMap { it.windows }
     var highlighted by remember(snapshot.generation) { mutableStateOf<String?>(null) }
     var rowFocused by remember { mutableStateOf(false) }
@@ -310,6 +312,7 @@ internal fun CompanionWindowPicker(
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows, Modifier.size(LuminaIconSize.Medium))
                 }
             }
+            WorkspaceLayoutPicker(snapshot, enabled, invoke, showWorkspace = true)
             LuminaSearchField(
                 autoFocus = !compact, // The docked sidebar must not take keys from the remote screen.
                 query = query,
@@ -394,12 +397,20 @@ internal fun CompanionWindowPicker(
                         }
                     }
                 }
+                if (mapGroups.values.any { positionedCompanionWindows(it).isNotEmpty() }) {
+                    item(key = "workspace-maps") {
+                        SettingsDisclosure(
+                            stringResource(Res.string.desktop_workspace_maps),
+                            state.showMaps,
+                        ) { state.showMaps = !state.showMaps }
+                    }
+                }
                 groups.forEachIndexed { groupIndex, group ->
                     val moveTarget = (arrange.target as? WindowDropTarget.Move)?.workspaceId == group.workspaceId
                     item(key = "workspace:${group.workspaceId}") {
                         WorkspaceHeader(
                             group = group,
-                            mapWindows = mapGroups[group.workspaceId].orEmpty(),
+                            mapWindows = if (state.showMaps) mapGroups[group.workspaceId].orEmpty() else emptyList(),
                             snapshot = snapshot,
                             enabled = enabled,
                             compact = compact,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,14 +17,23 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
@@ -38,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.close
 import com.lumina.ui.security.LocalAppPrivacyLocked
@@ -52,7 +61,8 @@ import org.jetbrains.compose.resources.stringResource
 internal fun LuminaPaletteFrame(
     onDismiss: () -> Unit,
     footer: String,
-    onKeyEvent: (KeyEvent) -> Boolean,
+    onSearchKey: (KeyEvent) -> Boolean,
+    searchField: @Composable (Modifier) -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalAppPrivacyLocked.current) {
@@ -60,42 +70,44 @@ internal fun LuminaPaletteFrame(
         return
     }
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
-        Box(
-            Modifier.fillMaxSize().clickable(
-                interactionSource = null,
-                indication = null,
-                onClickLabel = stringResource(Res.string.close),
-                role = Role.Button,
-                onClick = onDismiss,
-            ),
-            contentAlignment = Alignment.TopCenter,
-        ) {
+        val keyboardHints = !prefersOnScreenKeyboard || LocalInputModeManager.current.inputMode == InputMode.Keyboard
+        var searchFocused by remember { mutableStateOf(false) }
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+            val topInset = if (maxHeight < 500.dp || maxWidth < 600.dp) 12.dp else 72.dp
             Surface(
-                Modifier.padding(top = 72.dp, start = 16.dp, end = 16.dp).widthIn(max = 620.dp).fillMaxWidth()
-                    // Taps inside the palette must not reach the dismissing backdrop. A
-                    // gesture detector, not a clickable: the panel is not a button.
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .onPreviewKeyEvent(onKeyEvent),
+                Modifier.padding(start = 16.dp, end = 16.dp, top = topInset, bottom = 12.dp)
+                    .widthIn(max = 620.dp).fillMaxWidth()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                            onDismiss()
+                            true
+                        } else {
+                            searchFocused && onSearchKey(event)
+                        }
+                    },
                 shape = LuminaCorners.Pane,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column {
-                    content()
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            searchField(Modifier.onFocusChanged { searchFocused = it.isFocused })
+                        }
+                        OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.close)) }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(Modifier.weight(1f, fill = false)) { content() }
+                    if (keyboardHints && maxHeight >= 500.dp) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
                             footer,
-                            Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp),
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                        IconButton(onClick = onDismiss) {
-                            Icon(OmarchyHomeIcons.Close, stringResource(Res.string.close))
-                        }
                     }
                 }
             }

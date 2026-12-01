@@ -11,6 +11,7 @@ strip = "none"
 opt-level = 1
 debug = false
 split-debuginfo = "off"
+incremental = true
 
 # A user-wide unoptimized profile makes per-byte FFI transfers too slow for
 # live video. Keep dev media paths usable without restoring debug symbols.
@@ -21,3 +22,4 @@ debug = false
 [profile.test]
 debug = false
 split-debuginfo = "off"
+incremental = true

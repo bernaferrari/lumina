@@ -86,6 +86,7 @@ export function createViewerChrome({
 
     els.relayDevices.innerHTML = "";
     els.relayDevices.hidden = !devices.size;
+    updateKnownComputers();
     for (const [id, name] of devices) {
       const item = doc.createElement("li");
       const button = doc.createElement("button");
@@ -93,7 +94,7 @@ export function createViewerChrome({
       button.className = "recent-chip";
       button.textContent = name ? `${name} · ${id}` : id;
       button.addEventListener("click", () => {
-        view.setStatus(`Paste the invitation for ${id} to connect.`);
+        view.setStatus(`Paste the invitation for ${id} to connect.`, "instruction");
         els.hostInput.focus();
       });
       item.appendChild(button);
@@ -104,12 +105,8 @@ export function createViewerChrome({
   function renderRecentHosts() {
     const recents = getRecentHosts();
     els.recentHosts.innerHTML = "";
-    if (!recents.length) {
-      els.recentHosts.hidden = true;
-      return;
-    }
-
-    els.recentHosts.hidden = false;
+    els.recentHosts.hidden = !recents.length;
+    updateKnownComputers();
     for (const host of recents) {
       const item = doc.createElement("li");
       const button = doc.createElement("button");
@@ -127,6 +124,11 @@ export function createViewerChrome({
     }
   }
 
+  function updateKnownComputers() {
+    const list = byId("known-computers");
+    if (list) list.hidden = els.recentHosts.hidden && els.relayDevices.hidden;
+  }
+
   function bind() {
     let submitting = false;
     const fields = [els.hostInput, els.relayPassword, els.wsUrl];
@@ -138,6 +140,7 @@ export function createViewerChrome({
       advanced: els.advanced.open,
     });
     fields.forEach((input) => input.addEventListener("input", () => {
+      if (els.connectForm.getAttribute("aria-busy") === "true") viewerSession.disconnect();
       clearFieldError(input, byId(`${input.id}-error`));
       const feedback = byId("connection-feedback");
       if (feedback) feedback.hidden = true;
@@ -167,14 +170,10 @@ export function createViewerChrome({
         button.textContent = "Connecting…";
       }
       try {
-        if (result.share) {
-          state.lastEndpointPairing = result.share;
-          if (result.share.relayUrl) setRelayBaseUrl(result.share.relayUrl);
-          els.hostInput.value = "";
-          await viewerSession.connectWormhole(result.share.code);
-        } else if (result.target?.mode === "paired-relay") {
+        if (result.supportCode || result.share || result.target?.mode === "paired-relay") {
           try {
-            setRelayBaseUrl(result.target.relayUrl || els.relayUrl?.value || "");
+            const invitationRelay = result.target?.mode === "paired-relay" ? result.target.relayUrl : result.share?.relayUrl;
+            setRelayBaseUrl(invitationRelay || els.relayUrl?.value || "");
             clearFieldError(els.relayUrl, byId("relay-url-error"));
           } catch (error) {
             els.advanced.open = true;
@@ -182,7 +181,14 @@ export function createViewerChrome({
             els.relayUrl?.focus();
             return;
           }
-          await viewerSession.connectRelay(result.target.deviceId, result.password, result.target);
+          if (result.share) {
+            els.hostInput.value = "";
+            await viewerSession.connectWormhole(result.share.code, result.share);
+          } else if (result.supportCode) {
+            await viewerSession.connectWormhole(result.supportCode);
+          } else if (result.target?.mode === "paired-relay") {
+            await viewerSession.connectRelay(result.target.deviceId, result.password, result.target);
+          }
         } else if (result.target?.mode === "gateway") {
           if (result.token) {
             writeSessionCredential(GATEWAY_TOKEN_KEY, result.token);
@@ -199,7 +205,7 @@ export function createViewerChrome({
         }
       } finally {
         submitting = false;
-        if (button) {
+        if (button && els.connectForm.getAttribute("aria-busy") !== "true") {
           button.disabled = false;
           button.textContent = "Connect";
         }
@@ -222,7 +228,19 @@ export function createViewerChrome({
       }
     });
 
-    els.btnDisconnect.addEventListener("click", viewerSession.disconnect);
+    byId("btn-cancel-connect")?.addEventListener("click", viewerSession.disconnect);
+    byId("btn-back-to-computers")?.addEventListener("click", viewerSession.disconnect);
+    els.btnDisconnect.addEventListener("click", () => {
+      const leftSharedScreen = state.connectMode === "wormhole" && state.e2eeReady;
+      viewerSession.disconnect();
+      if (leftSharedScreen) {
+        els.hostInput.value = "";
+        view.updateConnectionActions();
+        view.setStatus("You left the shared screen.", "instruction");
+      }
+      els.hostInput.focus();
+      els.hostInput.select();
+    });
     els.btnReconnect.addEventListener("click", () => {
       viewerSession.stopAutoReconnect();
       viewerSession.reconnect();
@@ -230,6 +248,42 @@ export function createViewerChrome({
     els.btnReconnectCancel.addEventListener("click", viewerSession.cancelReconnect);
 
     els.themeToggle?.addEventListener("click", view.toggleTheme);
+    const zoomIn = /** @type {HTMLButtonElement | null} */ (byId("watch-zoom"));
+    const zoomOut = /** @type {HTMLButtonElement | null} */ (byId("watch-zoom-out"));
+    const fit = /** @type {HTMLButtonElement | null} */ (byId("watch-fit"));
+    const level = byId("watch-zoom-level");
+    function updateZoom() {
+      if (zoomIn) zoomIn.disabled = !state.connected || stream.zoom >= 4;
+      if (zoomOut) zoomOut.disabled = !state.connected || stream.zoom <= 1;
+      if (fit) fit.disabled = !state.connected || stream.zoom <= 1;
+      if (level) level.textContent = Math.round(stream.zoom * 100) + "%";
+    }
+    const zoomLevels = [1, 1.5, 2, 3, 4];
+    for (const button of [zoomIn, zoomOut]) {
+      button?.addEventListener("click", () => {
+        const next = button === zoomIn
+          ? zoomLevels.find(value => value > stream.zoom)
+          : zoomLevels.filter(value => value < stream.zoom).pop();
+        if (next === undefined) return;
+        const rect = els.canvas.getBoundingClientRect();
+        stream.zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, next / stream.zoom);
+        updateZoom();
+        if (button.disabled) (button === zoomIn ? zoomOut : zoomIn)?.focus();
+      });
+    }
+    byId("watch-fit")?.addEventListener("click", () => {
+      byId("watch-options")?.hidePopover();
+      els.btnFit.click();
+    });
+    byId("watch-fullscreen")?.addEventListener("click", () => {
+      byId("watch-options")?.hidePopover();
+      view.toggleFullscreen();
+    });
+    byId("watch-options")?.addEventListener("toggle", () => {
+      updateZoom();
+      const fullscreen = byId("watch-fullscreen");
+      if (fullscreen) fullscreen.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+    });
 
     els.btnHelp?.addEventListener("click", view.openHelp);
     els.helpClose?.addEventListener("click", view.closeHelp);
@@ -245,6 +299,15 @@ export function createViewerChrome({
       els.healthSummary.setAttribute("aria-expanded", String(!open));
       if (!open) health.drawSparkline();
     });
+    const diagnostics = /** @type {HTMLDetailsElement | null} */ (byId("watch-diagnostics"));
+    const options = byId("watch-options");
+    const updateHistory = () => {
+      if (!diagnostics?.contains(els.metrics) || !options) return;
+      els.healthPanel.hidden = !diagnostics.open || !options.matches(":popover-open");
+      if (!els.healthPanel.hidden) health.drawSparkline();
+    };
+    diagnostics?.addEventListener("toggle", updateHistory);
+    options?.addEventListener("toggle", updateHistory);
 
     els.displaySelect?.addEventListener("change", () => {
       const index = Number(els.displaySelect.value);

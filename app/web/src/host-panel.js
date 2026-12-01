@@ -39,6 +39,18 @@ export function createHostPanel({
   let pendingInvitation = null;
   const qualityButtonList = Array.from(qualityButtons);
 
+  /** @param {string} message @param {boolean} [error] */
+  function sharingFeedback(message, error = false) {
+    const status = els.screenShareStatus;
+    if (status) {
+      status.textContent = message;
+      status.hidden = !message;
+      status.dataset.tone = error ? "error" : "instruction";
+    } else if (message) {
+      setStatus(message, error ? "error" : "instruction");
+    }
+  }
+
   /**
    * @param {string | null} [ssoToken]
    * @param {string | null} [enrollmentToken]
@@ -47,6 +59,7 @@ export function createHostPanel({
     if (els.btnScreenShare.disabled) return;
     if (els.hostEnrollment) els.hostEnrollment.hidden = true;
     els.btnScreenShare.disabled = true;
+    sharingFeedback("");
     if (webHost?.deviceId && !webHost.capturing) {
       const host = webHost;
       try {
@@ -56,8 +69,9 @@ export function createHostPanel({
         if (webHost !== host) return;
         els.btnScreenShare.disabled = false;
         const err = /** @type {any} */ (error);
-        setStatus(err?.name === "NotAllowedError" ? "Screen sharing was not allowed. Choose a screen to try again." :
-          (err?.message || "Could not start screen sharing."), "error");
+        const cancelled = err?.name === "NotAllowedError";
+        sharingFeedback(cancelled ? "Screen selection closed. Choose a screen when you’re ready." :
+          (err?.message || "Could not start screen sharing."), !cancelled);
       }
       return;
     }
@@ -69,11 +83,14 @@ export function createHostPanel({
       onState: (/** @type {string} */ st) => { if (webHost === host) updateHostUI(st); },
       onViewer: (/** @type {boolean} */ connected) => {
         if (webHost !== host) return;
+        if (els.hostHeading) els.hostHeading.textContent = connected ? "Your screen is live" : "Ready to share";
+        if (els.btnCopyDeviceId) els.btnCopyDeviceId.hidden = connected;
+        if (els.shareDialog?.open && (connected || !host.endpointCredential)) els.shareDialog.close();
         if (connected) {
           setHostStatus("Viewer connected — streaming your screen");
           showHostQuality(true);
         } else {
-          setHostStatus("Viewer disconnected — waiting for new viewer…");
+          setHostStatus("Viewer disconnected. Invite someone again when you’re ready.");
           showHostQuality(false);
         }
       },
@@ -81,12 +98,13 @@ export function createHostPanel({
     webHost = host;
 
     try {
+      sharingFeedback("Preparing screen sharing…");
       await host.registerDevice({ ssoToken, enrollmentToken });
       if (webHost !== host) return;
-      els.btnScreenShare.textContent = "Choose screen";
+      if (els.screenShareLabel) els.screenShareLabel.textContent = "Choose what to share";
       els.btnScreenShare.disabled = false;
       void refreshDevices().catch(() => {});
-      setStatus("Relay ready. Choose the screen you want to share.");
+      sharingFeedback("Ready. Choose what to share in your browser.");
     } catch (error) {
       if (webHost !== host) return;
       console.warn("screen share failed", error);
@@ -96,17 +114,21 @@ export function createHostPanel({
         els.hostEnrollmentDestination.textContent = `Enroll with ${relayBaseUrl()}`;
         els.hostEnrollment.dataset.relay = relayBaseUrl();
         els.hostEnrollment.hidden = false;
+        els.hostEnrollmentToken.focus();
+        sharingFeedback("This relay requires an enrollment token to share a screen.");
+        return;
       }
       const message = err?.name === "NotAllowedError"
         ? "Screen sharing was not allowed. Choose Share screen again and allow the screen you want to share."
         : err?.name === "NotSupportedError" || !navigator.mediaDevices?.getDisplayMedia
           ? "This browser cannot share a screen. Use a supported desktop browser or the Lumina host app."
           : `Could not start screen sharing. ${err?.message || "Check your connection server and try again."}`;
-      setStatus(message, "error");
+      sharingFeedback(message, true);
     }
   }
 
   function stopScreenShare() {
+    const wasSharing = !els.hostCard.hidden;
     const host = webHost;
     webHost = null;
     pendingInvitation = null;
@@ -117,9 +139,11 @@ export function createHostPanel({
     els.hostCard.hidden = true;
     els.connectCard.hidden = false;
     els.btnScreenShare.disabled = false;
-    els.btnScreenShare.textContent = "Share screen (view only)";
+    if (els.screenShareLabel) els.screenShareLabel.textContent = "Share my screen";
+    sharingFeedback("");
     if (els.hostEnrollment) els.hostEnrollment.hidden = true;
     if (els.hostEnrollmentToken) els.hostEnrollmentToken.value = "";
+    if (wasSharing) els.btnScreenShare.focus?.();
   }
 
   /** @param {string | null} deviceId */
@@ -127,7 +151,14 @@ export function createHostPanel({
     els.connectCard.hidden = true;
     els.hostCard.hidden = false;
     els.hostDeviceId.textContent = deviceId || "—";
+    const settings = els.hostCard.querySelector?.(".host-details");
+    if (settings) settings.open = false;
     els.btnScreenShare.disabled = true;
+    if (els.hostHeading) els.hostHeading.textContent = "Ready to share";
+    if (els.btnCopyDeviceId) {
+      els.btnCopyDeviceId.hidden = false;
+      els.btnCopyDeviceId.focus?.();
+    }
     showHostQuality(false);
     qualityButtonList.forEach((b) => {
       const active = b.dataset.quality === "balanced";
@@ -163,13 +194,14 @@ export function createHostPanel({
   function updateHostUI(state) {
     switch (state) {
       case "capturing":
-        setHostStatus("Screen captured. Ready to invite a viewer.");
+        setHostStatus("Invite someone to watch the screen you selected.");
         break;
       case "waiting":
+        if (els.shareDialog?.open && !webHost?.endpointCredential) els.shareDialog.close();
         setHostStatus("Waiting for a viewer to connect…");
         break;
       case "streaming":
-        setHostStatus("Streaming!");
+        setHostStatus("A viewer is watching your screen.");
         break;
       case "stopped":
         stopScreenShare();
@@ -180,7 +212,7 @@ export function createHostPanel({
   }
 
   // Relay routing codes never substitute for the screen owner's credential.
-  async function openShareDialog() {
+  async function openShareDialog(replace = false) {
     const sharingHost = webHost;
     const registration = sharingHost?.capturing ? {
       issuer: sharingHost.relayBaseUrl,
@@ -191,46 +223,97 @@ export function createHostPanel({
       setStatus("Start sharing your screen, then create an invitation link.", "error");
       return;
     }
+    if (sharingHost.pc || sharingHost.pendingViewerSession) {
+      if (els.shareDialog.open) setShareStatus("A viewer is already connecting.");
+      else setHostStatus("A viewer is already connecting.");
+      return;
+    }
+    const reusable = replace ? null : sharingHost.getInvitation();
     if (!els.shareDialog.open) els.shareDialog.showModal();
+    const viewerPage = new URL(pageUrl());
+    if (els.shareViewerAddress) els.shareViewerAddress.textContent = viewerPage.host + viewerPage.pathname.replace(/\/$/, "");
+    if (els.shareRelayHint) {
+      els.shareRelayHint.hidden = registration.issuer === viewerPage.origin;
+      els.shareRelayHint.textContent = els.shareRelayHint.hidden ? "" : `Under Advanced connection, the viewer needs to set Relay server to ${registration.issuer}.`;
+    }
     const request = Symbol();
     pendingInvitation = request;
     const isCurrent = () => pendingInvitation === request && webHost === sharingHost
       && sharingHost.capturing && sharingHost.token === registration.token && els.shareDialog.open;
     els.shareQr.innerHTML = "";
+    const alternative = els.shareDialog.querySelector?.(".share-alternative");
+    if (alternative) alternative.open = false;
+    if (els.btnShareCopy) {
+      els.btnShareCopy.textContent = "Copy link";
+      els.btnShareCopy.disabled = true;
+    }
+    if (els.shareCopyCode) {
+      els.shareCopyCode.textContent = "Copy";
+      els.shareCopyCode.disabled = true;
+    }
+    if (els.shareRenew) els.shareRenew.disabled = true;
+    if (els.shareExpiry) els.shareExpiry.textContent = "";
     els.shareUrl.value = "";
     els.shareCodeText.textContent = "—";
-    setShareStatus("Generating support code…");
+    setShareStatus("Creating invitation…");
 
     try {
-      const { code, expiresInSec } = await issueSupportCode(registration.issuer, registration.deviceId, registration.token);
-      if (!isCurrent()) return;
-      const invitation = sharingHost.createInvitation(expiresInSec);
-      if (!invitation?.credential) throw new Error("Could not create screen invitation");
-      const url = generateEndpointShareUrl(pageUrl(), code, registration.deviceId, invitation.credential, registration.issuer);
-      els.shareCodeText.textContent = code;
+      let invitation = reusable;
+      if (!invitation?.code) {
+        const issued = await issueSupportCode(registration.issuer, registration.deviceId, registration.token);
+        if (!isCurrent()) return;
+        if (sharingHost.pc || sharingHost.pendingViewerSession) {
+          els.shareDialog.close();
+          return;
+        }
+        invitation = sharingHost.createInvitation(issued.expiresInSec, issued.code);
+      }
+      if (!invitation?.credential || !invitation.code) throw new Error("Could not create screen invitation");
+      const { code } = invitation;
+      const url = generateEndpointShareUrl(viewerPage.href, code, registration.deviceId, invitation.credential, registration.issuer);
+      els.shareCodeText.textContent = code.slice(0, 3) + " " + code.slice(3);
       els.shareUrl.value = url;
+      if (els.btnShareCopy) els.btnShareCopy.disabled = false;
+      if (els.shareCopyCode) els.shareCopyCode.disabled = false;
+      if (els.shareRenew) els.shareRenew.textContent = "Replace code";
       els.shareQr.innerHTML = renderQrSvg(url);
-      setShareStatus("Send this invitation link to your viewer. Screen access expires in a few minutes. Creating another link revokes the previous invitation.");
+      const expires = new Date(invitation.expiresAt);
+      if (els.shareExpiry) els.shareExpiry.textContent = "Access expires at " + expires.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ".";
+      setShareStatus(replace ? "New code ready. The previous invitation has expired." : "");
     } catch (error) {
       if (!isCurrent()) return;
       console.warn("support code failed", error);
       const message = error instanceof Error ? error.message : String(error);
       setShareStatus(message || "Could not generate a support code", true);
+      if (els.shareRenew) els.shareRenew.textContent = "Try again";
+    } finally {
+      if (isCurrent() && els.shareRenew) els.shareRenew.disabled = false;
     }
   }
 
-  async function copyShareLink() {
+  async function copyInvitation(codeOnly = false) {
     const url = els.shareUrl.value;
     if (!url) return;
     const request = pendingInvitation;
     const isCurrent = () => pendingInvitation === request && els.shareDialog.open;
     try {
-      await navigator.clipboard.writeText(url);
-      if (isCurrent()) setShareStatus("Link copied to clipboard");
+      const value = codeOnly ? els.shareCodeText.textContent.replace(/\s/g, "") : url;
+      await navigator.clipboard.writeText(value);
+      if (isCurrent()) {
+        const button = codeOnly ? els.shareCopyCode : els.btnShareCopy;
+        button.textContent = "Copied";
+        setShareStatus(codeOnly ? "Code copied." : "Link copied.", false, true);
+      }
     } catch {
       if (isCurrent()) {
-        els.shareUrl.select();
-        setShareStatus("Copy with Ctrl+C");
+        if (codeOnly) {
+          const range = document.createRange();
+          range.selectNodeContents(els.shareCodeText);
+          const selection = document.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        } else els.shareUrl.select();
+        setShareStatus("Use your device’s Copy command to copy the selection.");
       }
     }
   }
@@ -238,9 +321,11 @@ export function createHostPanel({
   /**
    * @param {string} text
    * @param {boolean} [isError]
+   * @param {boolean} [announceOnly]
    */
-  function setShareStatus(text, isError = false) {
+  function setShareStatus(text, isError = false, announceOnly = false) {
     if (!els.shareStatus) return;
+    els.shareStatus.classList.toggle("assistive-status", announceOnly);
     els.shareStatus.textContent = text;
     els.shareStatus.dataset.tone = isError ? "error" : "muted";
   }
@@ -256,13 +341,17 @@ export function createHostPanel({
 
 
   function bind() {
-    els.btnScreenShare?.addEventListener("click", () => startScreenShare(getRelayToken(relayBaseUrl())));
-    els.btnHostEnroll?.addEventListener("click", () => {
+    if (els.btnScreenShare) {
+      els.btnScreenShare.hidden = !globalThis.navigator?.mediaDevices?.getDisplayMedia || typeof VideoEncoder === "undefined";
+      els.btnScreenShare.addEventListener("click", () => startScreenShare(getRelayToken(relayBaseUrl())));
+    }
+    els.hostEnrollment?.addEventListener("submit", (/** @type {SubmitEvent} */ event) => {
+      event.preventDefault();
       const token = els.hostEnrollmentToken.value.trim();
       els.hostEnrollmentToken.value = "";
       if (els.hostEnrollment.hidden || els.hostEnrollment.dataset.relay !== relayBaseUrl()) {
         els.hostEnrollment.hidden = true;
-        setStatus("The relay changed. Start screen sharing again to enroll with this relay.", "error");
+        sharingFeedback("The relay changed. Start screen sharing again to enroll with this relay.", true);
         return;
       }
       if (!token) {
@@ -272,7 +361,7 @@ export function createHostPanel({
       void startScreenShare(null, token);
     });
     els.btnStopShare?.addEventListener("click", stopScreenShare);
-    els.btnCopyDeviceId?.addEventListener("click", openShareDialog);
+    els.btnCopyDeviceId?.addEventListener("click", () => openShareDialog());
     qualityButtonList.forEach((btn) => {
       btn.addEventListener("click", () => {
         qualityButtonList.forEach((b) => {
@@ -286,8 +375,10 @@ export function createHostPanel({
       });
     });
 
-    els.btnShare?.addEventListener("click", openShareDialog);
-    els.btnShareCopy?.addEventListener("click", copyShareLink);
+    els.btnShare?.addEventListener("click", () => openShareDialog());
+    els.btnShareCopy?.addEventListener("click", () => copyInvitation());
+    els.shareCopyCode?.addEventListener("click", () => copyInvitation(true));
+    els.shareRenew?.addEventListener("click", () => openShareDialog(true));
     els.shareDone?.addEventListener("click", () => els.shareDialog.close());
     els.shareDialog?.addEventListener("close", () => { if (!els.shareDialog.open) pendingInvitation = null; });
   }

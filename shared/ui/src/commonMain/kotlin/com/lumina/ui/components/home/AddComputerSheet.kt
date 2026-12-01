@@ -33,7 +33,7 @@ import com.lumina.ui.components.LuminaChoiceRow
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.LuminaInlineLink
-import com.lumina.ui.components.LuminaRelayConnectCard
+import com.lumina.ui.components.supportCodeDigits
 import com.lumina.ui.components.LuminaSupportCodeConnectCard
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
@@ -51,9 +51,8 @@ import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 
-private enum class AddComputerPage { Choices, Nearby, Connect, Setup, Other, Code, Support }
+private enum class AddComputerPage { Choices, Nearby, Connect, Setup, Other, Support }
 
-/** A pairing invitation, as opposed to a plain address; both go in the same field. */
 /** A 9-digit Lumina ID as people type or read it aloud ("482 913 076", "482-913-076"); null otherwise. */
 internal fun luminaIdDigits(value: String): String? {
     val raw = value.trim()
@@ -145,9 +144,20 @@ internal fun OmarchySetupSheet(
     // password field appears as soon as the field holds one.
     var idPassword by remember { mutableStateOf("") }
     val typedId = luminaIdDigits(address)
+    val typedSupportCode = supportCodeDigits(address)
+    val supportAvailable = relayEnabled && !saveOnly
+    var supportPrefill by remember { mutableStateOf("") }
     fun submitAddress() {
         val value = address.trim()
-        if (busy || value.isEmpty()) return
+        if (busy || supportCodeBusy || value.isEmpty()) return
+        if (typedSupportCode != null) {
+            if (supportAvailable) {
+                supportPrefill = typedSupportCode
+                go(AddComputerPage.Support)
+                onSupportCode(typedSupportCode)
+            }
+            return
+        }
         if (typedId != null) {
             if (relayEnabled && idPassword.isNotBlank()) onCode(typedId, idPassword.trim())
             return
@@ -165,7 +175,7 @@ internal fun OmarchySetupSheet(
     val addressInvalid = addressValidationAttempted &&
         !busy &&
         !isPairingInvitation(address) &&
-        typedId == null &&
+        typedId == null && typedSupportCode == null &&
         HomeConnectValidation.validateManualAddress(address) == null
     val visibleError = error.takeUnless {
         pairingErrorDismissed || busy || (page != AddComputerPage.Connect && preview == null)
@@ -192,7 +202,6 @@ internal fun OmarchySetupSheet(
             page == AddComputerPage.Nearby -> stringResource(Res.string.ux_nearby)
             page == AddComputerPage.Connect -> stringResource(Res.string.add_address_or_invite)
             page == AddComputerPage.Other -> stringResource(Res.string.add_other_title)
-            page == AddComputerPage.Code -> stringResource(Res.string.platform_lumina_id)
             page == AddComputerPage.Support -> stringResource(Res.string.ux_support_code_title)
             page == AddComputerPage.Setup -> stringResource(Res.string.add_setup_title)
             else -> stringResource(Res.string.ux_add_computer)
@@ -227,7 +236,9 @@ internal fun OmarchySetupSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OmarchyButton(
                             onClick = ::submitAddress,
-                            enabled = address.isNotBlank() && !busy && (typedId == null || (relayEnabled && idPassword.isNotBlank())),
+                            enabled = address.isNotBlank() && !busy && !supportCodeBusy &&
+                                (typedSupportCode == null || supportAvailable) &&
+                                (typedId == null || (relayEnabled && idPassword.isNotBlank())),
                             modifier = Modifier.modalAction(),
                         ) {
                             Text(
@@ -277,6 +288,18 @@ internal fun OmarchySetupSheet(
             when (page) {
                 AddComputerPage.Choices -> {
                     LuminaChoiceGroup {
+                        if (supportAvailable) {
+                            LuminaChoiceRow(
+                                stringResource(Res.string.ux_support_code_title),
+                                {
+                                    supportPrefill = ""
+                                    go(AddComputerPage.Support)
+                                },
+                                icon = OmarchyHomeIcons.Key,
+                                detail = stringResource(Res.string.ux_support_code_body),
+                            )
+                            LuminaChoiceDivider()
+                        }
                         if (scan != null) {
                             LuminaChoiceRow(
                                 stringResource(Res.string.add_scan),
@@ -311,12 +334,7 @@ internal fun OmarchySetupSheet(
                     }
                     LuminaInlineLink(
                         stringResource(
-                            when {
-                                supportsGliff && saveOnly -> Res.string.add_other_services
-                                supportsGliff -> Res.string.add_other
-                                saveOnly -> Res.string.add_other_services_without_gliff
-                                else -> Res.string.add_other_without_gliff
-                            },
+                            if (supportsGliff) Res.string.add_other_services else Res.string.add_other_services_without_gliff,
                         ),
                         onClick = { go(AddComputerPage.Other) },
                     )
@@ -350,12 +368,19 @@ internal fun OmarchySetupSheet(
                             }
                         },
                         prefillNote = when {
-                            initialAddress.isBlank() -> null
+                            initialAddress.isBlank() || address != initialAddress -> null
                             initialName.isNotBlank() -> stringResource(Res.string.add_address_prefill_from, initialName)
                             else -> stringResource(Res.string.add_address_prefill)
                         },
                         isId = typedId != null,
                         idAvailable = relayEnabled,
+                        supportHint = if (typedSupportCode == null) null else stringResource(
+                            when {
+                                saveOnly -> Res.string.add_support_temporary
+                                !relayEnabled -> Res.string.add_support_needs_server
+                                else -> Res.string.ux_support_code_title
+                            },
+                        ),
                     )
                     if (typedId != null && relayEnabled) {
                         ConnectionFormField(
@@ -399,33 +424,7 @@ internal fun OmarchySetupSheet(
                             icon = OmarchyHomeIcons.ScreenShare,
                             detail = stringResource(Res.string.ux_vnc_body),
                         )
-                        // Lumina IDs live in "ID or address"; only other services belong here.
-                        if (relayEnabled && !saveOnly) {
-                            LuminaChoiceDivider()
-                            LuminaChoiceRow(
-                                stringResource(Res.string.ux_support_code_title),
-                                { go(AddComputerPage.Support) },
-                                icon = OmarchyHomeIcons.Key,
-                                detail = stringResource(Res.string.ux_support_code_body),
-                            )
-                        }
-                    }
-                }
-                AddComputerPage.Code -> {
-                    if (relayEnabled) {
-                        LuminaRelayConnectCard(false, null, null, onCode, embedded = true)
-                    } else {
-                        Text(
-                            stringResource(Res.string.ux_setup_connection_codes),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        LuminaDialogText(stringResource(Res.string.ux_setup_connection_codes_body))
-                        OmarchyButton(
-                            onClick = { go(AddComputerPage.Connect) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(Res.string.ux_manual_address))
-                        }
+
                     }
                 }
                 AddComputerPage.Support -> LuminaSupportCodeConnectCard(
@@ -433,6 +432,7 @@ internal fun OmarchySetupSheet(
                     embedded = true,
                     busy = supportCodeBusy,
                     error = supportCodeError,
+                    initialCode = supportPrefill,
                 )
             }
         }
@@ -463,6 +463,7 @@ private fun AddressOrInvitation(
     prefillNote: String? = null,
     isId: Boolean = false,
     idAvailable: Boolean = true,
+    supportHint: String? = null,
 ) {
     val focus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
@@ -502,7 +503,7 @@ private fun AddressOrInvitation(
         maxLines = 4,
         enabled = !busy,
         isError = addressInvalid,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = if (isId && idAvailable) ImeAction.Next else ImeAction.Go, autoCorrectEnabled = false),
         onSubmit = onSubmit,
         // Paste sits in the empty field it would fill, and steps aside once there's text.
         trailingIcon = if (value.isBlank() && !busy) {
@@ -514,11 +515,11 @@ private fun AddressOrInvitation(
         } else {
             null
         },
-        supportingText = hint?.let { resource ->
-            { FormFieldHint(stringResource(resource), isError = clipboardEmpty || addressInvalid || (isId && !idAvailable)) }
+        supportingText = (supportHint ?: hint?.let { stringResource(it) })?.let { text ->
+            { FormFieldHint(text, isError = clipboardEmpty || addressInvalid || (isId && !idAvailable)) }
         },
     )
-    if (!isId && !isPairingInvitation(value)) {
+    if (!isId && supportHint == null && !isPairingInvitation(value)) {
         com.lumina.ui.components.settings.SettingsDisclosure(stringResource(Res.string.add_address_help_title), showHelp) {
             showHelp = !showHelp
         }

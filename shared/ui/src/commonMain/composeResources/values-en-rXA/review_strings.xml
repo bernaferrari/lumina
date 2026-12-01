@@ -3,7 +3,9 @@
 <resources>
     <string name="review_allow_saved_computer">[Åļļöŵ å šåṽéđ çöɱþûţéŕ öñé ţŵö]</string>
     <string name="review_allow_saved_computer_help">[Çĥööšé å šåṽéđ çöɱþûţéŕ ŵîţĥöûţ çöññéçţîñĝ ƒîŕšţ. Ţĥîš çöñţŕöļš ŵĥîçĥ çöɱþûţéŕš ţĥîš đéṽîçé ɱåý çöññéçţ ţö. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
-    <string name="review_no_saved_computers_to_allow">[Åļļ šåṽéđ çöɱþûţéŕš åŕé åļŕéåđý åļļöŵéđ, öŕ ñöñé ĥåṽé ƀééñ šåṽéđ. Åđđ å çöɱþûţéŕ ƒŕöɱ Ĥöɱé ƒîŕšţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="settings_no_saved_computers">[Ñö šåṽéđ çöɱþûţéŕš ýéţ öñé ţŵö]</string>
+    <string name="review_all_saved_computers_allowed">[Åļļ šåṽéđ çöɱþûţéŕš åŕé åļļöŵéđ öñé ţŵö ţĥŕéé]</string>
+    <string name="review_save_computer_first">[Šåṽé å çöɱþûţéŕ ƒŕöɱ Ĥöɱé ţö åđđ îţ ţö ţĥîš ļîšţ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="review_reduce_motion">[Ŕéđûçé ɱöţîöñ öñé ţŵö]</string>
     <string name="review_reduce_motion_help">[Ṁîñîɱîžé îñţéŕƒåçé åñîɱåţîöñ. Šýšţéɱ åççéššîƀîļîţý šéţţîñĝš åŕé åļšö ŕéšþéçţéđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="review_new_messages">[Ñéŵ ɱéššåĝéš öñé]</string>

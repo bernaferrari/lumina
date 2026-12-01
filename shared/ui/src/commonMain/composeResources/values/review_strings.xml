@@ -1,7 +1,9 @@
 <resources>
     <string name="review_allow_saved_computer">Allow a saved computer</string>
     <string name="review_allow_saved_computer_help">Choose a saved computer without connecting first. This controls which computers this device may connect to.</string>
-    <string name="review_no_saved_computers_to_allow">All saved computers are already allowed, or none have been saved. Add a computer from Home first.</string>
+    <string name="settings_no_saved_computers">No saved computers yet</string>
+    <string name="review_all_saved_computers_allowed">All saved computers are allowed</string>
+    <string name="review_save_computer_first">Save a computer from Home to add it to this list.</string>
     <string name="review_reduce_motion">Reduce motion</string>
     <string name="review_reduce_motion_help">Minimize interface animation. System accessibility settings are also respected.</string>
     <string name="review_new_messages">New messages</string>

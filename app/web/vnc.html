@@ -7,17 +7,19 @@
     <meta name="theme-color" content="#0f1419" />
     <meta name="description" content="Lumina — VNC screen sharing in your browser" />
     <link rel="icon" href="/icons/icon-32.png" sizes="32x32" />
+    <script type="module" src="/src/theme.js"></script>
     <title>Lumina VNC</title>
     <link rel="preload" href="fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="fonts/dm-sans.css" />
     <link rel="stylesheet" href="styles/main.css" />
+    <link rel="stylesheet" href="styles/connect.css" />
     <link rel="stylesheet" href="styles/vnc.css" />
   </head>
-  <body>
+  <body class="browser-viewer utility-page">
     <div id="app" class="app">
       <header class="top-bar">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
+
           <div>
             <p class="brand-name">Lumina</p>
             <p class="brand-sub" id="status-label" role="status">VNC · Screen Sharing</p>
@@ -33,37 +35,37 @@
         <section class="connect-card" id="connect-card">
           <h1>Connect via VNC</h1>
           <p class="lede">Use an existing VNC computer. You also need a browser gateway supplied by your administrator.</p>
-          <form id="connect-form" class="connect-form">
+          <form id="connect-form" class="connect-form" novalidate>
             <p class="connection-feedback" id="connection-feedback" role="alert" hidden></p>
             <label>
               <span>Computer address</span>
               <input type="text" id="host-input" spellcheck="false" autocapitalize="off" placeholder="192.168.1.10 or my-mac.local" required />
             </label>
-            <details class="advanced">
-            <summary>Connection settings</summary>
             <label>
-              <span>VNC port</span>
-              <input type="number" id="port-input" value="5900" min="1" max="65535" />
-            </label>
-
-            <label>
-              <span>VNC gateway WebSocket</span>
+              <span>VNC gateway address</span>
               <input type="text" id="gateway-input" placeholder="wss://gateway.example" spellcheck="false" autocapitalize="off" />
             </label>
-            <label for="gateway-token">Gateway access token</label>
-            <input type="password" id="gateway-token" autocomplete="off" />
-            <p class="advanced-help">Ask your administrator for the gateway URL. The gateway must be able to reach this computer.</p>
-            </details>
             <label>
               <span>Computer password</span>
               <input type="password" id="password-input" autocomplete="current-password" placeholder="Password for VNC access" />
             </label>
+            <details class="advanced">
+              <summary>Advanced connection</summary>
+              <label>
+                <span>VNC port</span>
+                <input type="number" id="port-input" value="5900" min="1" max="65535" />
+              </label>
+              <label>
+                <span>Gateway access token</span>
+                <input type="password" id="gateway-token" autocomplete="off" />
+              </label>
+            </details>
             <button type="submit" id="btn-connect" class="btn primary btn-large">Connect</button>
           </form>
         </section>
         <div id="vnc-container" hidden>
           <div id="vnc-screen"></div>
-          <p class="vnc-hint">Click the screen to type. Right-click for context menu on the remote Mac.</p>
+          <p class="vnc-hint">Click the remote screen to type.</p>
         </div>
       </main>
     </div>

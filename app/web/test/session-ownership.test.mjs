@@ -414,7 +414,11 @@ test("sharing uses the captured host registration issuer even if the viewer rela
   const els = { shareDialog, shareQr: {}, shareUrl: {}, shareCodeText: {}, btnScreenShare: {} };
   const owner = {
     capturing: true, relayBaseUrl: issuer, deviceId: "123456789", token: "fixture-registration",
-    createInvitation: () => ({ credential: Buffer.alloc(32, 7).toString("base64") }),
+    invitation: null,
+    getInvitation() { return this.invitation; },
+    createInvitation(seconds, code) {
+      return this.invitation = { code, expiresAt: Date.now() + seconds * 1000, credential: Buffer.alloc(32, 7).toString("base64") };
+    },
     async registerDevice() {},
   };
   const panel = createHostPanel({
@@ -434,6 +438,10 @@ test("sharing uses the captured host registration issuer even if the viewer rela
   const invitation = new URL(els.shareUrl.value);
   assert.match(decodeURIComponent(invitation.hash), /screen-relay.example/);
   assert.doesNotMatch(decodeURIComponent(invitation.hash), /viewer-relay.example/);
+  shareDialog.open = false;
+  await panel.openShareDialog();
+  assert.equal(els.shareUrl.value, invitation.href);
+  assert.equal(requests.length, 1, "checking the code again must not replace an outstanding invitation");
 });
 
 test("screenshot export requires a presented frame from its current connection", () => {
@@ -468,7 +476,7 @@ function appLifecycle(f, mic, overrides = {}) {
     els: { wsUrl: { value: "" }, canvas: {} },
     state: f.state,
     sessionUi: f.ui,
-    view: { setStatus() {}, showSession() {}, showOverlay() {}, setPathChip() {} },
+    view: { setStatus() {}, setGatewayPending() {}, showSession() {}, showOverlay() {}, setPathChip() {} },
     stream: { dispose() {} },
     decoder: { close() {} },
     latestVideoSlot: { clear() {} },

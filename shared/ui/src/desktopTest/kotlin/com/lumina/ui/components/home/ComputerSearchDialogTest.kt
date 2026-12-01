@@ -106,7 +106,10 @@ class ComputerSearchDialogTest {
         Search().use { search ->
             val descriptions = search.nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             assertFalse(l10n(Res.string.back) in descriptions)
-            assertEquals(1, descriptions.count { it == l10n(Res.string.close) })
+            assertEquals(1, search.nodes().count { node ->
+                node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.close) } == true
+            })
         }
         var opened = false
         val scene = ImageComposeScene(800, 400, Density(1f)) {
@@ -181,9 +184,9 @@ class ComputerSearchDialogTest {
         Search().use { search ->
             assertTrue(search.selected("Studio"), "The first result previews the destination Enter will open")
             search.key(Key.DirectionDown)
-            assertTrue(search.selected("Studio"), "The first Down selects the first result")
+            assertTrue(search.selected("VNC · 192.168.0.11:5900"), "Down moves the highlight to the next computer")
             search.key(Key.Enter)
-            assertEquals(listOf("dismiss", "lumina"), search.calls)
+            assertEquals(listOf("dismiss", "vnc"), search.calls)
         }
         Search().use { search ->
             search.input("missing")

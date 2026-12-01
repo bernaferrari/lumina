@@ -102,8 +102,10 @@ export function createViewerSession({
   });
 
   function showWormholeExpired() {
-    view.setStatus("Invitation expired", "error");
-    view.showOverlay("Invitation expired — ask for a new code", true);
+    disconnect();
+    view.setStatus("Screen sharing ended. Ask the person sharing for a new support code or invitation link.", "instruction");
+    els.hostInput?.focus();
+    els.hostInput?.select();
   }
 
   /** @param {string} [reason] */
@@ -135,7 +137,6 @@ export function createViewerSession({
     sessionCollab,
     runtime,
     probeDecoderSupportFn,
-    onFirstFrame: () => { if (state.transport === "gateway") stopAutoReconnect(); },
   });
 
   const events = createViewerEvents({
@@ -179,10 +180,16 @@ export function createViewerSession({
       els.btnWatch,
       els.inputMode,
       els.btnDrag,
+      els.btnCollab,
     ];
     for (const element of controls) {
       if (element) element.disabled = enabled;
     }
+    view.showWatchLayout?.(enabled, state.e2eeReady);
+    els.helpDialog?.classList.toggle("screen-share-view", enabled);
+    els.canvas?.setAttribute?.("aria-label", enabled
+      ? "Shared screen, view only."
+      : "Remote desktop. Click here, then type. Press Control Alt Escape to return to viewer controls.");
   }
 
   function teardownTransports() {
@@ -234,6 +241,7 @@ export function createViewerSession({
     disconnect,
     WebSocketClass,
     WebRtcViewerClass,
+    framesPresented: () => stream.framesPresented,
     setupDragDropFn,
     rememberRelayDeviceFn,
     readSessionCredentialFn,
@@ -254,7 +262,7 @@ export function createViewerSession({
       }
     }
     if (!state.lastWsUrl) return;
-    transport.connect(state.lastWsUrl, state.lastHostLabel ?? undefined);
+    transport.connect(state.lastWsUrl, state.lastHostLabel ?? undefined, true);
   }
 
   function disconnect() {

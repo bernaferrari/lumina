@@ -522,6 +522,11 @@
     <string name="inline_keyboard_type_here">[Ţýþé ĥéŕé öñé]</string>
     <string name="inline_keyboard_hide">[Ĥîđé ķéýƀöåŕđ öñé ţŵö]</string>
     <string name="desktop_layout">[Ŵöŕķšþåçé ļåýöûţ öñé ţŵö]</string>
+    <string name="desktop_workspace_maps">[Ŵöŕķšþåçé ɱåþš öñé ţŵö]</string>
+    <string name="desktop_workspace_layout">[Ŵöŕķšþåçé %1$d ļåýöûţ öñé ţŵö]</string>
+    <string name="desktop_tiling_hint">[Åŕŕåñĝé ŵîñđöŵš îñ ţîļéš. öñé ţŵö]</string>
+    <string name="desktop_scrolling_hint">[Šçŕöļļ ţĥŕöûĝĥ çöļûɱñš öƒ ŵîñđöŵš. öñé ţŵö ţĥŕéé]</string>
+    <string name="desktop_floating_hint">[Ṁöṽé ŵîñđöŵš ŵîţĥ ţĥé ɱöûšé åñđ ɱîñîɱîžé ţĥéɱ ţö ţĥé đöçķ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="desktop_tiling">[Ţîļîñĝ öñé]</string>
     <string name="desktop_scrolling">[Šçŕöļļîñĝ öñé]</string>
     <string name="desktop_floating">[Ƒļöåţîñĝ öñé]</string>

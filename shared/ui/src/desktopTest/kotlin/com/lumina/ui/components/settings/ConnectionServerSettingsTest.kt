@@ -98,6 +98,13 @@ class ConnectionServerSettingsTest {
                 }
                 button(l10n(Res.string.remove)).config[SemanticsActions.OnClick].action!!.invoke()
                 assertEquals(1, removals)
+                input("https://")
+                assertFalse(hasAction("Remove"), "An invalid edit must not offer to delete the saved server")
+                button("Revert").config[SemanticsActions.OnClick].action!!.invoke()
+                draw()
+                assertEquals(savedAddress, address)
+                input("")
+                assertTrue(hasAction("Remove"), "Clearing the field still offers explicit removal")
                 input("https://another.example.com")
                 field().config[SemanticsActions.OnImeAction].action!!.invoke()
                 assertEquals(listOf("https://relay.example.com", "https://another.example.com"), saveRequests)

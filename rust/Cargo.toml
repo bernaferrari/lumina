@@ -107,10 +107,8 @@ strip = false
 # Omit debug symbols; local native debugging can opt in with
 # CARGO_PROFILE_DEV_DEBUG=line-tables-only.
 debug = false
-# Incremental caches trade disk for rebuild speed and can accumulate GBs across
-# the workspace's many crates and target triples. Keep them off by default so a
-# normal build does not immediately restore space reclaimed from target/.
-incremental = false
+# Keep edit/build cycles fast for workspace crates. Cargo reuses compiled registry dependencies.
+incremental = true
 
 # Dependencies: no debuginfo. opt-level=1 keeps rlibs smaller than 2/3.
 [profile.dev.package."*"]
@@ -120,7 +118,7 @@ debug = false
 [profile.test]
 strip = false
 debug = false
-incremental = false
+incremental = true
 
 [profile.test.package."*"]
 debug = false

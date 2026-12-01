@@ -99,3 +99,18 @@ assert.equal(connectionRequest({ host: "[::1]" }).wsUrl, "wss://[::1]:8090");
 for (const host of ["office.local:0", "office.local:80/bad", "wss://office.local/#secret"]) {
   assert.equal(connectionRequest({ host }).field, "host-input");
 }
+
+for (const host of ["012345", "012 345", "012-345", "https://viewer.example/#code=012345"]) {
+  assert.deepEqual(connectionRequest({ host }), { supportCode: "012345" });
+  const extensionUrl = new URL(buildConnectUrl(location.origin, host));
+  assert.equal(extensionUrl.hash, "#code=012345");
+  assert.equal(extensionUrl.searchParams.has("host"), false);
+  assert.equal(rememberableHost(host), "");
+}
+assert.match(connectionRequest({ host: "12345" }).error, /six digits/);
+assert.ok(connectionRequest({ host: gatewayLink.href + "&code=012345" }).error);
+assert.ok(connectionRequest({ host: "https://viewer.example/#code=123456&key=invalid" }).error);
+const wrappedDirect = buildConnectUrl(location.origin, directLink);
+assert.deepEqual(connectionRequest({ host: wrappedDirect }), connectionRequest({ host: directLink }));
+const wrappedRelay = buildConnectUrl(location.origin, link);
+assert.deepEqual(connectionRequest({ host: wrappedRelay, password: "routing-only" }), connectionRequest({ host: link, password: "routing-only" }));

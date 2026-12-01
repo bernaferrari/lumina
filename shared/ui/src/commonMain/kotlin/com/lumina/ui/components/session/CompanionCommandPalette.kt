@@ -337,7 +337,7 @@ internal fun CompanionCommandPalette(
     com.lumina.ui.components.LuminaPaletteFrame(
         onDismiss = onDismiss,
         footer = l10nMoveEnterRunEsc,
-        onKeyEvent = { event ->
+        onSearchKey = { event ->
             if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
             when (event.key) {
                 Key.DirectionDown -> {
@@ -352,25 +352,23 @@ internal fun CompanionCommandPalette(
                     results.getOrNull(selected)?.let(::run)
                     true
                 }
-                Key.Escape -> {
-                    onDismiss()
-                    true
-                }
                 else -> false
             }
         },
+        searchField = { fieldModifier ->
+            LuminaSearchField(
+                query = query,
+                onQueryChange = { query = it },
+                label = localizedSearchWindowsWorkspacesAndActions,
+                placeholder = localizedGoTo,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                fieldModifier = fieldModifier,
+                colors = com.lumina.ui.components.bareSearchFieldColors(),
+                autoFocus = true,
+                onSubmit = { results.getOrNull(selected)?.let(::run) },
+            )
+        },
     ) {
-        LuminaSearchField(
-            query = query,
-            onQueryChange = { query = it },
-            label = localizedSearchWindowsWorkspacesAndActions,
-            placeholder = localizedGoTo,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            colors = com.lumina.ui.components.bareSearchFieldColors(),
-            autoFocus = true,
-            onSubmit = { results.getOrNull(selected)?.let(::run) },
-        )
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         if (results.isEmpty()) {
             Text(
                 l10nNothingMatches.fill(query.take(60)),

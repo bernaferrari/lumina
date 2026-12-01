@@ -1,3 +1,4 @@
+import { verifyViewer } from "./support-verification.js";
 import { decodeControlMessage } from "./control.js";
 import { MSG_HANDSHAKE, parseControlEnvelope, performNativeClientHandshake } from "./native-handshake.js";
 import { VideoFrameReassembler } from "./video-fragment.js";
@@ -202,6 +203,7 @@ export class LuminaWebRtcViewer {
    * @param {string} options.sessionId
    * @param {string} options.token
    * @param {unknown[]} [options.iceServers]
+   * @param {string} [options.supportCode] Attended browser invitation.
    * @param {string} [options.password] Device password for native FS handshake
    * @param {(packet: ArrayBuffer) => void} options.onVideoPacket
    * @param {(text: string) => void} [options.onClipboard]
@@ -221,6 +223,7 @@ export class LuminaWebRtcViewer {
     token,
     iceServers,
     password,
+    supportCode,
     onVideoPacket,
     onClipboard,
     onAudioPcm,
@@ -237,6 +240,7 @@ export class LuminaWebRtcViewer {
     this.sessionId = sessionId;
     this.token = token;
     this.password = password ?? "";
+    this.supportCode = supportCode;
     this.iceServers = normalizeIceServers(iceServers);
     this.onVideoPacket = onVideoPacket;
     this.onClipboard = onClipboard;
@@ -417,13 +421,18 @@ export class LuminaWebRtcViewer {
 
     this._handshakeActive = true;
     try {
-      const handshake = await performNativeClientHandshake(
-        {
-          send: (buffer) => this.sendHandshake(buffer),
-          waitForBinary: (timeoutMs) => this.waitForHandshakeBinary(timeoutMs),
-        },
-        this.password,
-      );
+      /** @type {import("./native-handshake.js").NativeHandshakeControl} */
+      const channel = {
+        send: buffer => this.sendHandshake(buffer),
+        waitForBinary: timeout => this.waitForHandshakeBinary(timeout),
+      };
+      let credential = this.password;
+      if (this.supportCode) {
+        if (!this.pc) throw new Error("The verification connection closed.");
+        this.onConnectionState?.("comparing");
+        credential = await verifyViewer(channel, this.pc, this.supportCode, this.signaling.signal);
+      }
+      const handshake = await performNativeClientHandshake(channel, credential);
 
       if (handshake?.videoKey) {
         if (this.closed) throw new Error("Connection closed during authentication");

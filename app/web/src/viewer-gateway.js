@@ -33,14 +33,16 @@ export function createGatewayConnector({
   readSessionCredentialFn = readSessionCredential,
   storage,
   connectTimeoutMs = 15_000,
+  framesPresented,
 }) {
   /**
    * Establish a direct gateway WebSocket session.
    *
    * @param {string} wsUrl
    * @param {string} [hostLabel]
+   * @param {boolean} [reconnecting]
    */
-  async function connect(wsUrl, hostLabel) {
+  async function connect(wsUrl, hostLabel, reconnecting = false) {
     if (!wsUrl) {
       view.setStatus("Enter a computer name or IP", "error");
       return;
@@ -74,27 +76,30 @@ export function createGatewayConnector({
     state.ecdheActive = false;
     state.handshakeResolve = null;
 
-    view.showSession(true);
-    health.start();
+    view.showSession(reconnecting);
+    if (!reconnecting) view.setGatewayPending(true);
     if (els.canvas) setupDragDropFn(els.canvas, sessionFiles);
     view.showOverlay("Connecting…", true);
-    view.setStatus(`Connecting to ${hostLabel || wsUrl}…`);
+    view.setStatus(`Connecting to ${hostLabel || wsUrl}…`, "connecting");
     view.setPathChip("Direct");
 
     let socket;
     try {
       socket = new WebSocketClass(wsUrl);
     } catch {
+      view.setGatewayPending(false);
       state.socket = null;
       state.connected = false;
       teardownTransports();
       view.setStatus("Couldn’t open the gateway connection. Check the gateway address and browser security settings.", "error");
-      view.showOverlay("Couldn’t open the gateway connection. Check the gateway address.", true);
+      if (reconnecting) view.showOverlay("Couldn’t open the gateway connection. Check the gateway address.", true, { showReconnect: true });
       return;
     }
     socket.binaryType = "arraybuffer";
     state.socket = socket;
     let timedOut = false;
+    let acknowledged = false;
+    const initialFrames = framesPresented();
     /** @type {ReturnType<typeof setTimeout> | null} */
     let connectTimer = typeof setTimeout === "function" && connectTimeoutMs > 0
       ? setTimeout(() => {
@@ -140,8 +145,18 @@ export function createGatewayConnector({
       if (!current()) return;
       if (typeof event.data === "string") {
         try {
-          handleJsonMessage(JSON.parse(event.data), current, gatewayCodecs);
-          if (current() && state.connected) clearConnectTimer();
+          const message = JSON.parse(event.data);
+          if (message.type === "connected" && !acknowledged) view.showSession(true);
+          handleJsonMessage(message, current, gatewayCodecs);
+          if (current() && state.connected && !acknowledged) {
+            acknowledged = true;
+            health.start();
+            clearConnectTimer();
+            connectTimer = setTimeout(() => {
+              if (!current() || framesPresented() !== initialFrames) return;
+              view.showOverlay("No video appeared. Check screen sharing on the computer, then reconnect.", true, { showReconnect: true });
+            }, 15_000);
+          }
         } catch (error) {
           console.warn("bad json", error);
         }
@@ -166,7 +181,15 @@ export function createGatewayConnector({
       sessionFiles.clearFileTransfers();
       video.closeDecoder();
       const authRejected = event?.code === 1008 || event?.reason === "gateway authentication failed";
-      if (authRejected) {
+      if (!acknowledged && !reconnecting) {
+        teardownTransports();
+        runtime.suppressAutoReconnect = true;
+        view.showSession(false);
+        const message = authRejected ? "Gateway authentication failed. Open a fresh launch link from the gateway."
+          : timedOut ? "The gateway timed out. Check the address and that sharing is on, then try again."
+          : "Couldn’t reach this computer. Check the address and that sharing is on, then try again.";
+        view.setStatus(message, "error");
+      } else if (authRejected) {
         runtime.suppressAutoReconnect = true;
         view.setStatus("Gateway authentication failed — open a fresh launch link from the gateway.", "error");
         view.showOverlay("Gateway authentication failed — open a fresh launch link.", true, { showReconnect: false });

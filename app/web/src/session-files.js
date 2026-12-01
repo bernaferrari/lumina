@@ -30,6 +30,7 @@ export const DOWNLOAD_LIMITS = Object.freeze({
  *   getSessionUi: () => any,
  *   captureTransport: () => { ownsEndpoint: () => boolean, isCurrent: () => boolean, send: (buffer: ArrayBuffer) => boolean, sendDrained: (buffer: ArrayBuffer, stillActive: () => boolean) => Promise<boolean> },
  *   setStatus: (text: string, tone?: string) => void,
+ *   canUpload?: () => boolean,
  * }} deps Injected session dependencies.
  */
 export function createSessionFiles({
@@ -37,6 +38,7 @@ export function createSessionFiles({
   getSessionUi,
   captureTransport,
   setStatus,
+  canUpload = () => true,
 }) {
   let nextTransferId = 1;
   let generation = 0;
@@ -331,7 +333,7 @@ export function createSessionFiles({
     const owner = captureTransport();
     const startedGeneration = generation;
     const ownsTransfer = () => generation === startedGeneration && owner.ownsEndpoint();
-    const isCurrent = () => ownsTransfer() && owner.isCurrent();
+    const isCurrent = () => canUpload() && ownsTransfer() && owner.isCurrent();
     return { owner, ownsTransfer, isCurrent };
   }
 
@@ -469,6 +471,7 @@ export function createSessionFiles({
     handleFileAck,
     finishIncomingDownload,
     captureFileSelection,
+    canUpload,
     uploadSelectedFile,
     uploadSelectedFiles,
   };
@@ -484,7 +487,7 @@ const dragDropBound = new WeakSet();
  * Idempotent — safe to call on every connect; binds at most once per element.
  *
  * @param {HTMLElement} canvasEl the stream canvas that should accept drops.
- * @param {{ uploadSelectedFiles: (files: Iterable<File>) => Promise<void> }} sessionFiles The session-files controller.
+ * @param {{ canUpload?: () => boolean, uploadSelectedFiles: (files: Iterable<File>) => Promise<void> }} sessionFiles The session-files controller.
  * @returns {void}
  */
 export function setupDragDrop(canvasEl, sessionFiles) {
@@ -509,14 +512,14 @@ export function setupDragDrop(canvasEl, sessionFiles) {
   canvasEl.addEventListener("dragenter", (event) => {
     if (!dragHasFiles(event)) return;
     event.preventDefault();
-    activate();
+    if (sessionFiles.canUpload?.() !== false) activate();
   });
 
   canvasEl.addEventListener("dragover", (event) => {
     if (!dragHasFiles(event)) return;
     // preventDefault is required to permit a subsequent drop.
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (event.dataTransfer) event.dataTransfer.dropEffect = sessionFiles.canUpload?.() === false ? "none" : "copy";
   });
 
   canvasEl.addEventListener("dragleave", () => {
@@ -528,6 +531,7 @@ export function setupDragDrop(canvasEl, sessionFiles) {
     event.preventDefault();
     dragDepth = 0;
     dropZone.classList.remove("drop-active");
+    if (sessionFiles.canUpload?.() === false) return;
     const files = extractDroppedFiles(event.dataTransfer);
     await sessionFiles.uploadSelectedFiles(files);
   });

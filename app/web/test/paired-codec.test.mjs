@@ -50,6 +50,7 @@ test("gateway codec mismatch closes the session before enabling controls", () =>
     sessionUi: { collabCursors: new Map() },
     view: {
       setStatus: (text, tone) => { status = { text, tone }; },
+      setGatewayPending() {},
       showSession: (visible) => { if (!visible) closed = true; },
       showOverlay() {},
       setPathChip() {},

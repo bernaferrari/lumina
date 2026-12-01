@@ -1,5 +1,5 @@
 import { parseGatewayFragment, parseHostInput } from "./connect.js";
-import { parseEndpointShare } from "./wormhole.js";
+import { parseEndpointShare, parseShareCode } from "./wormhole.js";
 import { parseEndpointPairing } from "./pairing.js";
 
 /**
@@ -7,32 +7,53 @@ import { parseEndpointPairing } from "./pairing.js";
  * @param {{ host: string, password?: string, gateway?: string, advanced?: boolean }} params
  */
 export function connectionRequest({ host, password = "", gateway = "", advanced = false }) {
-  const entry = host.trim();
+  let entry = host.trim();
+  let target;
   if (/^https?:\/\//i.test(entry)) {
     try {
       const viewer = new URL(entry);
       const link = parseGatewayFragment(viewer.hash);
       const share = parseEndpointShare(viewer.hash);
+      const shortCode = parseShareCode(viewer.hash);
+      const fragment = new URLSearchParams(viewer.hash.replace(/^#\/?/, ""));
+      if ((fragment.has("code") || fragment.has("key")) && !shortCode) throw new Error();
+      const wrappers = fragment.getAll("pairing");
+      const wrapped = wrappers.length === 1 && /^lumina:\/\//i.test(wrappers[0]) ? wrappers[0] : null;
       const local = ["127.0.0.1", "localhost", "[::1]"].includes(viewer.hostname);
-      if (viewer.username || viewer.password || (viewer.protocol !== "https:" && !local) || (link ? !link.wsUrl || !link.token : !share)) throw new Error();
+      if (viewer.username || viewer.password || (viewer.protocol !== "https:" && !local)) throw new Error();
+      if (wrappers.length) {
+        if (!wrapped || link || shortCode) throw new Error();
+        target = parseEndpointPairing(wrapped);
+        entry = wrapped;
+      } else if (link ? !link.wsUrl || !link.token : !shortCode) {
+        throw new Error();
+      }
       if (viewer.origin !== location.origin) {
         return { handoff: { url: viewer.href, label: "Open browser viewer", message: `This invitation opens at ${viewer.host}.`, native: false } };
       }
-      if (!link?.wsUrl || !link.token) return { share };
-      return { target: { mode: /** @type {const} */ ("gateway"), host: new URL(link.wsUrl).hostname }, wsUrl: link.wsUrl, token: link.token };
+      if (link?.wsUrl && link.token) {
+        return { target: { mode: /** @type {const} */ ("gateway"), host: new URL(link.wsUrl).hostname }, wsUrl: link.wsUrl, token: link.token };
+      }
+      if (share) return { share };
+      if (shortCode) return { supportCode: shortCode };
     } catch {
       return { field: "host-input", error: "Paste the complete viewer link, including everything after #." };
     }
   }
-  let target;
+  if (/^\d{3}[ -]?\d{3}$/.test(entry)) {
+    return { supportCode: entry.replace(/[ -]/g, "") };
+  }
+  if (/^[\d -]+$/.test(entry) && entry.replace(/[ -]/g, "").length !== 9) {
+    return { field: "host-input", error: "Enter all six digits of the support code." };
+  }
   try {
-    target = /^lumina:\/\//i.test(host.trim()) ? parseEndpointPairing(host.trim()) : parseHostInput(host);
+    target ??= /^lumina:\/\//i.test(entry) ? parseEndpointPairing(entry) : parseHostInput(entry);
   } catch {
-    return { field: "host-input", error: host.trim().startsWith("lumina://")
+    return { field: "host-input", error: /^lumina:\/\//i.test(entry)
       ? "This pairing link is invalid. Ask the computer owner for a fresh link."
       : "Enter a computer address, such as office.local, or paste its pairing link." };
   }
-  if (!target) return { field: "host-input", error: "Enter the address or connection code from the computer you want to use." };
+  if (!target) return { field: "host-input", error: "Enter a support code, invitation link, or gateway address." };
   if (target.mode === "direct-invitation") {
     return { handoff: { url: entry, label: "Open in Lumina", message: "This computer shared a direct invitation.", native: true } };
   }

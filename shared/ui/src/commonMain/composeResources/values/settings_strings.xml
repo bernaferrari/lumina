@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_lumina_ids_use_this_server">Lumina IDs use this server.</string>
-    <string name="settings_needed_for_lumina_ids">Needed for Lumina IDs.</string>
+    <string name="settings_lumina_ids_use_this_server">Lumina uses this server for IDs and one-time support codes.</string>
+    <string name="settings_revert_edit">Revert</string>
     <string name="settings_couldn_t_reach_this_server">Couldn’t reach this server: %1$s</string>
     <string name="settings_on">On</string>
     <string name="settings_off">Off</string>

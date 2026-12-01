@@ -8,7 +8,7 @@
     <string name="session_window">[Ŵîñđöŵ öñé]</string>
     <string name="session_hold_the_focused_tile_s_corner">[Đŕåĝ ţĥé ƒöçûšéđ ţîļé’š çöŕñéŕ ţö ŕéšîžé îţ, öŕ ûšé å šîžé ƀûţţöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="session_tile_resize_unavailable_this_host_has">[Çåñ’ţ ŕéšîžé ţîļéš öñ ţĥîš çöɱþûţéŕ. Ûþđåţé Ļûɱîñå öñ îţ ţö ţûŕñ ţĥîš öñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
-    <string name="session_move_enter_run_esc_close_ctrl">[↑↓ ɱöṽé · Éñţéŕ ŕûñ · Éšç çļöšé · Çţŕļ+Åļţ+1–9 ŵöŕķšþåçéš · Çţŕļ+Åļţ+Ŵ ŵîñđöŵš öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="session_move_enter_run_esc_close_ctrl">[↑↓ Šéļéçţ · Éñţéŕ Ŕûñ · Éšç Çļöšé öñé ţŵö ţĥŕéé]</string>
     <string name="session_nothing_matches">[Ñöţĥîñĝ ɱåţçĥéš “%1$s”. öñé ţŵö]</string>
     <string name="session_can_t_be_pressed_from_here">[Çåñ’ţ ƀé þŕéššéđ ƒŕöɱ ĥéŕé öñé ţŵö]</string>
     <string name="session_needs_screen_viewing">[Ñééđš šçŕééñ ṽîéŵîñĝ öñé ţŵö]</string>

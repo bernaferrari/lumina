@@ -93,6 +93,7 @@ export function createViewerInput({
   };
 
   const touch = createTouchInput({
+    viewOnly: () => state.watchOnly,
     moveTo(x, y) {
       const point = stream.mapEvent(x, y);
       if (point) moveRemote(point.x, point.y);
@@ -172,12 +173,13 @@ export function createViewerInput({
     };
 
     els.canvas.addEventListener("pointerdown", (/** @type {PointerEvent} */ event) => {
-      if (state.watchOnly || !state.connected) return;
+      if (!state.connected) return;
+      if (state.watchOnly && event.pointerType !== "touch" && (event.button !== 0 || stream.zoom <= 1)) return;
       event.preventDefault();
       els.canvas.focus();
       try { els.canvas.setPointerCapture?.(event.pointerId); } catch {}
-      if (event.pointerType === "touch") {
-        if (stream.mapEvent(event.clientX, event.clientY)) touch.down(event.pointerId, event.clientX, event.clientY);
+      if (state.watchOnly || event.pointerType === "touch") {
+        if (state.watchOnly || stream.mapEvent(event.clientX, event.clientY)) touch.down(event.pointerId, event.clientX, event.clientY);
         return;
       }
       const mapped = pointer(event);
@@ -189,8 +191,8 @@ export function createViewerInput({
     });
 
     els.canvas.addEventListener("pointermove", (/** @type {PointerEvent} */ event) => {
-      if (state.watchOnly || !state.connected) return;
-      if (event.pointerType === "touch") {
+      if (!state.connected) return;
+      if (state.watchOnly || event.pointerType === "touch") {
         touch.move(event.pointerId, event.clientX, event.clientY);
         return;
       }
@@ -202,7 +204,7 @@ export function createViewerInput({
 
     /** @param {PointerEvent} event */
     const releasePointer = (event) => {
-      if (event.pointerType === "touch") {
+      if (state.watchOnly || event.pointerType === "touch") {
         if (event.type === "pointerup") touch.up(event.pointerId);
         else touch.cancel();
         return;

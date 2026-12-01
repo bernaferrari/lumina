@@ -7,7 +7,7 @@
     <string name="session_window">Window</string>
     <string name="session_hold_the_focused_tile_s_corner">Drag the focused tile’s corner to resize it, or use a size button.</string>
     <string name="session_tile_resize_unavailable_this_host_has">Can’t resize tiles on this computer. Update Lumina on it to turn this on.</string>
-    <string name="session_move_enter_run_esc_close_ctrl">↑↓ move · Enter run · Esc close · Ctrl+Alt+1–9 workspaces · Ctrl+Alt+W windows</string>
+    <string name="session_move_enter_run_esc_close_ctrl">↑↓ Select · Enter Run · Esc Close</string>
     <string name="session_nothing_matches">Nothing matches “%1$s”.</string>
     <string name="session_can_t_be_pressed_from_here">Can’t be pressed from here</string>
     <string name="session_needs_screen_viewing">Needs screen viewing</string>

@@ -7,6 +7,7 @@
  *   release: () => void,
  *   scroll: (dx: number, dy: number) => void,
  *   zoom: (x: number, y: number, factor: number, dx: number, dy: number) => void,
+ *   viewOnly?: () => boolean,
  *   now?: () => number,
  *   schedule?: (fn: () => void, delay: number) => any,
  *   unschedule?: (id: any) => void,
@@ -14,7 +15,7 @@
  *   cancelSample?: (id: any) => void,
  * }} deps
  */
-export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
+export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom, viewOnly = () => false,
   now = () => performance.now(), schedule = setTimeout, unschedule = clearTimeout,
   scheduleSample = fn => typeof globalThis.requestAnimationFrame === "function" ? requestAnimationFrame(fn) : setTimeout(fn, 16),
   cancelSample = id => typeof globalThis.cancelAnimationFrame === "function" ? cancelAnimationFrame(id) : clearTimeout(id) }) {
@@ -49,6 +50,7 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
     points.set(id, { x, y });
     if (points.size === 1) {
       origin = { x, y, time: now() }; moved = held = suppressTap = false;
+      if (viewOnly()) return;
       if (drag) {
         if (mode === "direct") moveTo(x, y);
         press(0); pressed = true;
@@ -72,7 +74,7 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
     if (!multi || points.size !== 2) return;
     const [a, b] = points.values(), center = centroid(a, b), span = distance(a, b);
     if (!multi.intent) {
-      if (Math.abs(span - multi.distance) > 8) multi.intent = "zoom";
+      if (viewOnly() || Math.abs(span - multi.distance) > 8) multi.intent = "zoom";
       else if (distance(center, multi.center) > 6) multi.intent = "scroll";
     }
     if (multi.intent) {
@@ -97,6 +99,10 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
       return;
     }
     if (points.size !== 1 || multi || suppressTap || held || !origin) return;
+    if (viewOnly()) {
+      zoom(x, y, 1, x - before.x, y - before.y);
+      return;
+    }
     moved ||= distance(origin, { x, y }) > 8;
     if (!moved && !drag) return;
     stopTimer();
@@ -118,12 +124,12 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
         pendingSample = null;
         applyMultiSample();
       }
-      if (!multi.moved && now() - multi.time < 350 && !suppressTap) {
+      if (!viewOnly() && !multi.moved && now() - multi.time < 350 && !suppressTap) {
         if (mode === "direct") moveTo(multi.center.x, multi.center.y);
         click(1);
       }
       suppressTap = true;
-    } else if (points.size === 1 && !suppressTap && !multi && !moved && !held && !drag) {
+    } else if (!viewOnly() && points.size === 1 && !suppressTap && !multi && !moved && !held && !drag) {
       if (mode === "direct") moveTo(point.x, point.y);
       click(0);
     }

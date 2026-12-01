@@ -56,6 +56,7 @@ export function createViewerTransport({
   rememberRelayDeviceFn = rememberRelayDevice,
   readSessionCredentialFn = readSessionCredential,
   storage,
+  framesPresented,
   connectTimeoutMs,
 }) {
   const gateway = createGatewayConnector({
@@ -76,6 +77,7 @@ export function createViewerTransport({
     setupDragDropFn,
     readSessionCredentialFn,
     storage,
+    framesPresented,
     connectTimeoutMs,
   });
 
@@ -122,6 +124,7 @@ export function createViewerTransport({
     state.e2eeReady = false;
 
     view.showSession(true);
+    if (mode === "wormhole") setBrowserShareMode(true);
     health.start();
     if (els.canvas) setupDragDropFn(els.canvas, sessionFiles);
     view.showOverlay(overlay, true);
@@ -133,11 +136,12 @@ export function createViewerTransport({
    * @param {import("./viewer-types.js").RelaySessionDescriptor} session
    * @param {import("./viewer-types.js").EndpointPairing | null} [pairing]
    * @param {number} [attempt]
+   * @param {string} [supportCode]
    */
-  async function connectRelaySession(session, pairing = state.lastEndpointPairing, attempt = runtime.connectionAttempt) {
+  async function connectRelaySession(session, pairing = state.lastEndpointPairing, attempt = runtime.connectionAttempt, supportCode) {
     if (attempt !== runtime.connectionAttempt) return;
-    if (!pairing?.credential) throw new Error("Use this computer's pairing link to connect securely.");
-    const activePairing = pairing;
+    if (!pairing?.credential && !supportCode) throw new Error("Use this computer's pairing link to connect securely.");
+    const browserScreen = Boolean(supportCode || (pairing?.code && !pairing.certificate));
 
     const videoCodecs = await video.probeCodecs();
     if (attempt !== runtime.connectionAttempt) return;
@@ -149,7 +153,8 @@ export function createViewerTransport({
       sessionId: session.sessionId,
       token: session.token,
       iceServers: session.iceServers,
-      password: activePairing.credential,
+      password: pairing?.credential,
+      supportCode,
       onVideoPacket: (buffer) => {
         if (!isCurrentViewer()) return;
         const packet = parseVideoPacket(buffer);
@@ -180,14 +185,13 @@ export function createViewerTransport({
         if (!isCurrentViewer()) return;
         state.e2eeMode = mode;
         if (mode === "webrtc-native-fs" && videoKey) {
-          const browserScreen = Boolean(activePairing.code && !activePairing.certificate);
-          setBrowserShareMode(browserScreen);
           decoder.setCodec(videoCodec ?? null);
           state.sessionCryptoKey = videoKey;
           state.e2eeReady = true;
           state.ecdheActive = true;
           state.connected = true;
-          if (state.connectMode === "relay") rememberRelayDeviceFn(activePairing.deviceId);
+          setBrowserShareMode(browserScreen);
+          if (state.connectMode === "relay" && pairing) rememberRelayDeviceFn(pairing.deviceId);
           stopAutoReconnect();
           if (!browserScreen) sessionAudio?.enableAudioSupport();
           view.setStatus(browserScreen ? "Connected · View only" : "Connected via relay · native FS E2EE", "ok");
@@ -201,24 +205,29 @@ export function createViewerTransport({
         // Identity guard: only the viewer that still owns the session reacts.
         // The transport retires itself before reporting its terminal state.
         if (viewer !== state.webrtc || attempt !== runtime.connectionAttempt) return;
-        if (connectionState === "connected") {
+        if (connectionState === "connected" && !state.e2eeReady) {
           view.setStatus("Verifying computer…", "connecting");
+        }
+        if (connectionState === "comparing") {
+          view.showOverlay("Waiting for the person sharing to confirm…", true);
         }
         if (connectionState === "recovering") {
           getInput?.()?.releaseHeldInput();
           state.connected = false;
           view.setStatus("Restoring network connection…", "connecting");
+          if (browserScreen && state.e2eeReady) view.showOverlay("Reconnecting to the shared screen…", true);
         }
         if (connectionState === "connected" && state.e2eeReady) {
           state.connected = true;
-          view.setStatus("Connected", "ok");
+          view.setStatus(browserScreen ? "Connected · View only" : "Connected", "ok");
+          if (browserScreen) view.showOverlay("Waiting for video…", true);
         }
         if (connectionState === "failed" || connectionState === "disconnected" || connectionState === "closed") {
           state.connected = false;
           sessionAudio?.resetAudioState();
           sessionFiles.clearFileTransfers();
           view.setStatus("Relay connection lost", "error");
-          scheduleAutoReconnect("Relay connection lost");
+          if (!browserScreen || state.e2eeReady) scheduleAutoReconnect("Relay connection lost");
         }
       },
     });
@@ -315,38 +324,35 @@ export function createViewerTransport({
   }
 
   /**
-   * Zero-install wormhole: connect using a one-time support code bound to the
-   * in-memory endpoint pairing credential.
+   * A link supplies its own credential. Bare codes require attended verification.
    *
    * @param {string} code
+   * @param {import("./viewer-types.js").EndpointPairing | null} [pairing]
    */
-  async function connectWormhole(code) {
-    if (!state.lastEndpointPairing) {
-      showFieldError(els.hostInput ?? null, byId("host-input-error"), "Ask the computer owner for its pairing link, then paste it here.");
-      return;
-    }
+  async function connectWormhole(code, pairing = null) {
     const attempt = ++runtime.connectionAttempt;
-    const pairing = state.lastEndpointPairing;
     if (!(await video.ensureCodecs(() => attempt === runtime.connectionAttempt))) return;
 
     beginRelayConnect({
-      hostLabel: `code ${code}`,
+      hostLabel: "shared screen",
       pathChip: "Invitation",
-      overlay: "Connecting via wormhole…",
+      overlay: "Finding the sharing computer…",
       mode: "wormhole",
     });
 
     try {
       const session = await fetchRelaySession((signal) => connectSupportCode(relayBaseUrl(), code, { signal }));
       if (attempt !== runtime.connectionAttempt) return;
-      if (session?.deviceId !== pairing.deviceId) throw new Error("This invitation is for another computer. Use its pairing link.");
-      await connectRelaySession(session, pairing, attempt);
+      if (!session?.deviceId || (pairing && session.deviceId !== pairing.deviceId)) throw new Error("This invitation is for another computer. Use its pairing link.");
+      await connectRelaySession(session, pairing, attempt, pairing ? undefined : code);
     } catch (error) {
       if (attempt !== runtime.connectionAttempt) return;
-      console.warn("wormhole connect failed", error);
+      disconnect();
+
       const message = error instanceof Error ? error.message : String(error);
-      view.setStatus(message || "Wormhole connect failed", "error");
-      view.showOverlay(message || "Could not connect with that code", true);
+      view.setStatus(message || "Could not connect with that support code.", "error");
+      els.hostInput?.focus();
+      els.hostInput?.select();
     }
   }
 

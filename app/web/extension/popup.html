@@ -3,36 +3,28 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Lumina</title>
+    <title>Connect with Lumina</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <header class="header">
-      <span class="mark" aria-hidden="true"></span>
-      <div>
-        <p class="title">Lumina</p>
-        <p class="sub">Remote desktop</p>
-      </div>
+    <header>
+      <img src="icons/icon48.png" width="28" height="28" alt="" />
+      <h1>Connect with Lumina</h1>
     </header>
-
     <form id="connect-form" novalidate>
-      <label>
-        <span>Computer address or pairing invitation</span>
-        <input id="host" type="text" placeholder="office.local or lumina://host?…" spellcheck="false" autocapitalize="off" aria-describedby="status" autocomplete="off" required />
-      </label>
-      <button type="submit" id="connect" class="primary">Open viewer</button>
-    <details class="advanced" id="settings">
-      <summary>Viewer setup</summary>
-      <label>
-        <span>Viewer URL</span>
-        <input id="viewer-url" type="url" placeholder="https://your-viewer.example" spellcheck="false" autocapitalize="off" aria-describedby="viewer-hint status" />
-      </label>
-      <p id="viewer-hint">Use the viewer URL supplied by the person who set up your computer. This extension opens the viewer; it does not start sharing.</p>
-    </details>
+      <label for="host">Support code, invitation, or address</label>
+      <input id="host" type="text" placeholder="123 456 or office.local" spellcheck="false" autocapitalize="off" autocomplete="off" autofocus required />
+      <p id="host-error" class="error" role="alert"></p>
+      <details id="settings" open>
+        <summary>Viewer setup</summary>
+        <label for="viewer-url">Viewer URL</label>
+        <input id="viewer-url" type="url" placeholder="https://viewer.example" spellcheck="false" autocapitalize="off" aria-describedby="viewer-hint" required />
+        <p id="viewer-hint">Enter the address where you open Lumina in a browser.</p>
+        <p id="viewer-error" class="error" role="alert"></p>
+      </details>
+      <button type="submit" id="connect">Open viewer</button>
+      <p id="status" class="error" role="alert"></p>
     </form>
-
-    <p class="hint" id="status" role="alert"></p>
-
     <script type="module" src="popup.js"></script>
   </body>
 </html>
