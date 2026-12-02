@@ -6,6 +6,8 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.engine.protocol.DesktopCompanionViewport
+import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
@@ -13,6 +15,7 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
 import com.lumina.ui.res.msg_input_outcome_uncertain
 import com.lumina.ui.res.msg_sunshine_could_not_be_reached
+import com.lumina.ui.res.session_fit_focused_window
 import com.lumina.ui.res.session_details
 import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_exit_session
@@ -37,6 +40,53 @@ class CompanionLiveRemoteTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.hasText(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
+
+    @Test fun keyboardCanFitTheFocusedWindowOnTheNativePicture() {
+        val snapshot = DesktopCompanionSnapshot(
+            schema = 1, supported = true, videoEnabled = true,
+            workspaceViewport = DesktopCompanionViewport(0, 0, 1920, 1080),
+            windows = listOf(DesktopCompanionWindow("editor", "Editor", "nvim", 1, focused = true,
+                x = 960, y = 0, width = 960, height = 1080)),
+        )
+        val keyboardRequest = androidx.compose.runtime.mutableIntStateOf(0)
+        var zoom = 0f
+        var panX = 0f
+        val scene = ImageComposeScene(400, 800, Density(1f)) {
+            LuminaTheme {
+                CompanionLiveRemote(
+                    snapshot = snapshot, enabled = true, invoke = {}, controller = null, stream = SunshineStreamState(),
+                    videoWanted = true, literalInputEnabled = true, paired = true, pairing = false, pairingPin = null,
+                    host = "desk", error = null, onRetry = {}, onPair = {}, onCancelPair = {},
+                    mode = SunshinePointerMode.Trackpad, fitRequest = 0, phoneBar = true,
+                    keyboardRequest = keyboardRequest.intValue,
+                    nativeVideo = NativeDeckVideo(
+                        enabled = true, changing = false, live = true, connected = true, error = null,
+                        width = 1920, height = 1080, touchMode = false, audioSupported = false, audioEnabled = false,
+                        onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
+                        onFitWindow = { scale, x, _ ->
+                            zoom = scale
+                            panX = x
+                        },
+                    ),
+                )
+            }
+        }
+        try {
+            scene.render(0)
+            keyboardRequest.intValue++
+            repeat(12) {
+                Snapshot.sendApplyNotifications()
+                scene.render((it + 1) * 30_000_000L)
+            }
+            scene.nodes().single {
+                it.hasText(l10n(Res.string.session_fit_focused_window)) && it.config.getOrNull(SemanticsActions.OnClick) != null
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            assertTrue(zoom > 1f)
+            assertTrue(panX < 0f)
+        } finally {
+            scene.close()
+        }
+    }
 
     @Test fun interruptedNativeVideoCanExitAndOnlyOffersRetryWhenAnAttemptIsNotRunning() {
         for (status in listOf(

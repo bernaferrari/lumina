@@ -411,6 +411,9 @@ internal class SessionConnectionLifecycle(
                 state.copy(
                     connection = state.connection.copy(
                         connectionStatus = ConnectionStatus.DISCONNECTED,
+                        pendingVncAuth = null,
+                        pendingRdpAuth = null,
+                        pendingCertTrust = null,
                     ),
                     display = state.display.copy(
                         viewportPresetBarVisible = false,

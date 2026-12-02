@@ -74,12 +74,9 @@ pub fn evict_state(state: &AppState) {
     }
 
     // WebRTC liveness belongs to each session. Device presence can still
-    // support direct transports without a relay-side media lease — or when it is a
-    // "ghost": opened, never exchanged a single SDP/ICE post, and older than
-    // SESSION_UNSIGNALED_EVICTION_SEC no matter how often the host's pending
-    // poll lists it. Collect the candidates under a brief read lock, then
-    // query the durable store with NO in-memory lock held (SQLite calls must
-    // never stall the relay's readers/writers).
+    // support direct transports without a relay-side media lease. Only WebRTC
+    // sessions are expected to signal before SESSION_UNSIGNALED_EVICTION_SEC. Read the
+    // candidates first so SQLite never stalls readers or writers of the live state.
     let candidates: Vec<_> = {
         let e = state.ephemeral.read();
         e.sessions
@@ -92,15 +89,16 @@ pub fn evict_state(state: &AppState) {
                     session.last_activity,
                     session.created_at,
                     session.signaled,
-                    session.transport.eq_ignore_ascii_case("webrtc"),
+                    session.transport.eq_ignore_ascii_case("quic")
+                        || session.transport.eq_ignore_ascii_case("moq"),
                 )
             })
             .collect()
     };
     let mut stale = Vec::new();
     let mut device_activity = HashMap::new();
-    for (id, device_id, act, created, signaled, webrtc) in candidates {
-        let dev_last = if webrtc {
+    for (id, device_id, act, created, signaled, direct) in candidates {
+        let dev_last = if !direct {
             Some(0.0)
         } else {
             *device_activity.entry(device_id.clone()).or_insert_with(|| {
@@ -114,9 +112,12 @@ pub fn evict_state(state: &AppState) {
             })
         };
         let Some(dev_last) = dev_last else { continue };
-        if (!signaled && now - created > SESSION_UNSIGNALED_EVICTION_SEC)
-            || ((signaled || !webrtc) && now - dev_last.max(act) > ONLINE_TIMEOUT_SEC)
-        {
+        let expired = if direct || signaled {
+            now - dev_last.max(act) > ONLINE_TIMEOUT_SEC
+        } else {
+            now - created > SESSION_UNSIGNALED_EVICTION_SEC
+        };
+        if expired {
             stale.push((id, device_id, act, created, signaled));
         }
     }

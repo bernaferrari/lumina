@@ -105,11 +105,16 @@ internal fun CompanionWindowPicker(
     val arrange = remember(snapshot.generation) { WindowArrangeController() }
     val abilities = WindowArrangeAbilities.of(snapshot, enabled)
     val groups = arrangedWindowGroups(windowPickerGroups(snapshot, currentOrder, query), arrange.pending)
-    // The maps show each workspace whole, even while a search narrows the list.
+    // The docked sidebar can show maps. In the modal picker the Arrange page owns the map.
     // A window on its way to another workspace has no geometry there until the host places it.
     val incoming = (arrange.pending?.target as? WindowDropTarget.Move)?.let { arrange.pending?.sourceAddress }
-    val mapGroups = arrangedWindowGroups(windowPickerGroups(snapshot, currentOrder, ""), arrange.pending)
-        .associate { group -> group.workspaceId to group.windows.filter { it.address != incoming && !it.minimized } }
+    val mapGroups = if (compact) {
+        arrangedWindowGroups(windowPickerGroups(snapshot, currentOrder, ""), arrange.pending)
+            .associate { group -> group.workspaceId to group.windows.filter { it.address != incoming && !it.minimized } }
+    } else {
+        emptyMap()
+    }
+    val hasMapDisclosure = mapGroups.values.any { positionedCompanionWindows(it).isNotEmpty() }
     val candidates = groups.flatMap { it.windows }
     var highlighted by remember(snapshot.generation) { mutableStateOf<String?>(null) }
     var rowFocused by remember { mutableStateOf(false) }
@@ -342,7 +347,8 @@ internal fun CompanionWindowPicker(
                                 // Empty workspaces render one honest row each (RVW-S); count them
                                 // so the highlighted row lands exactly, not one row off.
                                 val emptyRows = groups.subList(0, groupIndex).count { it.windows.isEmpty() }
-                                scope.launch { list.scrollToItem(index + groupIndex + emptyRows + 1) }
+                                val rowIndex = index + groupIndex + emptyRows + 1 + if (hasMapDisclosure) 1 else 0
+                                scope.launch { list.scrollToItem(rowIndex) }
                             }
                             true
                         }
@@ -397,7 +403,7 @@ internal fun CompanionWindowPicker(
                         }
                     }
                 }
-                if (mapGroups.values.any { positionedCompanionWindows(it).isNotEmpty() }) {
+                if (hasMapDisclosure) {
                     item(key = "workspace-maps") {
                         SettingsDisclosure(
                             stringResource(Res.string.desktop_workspace_maps),

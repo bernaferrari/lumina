@@ -68,6 +68,26 @@ class ClipboardObserverRecoveryTest {
         assertEquals(24, decoded.height)
     }
 
+    @Test fun desktopPollingEncodesOnlyChangedImagesAndResetsAfterText() {
+        var encodes = 0
+        val reader = DesktopClipboardPollReader {
+            encodes++
+            ClipboardContent.Image(byteArrayOf(encodes.toByte()), "clipboard.png", "image/png")
+        }
+        val original = BufferedImage(32, 24, BufferedImage.TYPE_INT_ARGB)
+        val other = BufferedImage(32, 24, BufferedImage.TYPE_INT_ARGB)
+        assertIs<ClipboardContent.Image>(reader.read(clipboardImage(original)))
+        assertEquals(null, reader.read(clipboardImage(other)))
+
+        original.setRGB(31, 23, 0xff00ff00.toInt())
+        assertIs<ClipboardContent.Image>(reader.read(clipboardImage(original)))
+        assertEquals(null, reader.read(clipboardImage(original)))
+
+        reader.read(java.awt.datatransfer.StringSelection("intervening text"))
+        assertIs<ClipboardContent.Image>(reader.read(clipboardImage(original)))
+        assertEquals(3, encodes)
+    }
+
     private fun clipboardImage(image: BufferedImage) = object : Transferable {
         override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
         override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor

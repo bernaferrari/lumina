@@ -711,6 +711,37 @@ async fn minting_a_code_revokes_the_oldest_beyond_the_per_device_cap() {
 // ── F. Every growing relay map is bounded ───────────────────────────────────
 
 #[tokio::test]
+async fn direct_sessions_follow_device_presence_after_the_webrtc_signaling_deadline() {
+    use lumina_relay::state::{ONLINE_TIMEOUT_SEC, SESSION_UNSIGNALED_EVICTION_SEC};
+    use lumina_relay::util::{evict_state, hydrate_open_sessions, now_epoch};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _, _) = register_online(&app, "direct-host").await;
+    let started = now_epoch() - ONLINE_TIMEOUT_SEC - SESSION_UNSIGNALED_EVICTION_SEC - 1.0;
+    for transport in ["QUIC", "MoQ", "WEBRTC"] {
+        state
+            .store
+            .insert_session(transport, &device_id, "viewer", transport, started)
+            .unwrap();
+    }
+    hydrate_open_sessions(&state).unwrap();
+
+    evict_state(&state);
+    for transport in ["QUIC", "MoQ"] {
+        assert!(state.ephemeral.read().session(transport).is_some());
+    }
+    assert!(state.ephemeral.read().session("WEBRTC").is_none());
+
+    state
+        .store
+        .set_device_last_seen(&device_id, started)
+        .unwrap();
+    evict_state(&state);
+    assert!(state.store.list_open_sessions().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn eviction_drops_orphans_idle_queue_entries_and_uncollected_promotions() {
     use lumina_relay::state::{
         PROMOTED_PICKUP_TTL_SEC, PromotedSession, QUEUED_VIEWER_IDLE_TTL_SEC, QueuedViewer,

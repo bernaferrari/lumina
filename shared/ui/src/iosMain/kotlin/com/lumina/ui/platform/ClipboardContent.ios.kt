@@ -89,3 +89,5 @@ private fun NSData.toByteArray(): ByteArray = ByteArray(length.toInt()).also { b
         memcpy(pinned.addressOf(0), this@toByteArray.bytes, length)
     }
 }
+
+internal actual fun createClipboardPollReader(): suspend () -> ClipboardContent? = ::readClipboardContentForTransfer

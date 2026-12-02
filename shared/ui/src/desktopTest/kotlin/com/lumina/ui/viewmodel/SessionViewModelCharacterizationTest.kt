@@ -1479,6 +1479,46 @@ class SessionViewModelCharacterizationTest {
     }
 
     @Test
+    fun disconnectDuringPasswordNegotiationRetiresBothCredentialPrompts() = runTest {
+        val profiles = listOf(
+            vncProfile.copy(vncAuthMode = VncAuthMode.VNC_PASSWORD),
+            ConnectionProfile(id = "rdp_box", name = "Box", hostId = "rdp://box.local:3389", preferredTransport = TransportType.RDP),
+        )
+        for (profile in profiles) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val resolver = object : HostEndpointResolver {
+                override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> {
+                    entered.complete(Unit)
+                    release.await()
+                    return Result.success(ResolvedEndpoint(hostAddress = hostId, path = ConnectivityPath.MANUAL))
+                }
+            }
+            val harness = newHarness(endpointResolver = resolver, realTime = true)
+            try {
+                harness.vm.connect(profile.hostId, profile).join()
+                val submission = if (profile.preferredTransport == TransportType.RDP) {
+                    assertNotNull(harness.vm.container.stateFlow.value.connection.pendingRdpAuth)
+                    harness.vm.submitRdpPassword("test-password", "viewer", null)
+                } else {
+                    assertNotNull(harness.vm.container.stateFlow.value.connection.pendingVncAuth)
+                    harness.vm.submitVncPassword("test-password", null)
+                }
+                harness.awaitFinalState { entered.isCompleted }
+                harness.vm.disconnect().join()
+                release.complete(Unit)
+                submission.join()
+                assertTrue(submission.isCancelled)
+                assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
+                assertEquals(0, harness.engine.connectCalls.get())
+            } finally {
+                release.complete(Unit)
+                harness.close()
+            }
+        }
+    }
+
+    @Test
     fun disconnectWhileSavingRecentConnectionCancelsTheOwnerWithoutPublishingConnected() = runTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

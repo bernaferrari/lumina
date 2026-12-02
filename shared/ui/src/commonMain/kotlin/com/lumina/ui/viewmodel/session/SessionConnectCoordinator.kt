@@ -12,6 +12,7 @@ import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.engine.sunshine.DEFAULT_SUNSHINE_PORT
 import org.koin.core.annotation.Factory
 
 @Factory
@@ -58,7 +59,10 @@ class SessionConnectCoordinator(
 
     /** Use an already paired identity for the same endpoint, never infer trust from discovery. */
     suspend fun pairedHostForSunshine(address: String): String? {
-        val target = sunshineEndpoint(address, sunshineAddress = true)?.host?.lowercase() ?: return null
+        val target = sunshineEndpoint(address, sunshineAddress = true) ?: return null
+        // The paired control route discovers Sunshine on its default port. A
+        // different port can identify another service on the same computer.
+        if (target.port != null && target.port != DEFAULT_SUNSHINE_PORT) return null
         val config = configRepository.getConfig()
         val candidates = config.connectivity.preconnectHosts.mapNotNull { entry ->
             val id = entry.substringBefore('@')
@@ -67,7 +71,7 @@ class SessionConnectCoordinator(
                 it.startsWith("cert_") &&
                     config.security.pairingCertificates.containsKey(it) &&
                     config.security.trustedCertFingerprints.containsKey(it) &&
-                    sunshineEndpoint(endpoint, sunshineAddress = false)?.host?.lowercase() == target
+                    sunshineEndpoint(endpoint, sunshineAddress = false)?.host.equals(target.host, ignoreCase = true)
             }
         }.distinct()
         // An endpoint with conflicting paired identities needs an explicit choice.

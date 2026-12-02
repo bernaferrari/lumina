@@ -63,9 +63,6 @@ internal class SessionProtocolOpener(
     /** The negotiated session waiting on the person's certificate decision. */
     var pendingNegotiated: NegotiatedSession? = null
 
-    /** The negotiated VNC session a credential re-prompt resumes. */
-    var pendingVncNegotiated: NegotiatedSession? = null
-
     fun open(
         hostId: String,
         profile: ConnectionProfile,
@@ -73,7 +70,7 @@ internal class SessionProtocolOpener(
         streaming: StreamingSettings,
         qualityProfile: StreamQualityProfile,
         automaticOwner: SessionConnectionAttempts.AutomaticReconnectOwner? = null,
-        attemptOwner: SessionConnectionAttempts.ConnectionAttemptOwner = attempts.owner,
+        attemptOwner: SessionConnectionAttempts.ConnectionAttemptOwner,
     ): Job = attempts.trackConnectJob(
         host.intent {
             if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
@@ -308,7 +305,9 @@ internal class SessionProtocolOpener(
                     if (error is CancellationException) throw error
                     if (!ownsConnectionAttempt()) return@intent
                     if (rdpSession && isCredentialRejection(error)) {
+                        if (!attempts.offerPrompt(attemptOwner, SessionConnectionAttempts.Prompt.RDP)) return@intent
                         reduce {
+                            if (!attempts.owns(attemptOwner, automaticOwner)) return@reduce state
                             state.copy(
                                 connection = state.connection.copy(
                                     connectionStatus = ConnectionStatus.NEGOTIATING,
@@ -326,7 +325,9 @@ internal class SessionProtocolOpener(
                         return@intent
                     }
                     if (vncSession && isCredentialRejection(error)) {
+                        if (!attempts.offerPrompt(attemptOwner, SessionConnectionAttempts.Prompt.VNC)) return@intent
                         reduce {
+                            if (!attempts.owns(attemptOwner, automaticOwner)) return@reduce state
                             state.copy(
                                 connection = state.connection.copy(
                                     connectionStatus = ConnectionStatus.NEGOTIATING,
@@ -341,7 +342,6 @@ internal class SessionProtocolOpener(
                                 ),
                             )
                         }
-                        pendingVncNegotiated = negotiated
                         return@intent
                     }
                     var failure = error
@@ -438,7 +438,6 @@ internal class SessionProtocolOpener(
                     if (retryReason != null) scheduleAutoReconnect(retryReason)
                 }
             pendingNegotiated = null
-            pendingVncNegotiated = null
         },
     )
 

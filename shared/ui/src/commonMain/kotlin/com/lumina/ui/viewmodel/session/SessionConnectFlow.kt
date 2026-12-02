@@ -298,7 +298,9 @@ internal class SessionConnectFlow(
         val vncPassword = if (vncCandidate) launchCredential?.password ?: sessionConnect.vncPassword(resolvedProfile) else null
         val rdpPassword = if (rdpCandidate) launchCredential?.password ?: sessionConnect.rdpPassword(resolvedProfile) else null
         if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
+            if (!attempts.offerPrompt(attemptOwner, SessionConnectionAttempts.Prompt.VNC)) return@intent
             reduce {
+                if (!attempts.owns(attemptOwner, automaticOwner)) return@reduce state
                 state.copy(
                     connection = state.connection.copy(
                         connectionStatus = ConnectionStatus.NEGOTIATING,
@@ -314,7 +316,9 @@ internal class SessionConnectFlow(
             return@intent
         }
         if (rdpCandidate && rdpPassword.isNullOrBlank()) {
+            if (!attempts.offerPrompt(attemptOwner, SessionConnectionAttempts.Prompt.RDP)) return@intent
             reduce {
+                if (!attempts.owns(attemptOwner, automaticOwner)) return@reduce state
                 state.copy(
                     connection = state.connection.copy(
                         connectionStatus = ConnectionStatus.NEGOTIATING,
@@ -441,8 +445,10 @@ internal class SessionConnectFlow(
                     return@intent
                 }
                 CertTrustDecision.NEEDS_PROMPT -> {
+                    if (!attempts.offerPrompt(attemptOwner, SessionConnectionAttempts.Prompt.CERTIFICATE)) return@intent
                     opener.pendingNegotiated = negotiated
                     reduce {
+                        if (!attempts.owns(attemptOwner, automaticOwner)) return@reduce state
                         state.copy(
                             connection = state.connection.copy(
                                 connectionStatus = ConnectionStatus.NEGOTIATING,
@@ -460,7 +466,6 @@ internal class SessionConnectFlow(
             }
         }
 
-        opener.pendingVncNegotiated = negotiated
         currentCoroutineContext().ensureActive()
         opener.open(
             hostId = hostId,
@@ -473,13 +478,24 @@ internal class SessionConnectFlow(
         )
     }
 
-    fun submitVncPassword(password: String, username: String?) = host.intent {
-        val pending = state.connection.pendingVncAuth ?: return@intent
+    private fun answerPrompt(
+        prompt: SessionConnectionAttempts.Prompt,
+        answer: suspend SessionSyntax.(SessionConnectionAttempts.ConnectionAttemptOwner) -> Unit,
+    ): Job {
+        val owner = attempts.claimPrompt(prompt) ?: return Job().apply { complete() }
+        return attempts.trackConnectJob(host.intent {
+            if (attempts.owns(owner, null)) answer(owner)
+        })
+    }
+
+    fun submitVncPassword(password: String, username: String?) = answerPrompt(SessionConnectionAttempts.Prompt.VNC) { owner ->
+        val pending = state.connection.pendingVncAuth ?: return@answerPrompt
         val profile = runtime.lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
         val config = configRepository.getConfig()
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         reduce {
+            if (!attempts.owns(owner, null)) return@reduce state
             state.copy(
                 connection = state.connection.copy(
                     pendingVncAuth = null,
@@ -502,7 +518,9 @@ internal class SessionConnectFlow(
                 throw cancelled
             } catch (error: Exception) {
                 val message = classifyConnectionError(error)
+                if (!attempts.offerPrompt(owner, SessionConnectionAttempts.Prompt.VNC)) return@answerPrompt
                 reduce {
+                    if (!attempts.owns(owner, null)) return@reduce state
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.ERROR,
@@ -511,22 +529,25 @@ internal class SessionConnectFlow(
                         ),
                     )
                 }
+                if (!attempts.owns(owner, null)) return@answerPrompt
                 postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
-                return@intent
+                return@answerPrompt
             }
-        opener.pendingVncNegotiated = negotiated
         currentCoroutineContext().ensureActive()
+        if (!attempts.owns(owner, null)) return@answerPrompt
         opener.open(
             hostId = pending.hostId,
             profile = profile,
             negotiated = negotiated,
             streaming = streaming,
             qualityProfile = qualityProfile,
+            attemptOwner = owner,
         )
     }
 
-    fun dismissVncAuth() = host.intent {
+    fun dismissVncAuth() = answerPrompt(SessionConnectionAttempts.Prompt.VNC) { owner ->
         reduce {
+            if (!attempts.owns(owner, null)) return@reduce state
             state.copy(
                 connection = state.connection.copy(
                     pendingVncAuth = null,
@@ -535,17 +556,23 @@ internal class SessionConnectFlow(
                 ),
             )
         }
+        if (!attempts.owns(owner, null)) return@answerPrompt
         interactionLogger.clearSessionContext()
         postSideEffect(SessionSideEffect.Disconnected)
     }
 
-    fun submitRdpPassword(password: String, username: String, domain: String?) = host.intent {
-        val pending = state.connection.pendingRdpAuth ?: return@intent
+    fun submitRdpPassword(
+        password: String,
+        username: String,
+        domain: String?,
+    ) = answerPrompt(SessionConnectionAttempts.Prompt.RDP) { owner ->
+        val pending = state.connection.pendingRdpAuth ?: return@answerPrompt
         val profile = runtime.lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
         val config = configRepository.getConfig()
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         reduce {
+            if (!attempts.owns(owner, null)) return@reduce state
             state.copy(
                 connection = state.connection.copy(
                     pendingRdpAuth = null,
@@ -569,7 +596,9 @@ internal class SessionConnectFlow(
                 throw cancelled
             } catch (error: Exception) {
                 val message = classifyConnectionError(error)
+                if (!attempts.offerPrompt(owner, SessionConnectionAttempts.Prompt.RDP)) return@answerPrompt
                 reduce {
+                    if (!attempts.owns(owner, null)) return@reduce state
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.ERROR,
@@ -578,21 +607,25 @@ internal class SessionConnectFlow(
                         ),
                     )
                 }
+                if (!attempts.owns(owner, null)) return@answerPrompt
                 postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
-                return@intent
+                return@answerPrompt
             }
         currentCoroutineContext().ensureActive()
+        if (!attempts.owns(owner, null)) return@answerPrompt
         opener.open(
             hostId = pending.hostId,
             profile = profile,
             negotiated = negotiated,
             streaming = streaming,
             qualityProfile = qualityProfile,
+            attemptOwner = owner,
         )
     }
 
-    fun dismissRdpAuth() = host.intent {
+    fun dismissRdpAuth() = answerPrompt(SessionConnectionAttempts.Prompt.RDP) { owner ->
         reduce {
+            if (!attempts.owns(owner, null)) return@reduce state
             state.copy(
                 connection = state.connection.copy(
                     pendingRdpAuth = null,
@@ -601,15 +634,17 @@ internal class SessionConnectFlow(
                 ),
             )
         }
+        if (!attempts.owns(owner, null)) return@answerPrompt
         interactionLogger.clearSessionContext()
         postSideEffect(SessionSideEffect.Disconnected)
     }
 
-    fun confirmCertTrust() = host.intent {
-        val pending = state.connection.pendingCertTrust ?: return@intent
-        val negotiated = opener.pendingNegotiated ?: return@intent
-        val profile = runtime.lastProfile ?: return@intent
+    fun confirmCertTrust() = answerPrompt(SessionConnectionAttempts.Prompt.CERTIFICATE) { owner ->
+        val pending = state.connection.pendingCertTrust ?: return@answerPrompt
+        val negotiated = opener.pendingNegotiated ?: return@answerPrompt
+        val profile = runtime.lastProfile ?: return@answerPrompt
         configRepository.updateConfig { current ->
+            if (!attempts.owns(owner, null)) return@updateConfig current
             current.copy(
                 security =
                 current.security.copy(
@@ -620,6 +655,7 @@ internal class SessionConnectFlow(
             )
         }
         reduce {
+            if (!attempts.owns(owner, null)) return@reduce state
             state.copy(
                 connection = state.connection.copy(
                     pendingCertTrust = null,
@@ -629,18 +665,21 @@ internal class SessionConnectFlow(
         val streaming = configRepository.getConfig().streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         currentCoroutineContext().ensureActive()
+        if (!attempts.owns(owner, null)) return@answerPrompt
         opener.open(
             hostId = pending.hostId,
             profile = profile,
             negotiated = negotiated,
             streaming = streaming,
             qualityProfile = qualityProfile,
+            attemptOwner = owner,
         )
     }
 
-    fun rejectCertTrust() = host.intent {
+    fun rejectCertTrust() = answerPrompt(SessionConnectionAttempts.Prompt.CERTIFICATE) { owner ->
         opener.pendingNegotiated = null
         reduce {
+            if (!attempts.owns(owner, null)) return@reduce state
             state.copy(
                 connection = state.connection.copy(
                     pendingCertTrust = null,
@@ -649,6 +688,7 @@ internal class SessionConnectFlow(
                 ),
             )
         }
+        if (!attempts.owns(owner, null)) return@answerPrompt
         interactionLogger.clearSessionContext()
         postSideEffect(SessionSideEffect.Disconnected)
     }

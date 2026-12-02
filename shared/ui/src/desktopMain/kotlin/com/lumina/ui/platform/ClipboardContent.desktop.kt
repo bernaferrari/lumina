@@ -11,15 +11,16 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageOutputStream
 
-private fun readDesktopClipboardContent(): ClipboardContent? {
+private fun systemClipboardContents(): Transferable? {
     val clipboard = Toolkit.getDefaultToolkit().systemClipboard
-    val transferable: Transferable = runCatching { clipboard.getContents(null) }.getOrNull()
-        ?: return null
-    return readDesktopClipboardContent(transferable)
+    return runCatching { clipboard.getContents(null) }.getOrNull()
 }
 
 /** Read a platform Transferable without normalizing the user's text. */
-internal fun readDesktopClipboardContent(transferable: Transferable): ClipboardContent? {
+internal fun readDesktopClipboardContent(
+    transferable: Transferable,
+    encodeImage: (BufferedImage) -> ClipboardContent.Image? = ::encodeClipboardPng,
+): ClipboardContent? {
     val text = runCatching {
         transferable.takeIf { it.isDataFlavorSupported(DataFlavor.stringFlavor) }
             ?.getTransferData(DataFlavor.stringFlavor) as? String
@@ -55,6 +56,10 @@ internal fun readDesktopClipboardContent(transferable: Transferable): ClipboardC
         }
     }
 
+    return encodeImage(buffered)
+}
+
+private fun encodeClipboardPng(buffered: BufferedImage): ClipboardContent.Image? {
     val bytes = ByteArrayOutputStream().use { output ->
         // Own a memory stream explicitly: ImageIO's automatic disk-cache stream
         // registers a JVM shutdown closer that can race active clipboard reads.
@@ -88,4 +93,42 @@ private class ClipboardPngOutput(output: ByteArrayOutputStream) : MemoryCacheIma
 }
 
 internal actual suspend fun readClipboardContentForTransfer(): ClipboardContent? =
-    withContext(Dispatchers.IO) { readDesktopClipboardContent() }
+    withContext(Dispatchers.IO) { systemClipboardContents()?.let { readDesktopClipboardContent(it) } }
+
+internal actual fun createClipboardPollReader(): suspend () -> ClipboardContent? {
+    val reader = DesktopClipboardPollReader()
+    return { withContext(Dispatchers.IO) { systemClipboardContents()?.let(reader::read) } }
+}
+
+internal class DesktopClipboardPollReader(
+    private val encode: (BufferedImage) -> ClipboardContent.Image? = ::encodeClipboardPng,
+) {
+    // AWT can supply a fresh Transferable or BufferedImage for the same clipboard contents.
+    // Keep a private pixel snapshot so reused, mutable image instances are handled as well.
+    private var previous: BufferedImage? = null
+
+    fun read(contents: Transferable): ClipboardContent? {
+        val content = readDesktopClipboardContent(contents) { image ->
+            if (previous?.hasSamePixels(image) == true) return@readDesktopClipboardContent null
+            val raster = image.raster.createCompatibleWritableRaster(image.width, image.height)
+            raster.setDataElements(0, 0, image.raster)
+            val snapshot = BufferedImage(image.colorModel, raster, image.isAlphaPremultiplied, null)
+            encode(snapshot)?.also { previous = snapshot }
+        }
+        if (content is ClipboardContent.Text) previous = null
+        return content
+    }
+
+    private fun BufferedImage.hasSamePixels(other: BufferedImage): Boolean {
+        if (width != other.width || height != other.height || colorModel != other.colorModel) return false
+        if (raster.transferType != other.raster.transferType || raster.numDataElements != other.raster.numDataElements) return false
+        var savedRow: Any? = null
+        var currentRow: Any? = null
+        for (y in 0 until height) {
+            savedRow = raster.getDataElements(0, y, width, 1, savedRow)
+            currentRow = other.raster.getDataElements(0, y, width, 1, currentRow)
+            if (!java.util.Objects.deepEquals(savedRow, currentRow)) return false
+        }
+        return true
+    }
+}

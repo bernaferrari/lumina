@@ -114,7 +114,7 @@ pub struct RelayEphemeralState {
     pub eviction_revision: u64,
     /// device_id -> FIFO queue of viewers waiting for the active session to end.
     pub viewer_queues: HashMap<String, Vec<QueuedViewer>>,
-    /// viewer_id -> session credentials minted on promotion; consumed on pickup.
+    /// viewer_id -> session credentials available during the pickup window.
     pub promoted_viewers: HashMap<String, PromotedSession>,
     /// transfer_id -> an in-flight session handoff awaiting the target's
     /// accept/decline. Drives the relay-side coordination of session transfers
@@ -494,7 +494,7 @@ pub struct QueuedViewer {
 }
 
 /// A queued viewer that has been promoted to a live session; the viewer
-/// collects these credentials on its next queue poll, then the entry is dropped.
+/// can collect these credentials again if the first poll response is lost.
 #[derive(Clone)]
 pub struct PromotedSession {
     pub session_id: String,
@@ -503,7 +503,7 @@ pub struct PromotedSession {
     /// The viewer's queue token, retained so the promotion is authenticated on
     /// pickup by the rightful viewer.
     pub viewer_token: String,
-    /// When the promotion happened (epoch seconds). Uncollected promotions
+    /// When the promotion happened (epoch seconds). Promotions
     /// are dropped after [`PROMOTED_PICKUP_TTL_SEC`].
     pub promoted_at: f64,
 }
@@ -652,7 +652,7 @@ pub const MAX_OPEN_SESSIONS: usize = 65_536;
 /// dropped from the connection queue.
 pub const QUEUED_VIEWER_IDLE_TTL_SEC: f64 = 180.0;
 /// A promoted viewer must collect its session credentials within this
-/// window (the minted session is reaped as a ghost at the same age).
+/// window. Retries use the same credentials until the window closes.
 pub const PROMOTED_PICKUP_TTL_SEC: f64 = SESSION_UNSIGNALED_EVICTION_SEC;
 /// In-flight session handoffs relay-wide; more are refused with 503.
 pub const MAX_PENDING_TRANSFERS: usize = 1024;

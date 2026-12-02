@@ -65,3 +65,5 @@ private fun readImageFromUri(context: Context, uri: Uri): ClipboardContent.Image
 
 internal actual suspend fun readClipboardContentForTransfer(): ClipboardContent? =
     withContext(Dispatchers.IO) { readAndroidClipboardContent() }
+
+internal actual fun createClipboardPollReader(): suspend () -> ClipboardContent? = ::readClipboardContentForTransfer

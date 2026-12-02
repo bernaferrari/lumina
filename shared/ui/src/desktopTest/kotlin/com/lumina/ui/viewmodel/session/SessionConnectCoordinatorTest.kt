@@ -116,6 +116,8 @@ class SessionConnectCoordinatorTest {
         )
         val vault = newVault()
         assertEquals(id, newCoordinator(vault, mutableListOf(), config).pairedHostForSunshine("192.168.18.205:47989"))
+        // Another Sunshine instance on the same IP keeps its explicit port and identity.
+        assertNull(newCoordinator(vault, mutableListOf(), config).pairedHostForSunshine("192.168.18.205:49000"))
         assertNull(newCoordinator(vault, mutableListOf(), config).pairedHostForSunshine("192.168.18.206"))
         assertNull(newCoordinator(vault, mutableListOf(), config.copy(security = base.security)).pairedHostForSunshine("192.168.18.205"))
         val conflict = config.copy(

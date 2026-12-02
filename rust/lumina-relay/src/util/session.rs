@@ -187,7 +187,7 @@ pub(super) fn hydrate_session(row: SessionRecord, activity: f64, now: f64) -> Li
 
 /// When a device has no active session, promote the head of its connection
 /// queue into a live session. The promoted viewer retrieves its credentials on
-/// the next `GET /v1/devices/{id}/queue` poll (then the entry is consumed).
+/// `GET /v1/devices/{id}/queue` throughout the pickup window.
 ///
 /// Blocking (writes SQLite): call it from the blocking pool. The durable rows
 /// are written before the session becomes visible; if that write fails the

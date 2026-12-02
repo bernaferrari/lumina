@@ -921,6 +921,7 @@ fn open_fixture_session(
     id: &str,
     device: &str,
     viewer_token: &str,
+    transport: &str,
     created: f64,
 ) {
     use lumina_relay::state::SessionCredentials;
@@ -930,7 +931,7 @@ fn open_fixture_session(
         viewer: viewer_token.into(),
         host: format!("{id}-host"),
     };
-    reserve_session(&mut e, id, device, &credentials, "QUIC", created).unwrap();
+    reserve_session(&mut e, id, device, &credentials, transport, created).unwrap();
     e.publish_open(id);
 }
 
@@ -957,9 +958,10 @@ async fn eviction_drops_expired_state() {
         "stale",
         "deviceA",
         "tok",
+        "QUIC",
         now - (ONLINE_TIMEOUT_SEC + 10.0),
     );
-    open_fixture_session(&state, "fresh", "deviceB", "tok", now);
+    open_fixture_session(&state, "fresh", "deviceB", "tok", "WEBRTC", now);
     // The stale signaling room is pruned independently of its live session.
     state.ephemeral.write().session_mut("fresh").unwrap().room = Some(WebRtcRoom {
         last_activity: 0.0,
@@ -1209,6 +1211,7 @@ async fn eviction_finalizes_session_history() {
         "stale",
         "dev",
         "tok",
+        "QUIC",
         now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0),
     );
 
@@ -1712,36 +1715,34 @@ async fn connection_queue_queues_and_promotes() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Viewer polls again -> promoted, with session credentials.
-    let q = Request::builder()
-        .method("GET")
-        .uri(format!(
-            "/v1/devices/{device_id}/queue?viewerId={viewer_id}"
-        ))
-        .header("authorization", format!("Bearer {viewer_token}"))
-        .body(Body::empty())
-        .unwrap();
-    let resp = app.clone().oneshot(q).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["status"].as_str(), Some("promoted"));
-    assert!(json["sessionId"].as_str().is_some());
-    assert!(json["token"].as_str().is_some());
+    let pickup = format!("/v1/devices/{device_id}/queue?viewerId={viewer_id}");
+    let (status, promotion) = get_json(app.clone(), &pickup, &viewer_token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(promotion["status"].as_str(), Some("promoted"));
+    assert!(promotion["sessionId"].is_string());
+    assert!(promotion["token"].is_string());
 
-    // Credentials are consumed: a second pickup is gone.
-    let q = Request::builder()
-        .method("GET")
-        .uri(format!(
-            "/v1/devices/{device_id}/queue?viewerId={viewer_id}"
-        ))
-        .header("authorization", format!("Bearer {viewer_token}"))
-        .body(Body::empty())
-        .unwrap();
-    assert_eq!(
-        app.oneshot(q).await.unwrap().status(),
-        StatusCode::NOT_FOUND
-    );
+    // A lost response can be retried with the same queue credential.
+    let (status, retry) = get_json(app.clone(), &pickup, &viewer_token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retry, promotion);
+    let (status, _) = get_json(app.clone(), &pickup, "incorrect").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let other_device = format!("/v1/devices/other-host/queue?viewerId={viewer_id}");
+    let (status, _) = get_json(app.clone(), &other_device, &viewer_token).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Expiry takes effect even between eviction sweeps.
+    state
+        .ephemeral
+        .write()
+        .promoted_viewers
+        .get_mut(&viewer_id)
+        .unwrap()
+        .promoted_at -= lumina_relay::state::PROMOTED_PICKUP_TTL_SEC + 1.0;
+    let (status, _) = get_json(app, &pickup, &viewer_token).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -2116,6 +2117,13 @@ async fn session_close_tears_down_and_promotes_queue() {
             .sessions
             .contains_key(&promoted_session)
     );
+    let (status, _) = get_json(
+        app.clone(),
+        &format!("/v1/devices/{device_id}/queue?viewerId={viewer_id}"),
+        &viewer_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "pickup after close");
     let (status, _j) = post_json(
         app.clone(),
         &format!("/v1/sessions/{promoted_session}/close"),
@@ -2164,7 +2172,14 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
 
     // Inject a ghost: opened 60s ago, never signaled.
     let opened_at = now_epoch() - 60.0;
-    open_fixture_session(&state, "ghost_sess", &device_id, "ghost_tok", opened_at);
+    open_fixture_session(
+        &state,
+        "ghost_sess",
+        &device_id,
+        "ghost_tok",
+        "WEBRTC",
+        opened_at,
+    );
 
     // Host polls (all=true): the ghost is listed but NOT refreshed.
     let (status, json) = get_json(
@@ -2229,9 +2244,9 @@ async fn eviction_reaps_unsignaled_ghost_sessions() {
     let state = test_state();
     let now = now_epoch();
     // A long-idle unnegotiated invitation expires even with recent activity.
-    open_fixture_session(&state, "ghost_old", "devGhost", "t", now - 121.0);
-    open_fixture_session(&state, "live_old", "devLive", "t", now - 121.0);
-    open_fixture_session(&state, "ghost_young", "devGhost", "t", now - 10.0);
+    open_fixture_session(&state, "ghost_old", "devGhost", "t", "WEBRTC", now - 121.0);
+    open_fixture_session(&state, "live_old", "devLive", "t", "WEBRTC", now - 121.0);
+    open_fixture_session(&state, "ghost_young", "devGhost", "t", "WEBRTC", now - 10.0);
     {
         let mut e = state.ephemeral.write();
         for session in e.sessions.values_mut() {
@@ -2561,7 +2576,7 @@ async fn failed_signal_tokens_exhaust_a_budget_and_never_touch_session_state() {
     use lumina_relay::state::RATE_MAX_AUTH_FAILURES;
     let state = test_state();
     let opened_at = lumina_relay::util::now_epoch();
-    open_fixture_session(&state, "live", "host", "right", opened_at);
+    open_fixture_session(&state, "live", "host", "right", "WEBRTC", opened_at);
     let app = build_router(state.clone(), false);
     // Wrong token for a live session: rejected without a database lookup.
     for _ in 0..RATE_MAX_AUTH_FAILURES {
@@ -2836,6 +2851,7 @@ async fn device_owner_credentials_never_consume_the_failed_token_budget() {
         "owned",
         &device_id,
         "tok",
+        "WEBRTC",
         lumina_relay::util::now_epoch(),
     );
     // Owner reads via the device token well past the failure budget.

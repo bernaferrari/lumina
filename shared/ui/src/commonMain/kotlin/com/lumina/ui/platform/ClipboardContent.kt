@@ -29,6 +29,9 @@ internal class ClipboardImageTooLargeException : Exception()
 /** Reads text or a bounded image using the platform clipboard. */
 internal expect suspend fun readClipboardContentForTransfer(): ClipboardContent?
 
+/** Each sync collector owns its reader and releases any cached image when it stops. */
+internal expect fun createClipboardPollReader(): suspend () -> ClipboardContent?
+
 /** Snapshot content rather than treating a 32-bit hash as an image identity. */
 internal class ClipboardImageIdentity(bytes: ByteArray, private val mimeType: String) {
     private val bytes = bytes.copyOf()

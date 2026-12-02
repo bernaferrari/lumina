@@ -22,7 +22,13 @@ internal class SessionConnectionAttempts(private val runtime: SessionRuntime) {
 
     data class TerminalConnectionOutcome(val hostId: String, val engine: ProtocolEngine?, val message: String)
 
-    data class ConnectionAttemptState(val owner: ConnectionAttemptOwner, val terminalOutcome: TerminalConnectionOutcome? = null)
+    enum class Prompt { VNC, RDP, CERTIFICATE }
+
+    data class ConnectionAttemptState(
+        val owner: ConnectionAttemptOwner,
+        val terminalOutcome: TerminalConnectionOutcome? = null,
+        val prompt: Prompt? = null,
+    )
 
     val attemptState = MutableStateFlow(ConnectionAttemptState(ConnectionAttemptOwner()))
 
@@ -75,6 +81,17 @@ internal class SessionConnectionAttempts(private val runtime: SessionRuntime) {
         if (current.owner !== expected) return null
         val next = ConnectionAttemptState(ConnectionAttemptOwner())
         return next.owner.takeIf { attemptState.compareAndSet(current, next) }
+    }
+
+    fun offerPrompt(owner: ConnectionAttemptOwner, prompt: Prompt): Boolean {
+        val current = attemptState.value
+        return current.owner === owner && attemptState.compareAndSet(current, current.copy(prompt = prompt))
+    }
+
+    fun claimPrompt(prompt: Prompt): ConnectionAttemptOwner? {
+        val current = attemptState.value
+        if (current.prompt != prompt) return null
+        return current.owner.takeIf { attemptState.compareAndSet(current, current.copy(prompt = null)) }
     }
 
     fun retainTerminalOutcome(owner: ConnectionAttemptOwner, hostId: String, engine: ProtocolEngine?, message: String): Boolean {

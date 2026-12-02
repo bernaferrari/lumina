@@ -73,7 +73,11 @@ internal fun WorkspaceHeader(
         else -> groupName
     }
     val minimizedGroup = group.windows.isNotEmpty() && group.windows.all { it.minimized }
-    val displayName = if (minimizedGroup) stringResource(Res.string.desktop_minimized_windows) else name
+    val displayName = when {
+        minimizedGroup -> stringResource(Res.string.desktop_minimized_windows)
+        !compact && (group.name == null || group.name == group.workspaceId.toString()) -> stringResource(Res.string.ui_workspace_87bb59)
+        else -> name
+    }
     val windowCount = group.windows.size
     val headerDescription = pluralStringResource(
         if (active) Res.plurals.sui_workspace_header_current else Res.plurals.sui_workspace_header,

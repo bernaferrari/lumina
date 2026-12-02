@@ -32,7 +32,8 @@ function useOmarchyTheme(): { theme: OmarchyTheme; setTheme: (id: string) => voi
 
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+  if (target instanceof HTMLInputElement) return target.type !== "radio"
+  return target.isContentEditable || ["TEXTAREA", "SELECT"].includes(target.tagName)
 }
 
 /** `t` steps to the next theme, `Shift+t` to the previous one. */

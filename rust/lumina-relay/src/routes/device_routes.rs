@@ -15,9 +15,9 @@ use crate::auth::{
 use crate::sso::{OidcClaims, groups_allow_access};
 use crate::state::{
     AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord,
-    ESTIMATED_WAIT_PER_VIEWER_SEC, HeartbeatRequest, PendingQuery, QueueQuery, QueuedViewer,
-    RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_MAX_REGISTER, RATE_REGISTER_WINDOW,
-    RegisterDeviceRequest, RegisterHostRequest, SessionCredentials,
+    ESTIMATED_WAIT_PER_VIEWER_SEC, HeartbeatRequest, PROMOTED_PICKUP_TTL_SEC, PendingQuery,
+    QueueQuery, QueuedViewer, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_MAX_REGISTER,
+    RATE_REGISTER_WINDOW, RegisterDeviceRequest, RegisterHostRequest, SessionCredentials,
 };
 use crate::store::{NewDeviceOutcome, ReregisterResult};
 use crate::util::{
@@ -910,8 +910,7 @@ fn pending_session_payload(
 ///
 /// A device bearer `token` yields the full queue (host view). A viewer's
 /// `token` paired with `viewerId` reports that viewer's position, or — once the
-/// relay has promoted it — hands over the live session credentials (consumed on
-/// pickup so they are returned exactly once).
+/// relay has promoted it — returns the live credentials throughout the pickup window.
 pub(in crate::routes) async fn device_queue(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -961,17 +960,12 @@ pub(in crate::routes) async fn device_queue(
         )
             .into_response();
     }
-    // Promoted? Authenticate by the viewer's queue token, then hand over + drop.
-    // Bind out of the read lock before taking the write lock — parking_lot's
-    // RwLock is not reentrant, so holding the read guard across the write would
-    // deadlock.
-    let promo = state
-        .ephemeral
-        .read()
-        .promoted_viewers
-        .get(&query.viewer_id)
-        .cloned();
-    if let Some(promo) = promo {
+    let mut e = state.ephemeral.write();
+    if let Some(promo) = e.promoted_viewers.get(&query.viewer_id)
+        && now_epoch() - promo.promoted_at <= PROMOTED_PICKUP_TTL_SEC
+        && e.session(&promo.session_id)
+            .is_some_and(|session| session.device_id == id)
+    {
         if !device_token_matches(&promo.viewer_token, token) {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -979,11 +973,6 @@ pub(in crate::routes) async fn device_queue(
             )
                 .into_response();
         }
-        state
-            .ephemeral
-            .write()
-            .promoted_viewers
-            .remove(&query.viewer_id);
         return (
             StatusCode::OK,
             Json(json!({
@@ -997,18 +986,13 @@ pub(in crate::routes) async fn device_queue(
     // Still waiting: report the viewer's 1-based position. Each poll keeps
     // the entry alive; a viewer that stops polling for
     // QUEUED_VIEWER_IDLE_TTL_SEC is dropped by the eviction sweep.
-    let position = state
-        .ephemeral
-        .write()
-        .viewer_queues
-        .get_mut(&id)
-        .and_then(|queue| {
-            let index = queue.iter().position(|v| {
-                v.viewer_id == query.viewer_id && device_token_matches(&v.token, token)
-            })?;
-            queue[index].last_seen = now_epoch();
-            Some(index)
-        });
+    let position = e.viewer_queues.get_mut(&id).and_then(|queue| {
+        let index = queue.iter().position(|v| {
+            v.viewer_id == query.viewer_id && device_token_matches(&v.token, token)
+        })?;
+        queue[index].last_seen = now_epoch();
+        Some(index)
+    });
     match position {
         Some(idx) => {
             let pos = idx + 1;

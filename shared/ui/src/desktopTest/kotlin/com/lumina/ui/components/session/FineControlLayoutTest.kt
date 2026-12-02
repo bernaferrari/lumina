@@ -215,18 +215,24 @@ class FineControlLayoutTest {
                 },
             )
         }
-        for ((width, scale) in listOf(390 to 1f, 390 to 2f, 960 to 1f)) {
+        val layouts = listOf(Triple(390, 1f, false), Triple(390, 1f, true), Triple(390, 2f, true), Triple(960, 1f, true))
+        for ((width, scale, docked) in layouts) {
             val actions = mutableListOf<DesktopCompanionAction>()
             val scene = ImageComposeScene(width, 844, Density(1f, scale)) {
                 LuminaTheme(darkTheme = true) {
                     MaterialTheme(typography = fineControlTypography()) {
-                        CompanionWindowPicker(overview, true, actions::add, {})
+                        CompanionWindowPicker(overview, true, actions::add, {}, compact = docked)
                     }
                 }
             }
             try {
-                scene.draw("picker-overview-$width-$scale")
+                scene.draw("picker-overview-$width-$scale-$docked")
                 assertFalse(scene.nodes().any { it.named(l10n(Res.string.session_tile, "camera.rs")) })
+                if (!docked) {
+                    assertFalse(scene.nodes().any { it.text(l10n(Res.string.desktop_workspace_maps)) })
+                    assertTrue(scene.nodes().any { it.named(l10n(Res.string.session_open, "camera.rs", "Neovim")) })
+                    continue
+                }
                 val maps = scene.nodes().single {
                     it.text(l10n(Res.string.desktop_workspace_maps)) && it.config.getOrNull(SemanticsActions.OnClick) != null
                 }

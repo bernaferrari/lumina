@@ -9,13 +9,15 @@ import kotlinx.coroutines.isActive
 /** Polls the local clipboard and emits when text or image content changes. */
 internal fun observeLocalClipboardChanges(
     intervalMs: Long = 1_000L,
-    read: suspend () -> ClipboardContent? = ::readClipboardContentForTransfer,
+    permitted: () -> Boolean = { true },
+    read: (suspend () -> ClipboardContent?)? = null,
 ): Flow<ClipboardContent> = flow {
+    val poll = read ?: createClipboardPollReader()
     var lastText: String? = null
     var lastImage: ClipboardImageIdentity? = null
     while (currentCoroutineContext().isActive) {
         val content = try {
-            read()
+            if (permitted()) poll() else null
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
