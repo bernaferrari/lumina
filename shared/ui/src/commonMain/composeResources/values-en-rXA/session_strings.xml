@@ -227,4 +227,5 @@
     <string name="session_tile">[%1$s ţîļé öñé]</string>
     <string name="session_perf_mode_detail">[%1$s: %2$s öñé]</string>
     <string name="session_perf_mode_encoded">[%1$s: %2$s š · %3$s ṀƁ éñçöđéđ öñé ţŵö]</string>
+    <string name="session_fit_focused_window">[Ƒîţ ƒöçûšéđ ŵîñđöŵ öñé ţŵö]</string>
 </resources>

@@ -16,6 +16,45 @@ import kotlin.test.assertTrue
 
 class SessionRecorderStorageTest {
     @Test
+    fun compressedFramesUseEncodedBudgetAndPlayBackThroughBothReaders() {
+        val width = 1920
+        val height = 1080
+        val jpeg = java.io.ByteArrayOutputStream().use { bytes ->
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB), "jpeg", bytes)
+            bytes.toByteArray()
+        }
+        val storage = SessionRecorderStorage(Files.createTempDirectory("lumina-jpeg").toString(), encodeJpeg = { _, _, _ -> jpeg })
+        val pixels = ByteArray(width * height * 4)
+        storage.start("host")
+        repeat(90) { index -> storage.recordVideoFrame(VideoFrame(width, height, index * 33_333L, pixels, width * 4)) }
+        assertFalse(storage.reachedSizeLimit())
+        val dir = assertNotNull(storage.stop())
+        val frames = assertNotNull(SessionRecordingLrecReader.indexVideoFrames(dir))
+        assertEquals(90, frames.size)
+        val last = assertNotNull(SessionRecordingLrecReader.readIndexedVideoFrame(dir, frames.last()))
+        assertEquals(89 * 33_333L, last.timestampUs)
+        assertEquals(pixels.size, last.rgba.size)
+        assertEquals(0xff.toByte(), last.rgba[3])
+
+        storage.start("short")
+        storage.recordVideoFrame(VideoFrame(width, height, 42, pixels, width * 4))
+        var streamed = 0
+        assertTrue(SessionRecordingLrecReader.forEachVideoFrame(assertNotNull(storage.stop())) {
+            assertEquals(42L, it.timestampUs)
+            streamed++
+        })
+        assertEquals(1, streamed)
+    }
+
+    @Test
+    fun recordingTimelineHoldsTheDisplayedFrameAcrossIdleTime() {
+        val frames = listOf(100L, 1_000L, 1_000L, 9_000L).map { LrecFrameIndex(0, it, 1, 1, 4, 4) }
+        assertEquals(0, com.lumina.ui.components.session.recordingFrameAt(frames, 100))
+        assertEquals(2, com.lumina.ui.components.session.recordingFrameAt(frames, 4_550))
+        assertEquals(3, com.lumina.ui.components.session.recordingFrameAt(frames, 9_000))
+    }
+
+    @Test
     fun reachingTheTrackLimitPreservesTheCompleteCapturedPrefix() {
         val directory = Files.createTempDirectory("lumina-recording-bounded").toString()
         val storage = SessionRecorderStorage(directory, maxTrackBytes = 60, maxFrameBytes = 32)

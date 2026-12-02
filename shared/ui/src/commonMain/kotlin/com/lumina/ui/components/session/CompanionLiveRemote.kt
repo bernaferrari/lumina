@@ -560,6 +560,20 @@ internal fun CompanionLiveRemote(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 video(Modifier.fillMaxSize())
                 Box(Modifier.align(Alignment.BottomCenter)) { panel() }
+                if (phoneBar && keyboard && live && !videoStalled && !pictureOnly && !modalToolsOpen &&
+                    (nativeVideo == null || nativeVideo.onFitWindow != null)) {
+                    val focus = focusedWindowFraction(snapshot)
+                    if (focus != null && viewport.width > 0f && viewport.height > 0f) {
+                        FilledTonalButton(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                            onClick = {
+                                val fitted = fitWindowTransform(viewport, videoSize, focus)
+                                if (nativeVideo == null) transform = fitted
+                                else nativeVideo.onFitWindow?.invoke(fitted.zoom, fitted.pan.x, fitted.pan.y)
+                            },
+                        ) { Text(stringResource(Res.string.session_fit_focused_window)) }
+                    }
+                }
             }
             // The docked trackpad and typing strip rise from the bottom edge and sink back into
             // it, as the system keyboard does, and the picture eases into the room they leave.

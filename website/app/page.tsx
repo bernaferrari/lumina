@@ -350,10 +350,10 @@ export default function Home() {
               <Kicker>Lives in your bar</Kicker>
               <Heading>One command. Then it&apos;s in your bar.</Heading>
               <p className="mt-5 text-pretty text-muted-foreground">
-                Like Tailscale, Lumina becomes part of Omarchy. The signed installer is ready for published Linux packages. Public downloads are being prepared; use the setup guide for the source route.
+                On your Omarchy computer, open a terminal in your Lumina checkout and run the command below. Once setup finishes, click Lumina in the bar to show the pairing QR code.
               </p>
               <div className="mt-6">
-                <Command label="Once a stable Linux release is published" lines={[site.installCommand]} />
+                <Command label="From your Lumina checkout" lines={[site.installCommand]} />
               </div>
               <p className="mt-6 text-xs text-pretty text-muted-foreground">
                 No browser admin page, no certificate warning, no PIN to retype. It adds Omarchy menu entries and,

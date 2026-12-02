@@ -184,14 +184,14 @@ It changes no firewall rules; `--probe` explicitly adds one bounded UDP send.
 
 ## Developer and compatibility paths
 
-Before public release, testers with repository access can opt into source
-installation. This downloads and builds `LUMINA_REF` (a tag, branch or full
-commit; by default the newest `vX.Y.Z` tag, else `main`); it is not an acceptance
-test of a versioned archive:
+From your Lumina checkout on the Omarchy computer, build and install the local source:
 
 ```bash
-LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh
+bash omarchy/install-source.sh --from-checkout
 ```
+
+To fetch a specific tag, branch, or full commit instead, set `LUMINA_REF` and run
+`LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh`.
 
 To build and inspect without installing a service:
 

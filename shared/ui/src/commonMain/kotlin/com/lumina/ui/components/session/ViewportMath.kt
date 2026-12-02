@@ -51,6 +51,16 @@ internal fun focusedWindowFraction(snapshot: DesktopCompanionSnapshot?): Rect? {
     return Rect(fx(x), fy(y), fx(x + w), fy(y + h)).takeIf { it.width > 0f && it.height > 0f }
 }
 
+/** Fit the complete window into the area left above the keyboard. */
+internal fun fitWindowTransform(area: Size, video: Size, focus: Rect): SunshineViewportTransform {
+    val scale = minOf(area.width / video.width, area.height / video.height)
+    val zoom = minOf(
+        area.width / (scale * video.width * focus.width),
+        area.height / (scale * video.height * focus.height),
+    ).coerceIn(1f, MAX_OPENING_ZOOM)
+    return SunshineViewportTransform(zoom, openingPan(area, video, zoom, focus))
+}
+
 /**
  * The pan that opens a zoomed session on [focus] (fractions of the picture): the whole window
  * when it fits, else its start (left and top edges), where text begins. Centred without a focus.

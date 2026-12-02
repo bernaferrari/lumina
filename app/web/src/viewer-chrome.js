@@ -382,7 +382,7 @@ export function createViewerChrome({
     els.btnCollab.addEventListener("click", () => {
       const enabled = sessionCollab.toggleCollabEnabled();
       els.btnCollab.setAttribute("aria-pressed", String(enabled));
-      els.btnCollab.textContent = enabled ? "Collab · on" : "Collab";
+
     });
 
     els.btnPaste.addEventListener("click", async () => {

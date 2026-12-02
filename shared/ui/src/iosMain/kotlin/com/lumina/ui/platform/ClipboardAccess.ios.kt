@@ -13,7 +13,7 @@ import platform.UIKit.UIPasteboard
 @OptIn(ExperimentalForeignApi::class)
 actual fun readClipboardText(): String? = UIPasteboard.generalPasteboard.string
 
-actual fun writeClipboardText(text: String) {
+actual fun writeClipboardText(text: String, sensitive: Boolean) {
     UIPasteboard.generalPasteboard.string = text
 }
 

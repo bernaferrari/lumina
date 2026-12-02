@@ -189,7 +189,9 @@ internal fun RemoteDesktopCanvas(
             onViewportTransform(zoom, pan.x, pan.y)
         }
     }
-    val followsPointer = pointerMode == RemotePointerMode.TRACKPAD
+    val heldPointer = transform.heldPointer
+    val followsPointer = pointerMode == RemotePointerMode.TRACKPAD &&
+        (heldPointer == null || heldPointer.x != trackpadCursorX || heldPointer.y != trackpadCursorY)
     val transformModifier =
         if (supportsPinchZoomViewport && viewportZoom > 1f) {
             Modifier.graphicsLayer {
@@ -271,7 +273,7 @@ internal fun RemoteDesktopCanvas(
                 onViewportTransform = onViewportTransform,
                 // In trackpad mode the camera keeps the pointer centred while zoomed: where this
                 // device put it while moving, where the computer reports it once idle.
-                follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
+                follow = if (followsPointer) Offset(trackpadCursorX, trackpadCursorY) else null,
                 frameWidth = frameSize.value?.first ?: 0,
                 frameHeight = frameSize.value?.second ?: 0,
                 pinchingState = pinching,

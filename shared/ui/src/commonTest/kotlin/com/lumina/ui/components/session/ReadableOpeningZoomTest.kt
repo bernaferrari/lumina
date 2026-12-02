@@ -61,6 +61,17 @@ class ReadableOpeningZoomTest {
     }
 
     @Test
+    fun keyboardWindowFitCentersTheRightHandEditorAndKeepsItsFullHeightVisible() {
+        val area = Size(400f, 300f)
+        val video = Size(1920f, 1080f)
+        val focus = Rect(.5f, 0f, 1f, 1f)
+        val fitted = fitWindowTransform(area, video, focus)
+        assertEquals(300f / 225f, fitted.zoom)
+        assertEquals(-((400f * fitted.zoom - area.width) / 2f), fitted.pan.x)
+        assertEquals(0f, fitted.pan.y)
+    }
+
+    @Test
     fun theFocusedWindowComesFromTheHostGeometry() {
         val snapshot = DesktopCompanionSnapshot(
             schema = 1,

@@ -37,7 +37,7 @@ System libraries for Linux, macOS and Windows are listed in [Contributing](CONTR
 | Desktop with Compose Hot Reload | both | `./gradlew :app:desktop:hotRunDesktop --auto --max-workers=2` (after the debug native build; see [Hot Reload](DESKTOP_HOT_RELOAD.md)) |
 | iPhone and iPad | connects | `./scripts/build-ios-app.sh simulator` or `device` ([iOS guide](../app/ios/native/README.md)) |
 | Browser viewer | connects | `./scripts/demo-web.sh` |
-| Omarchy host, from a checkout | shares | `LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh` on the Omarchy computer ([setup guide](../omarchy/README.md)) |
+| Omarchy host, from a checkout | shares | `bash omarchy/install-source.sh --from-checkout` on the Omarchy computer ([setup guide](../omarchy/README.md)) |
 
 Without `-Plumina.nativeProfile=debug`, the desktop app loads the release native build from
 `./scripts/build-rust.sh release` (`make rust-release`). Other useful targets in the `Makefile`:

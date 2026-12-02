@@ -229,8 +229,10 @@ internal fun PickerWindowRow(
             .background(background)
             .drawBehind {
                 val line = if (moveTarget) colors.primary else colors.outlineVariant
-                drawLine(line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
-                drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx())
+                if (moveTarget) {
+                    drawLine(line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
+                    drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx())
+                }
                 drawLine(
                     line.copy(alpha = if (groupLast) line.alpha else .5f),
                     Offset(if (groupLast) 0f else 46.dp.toPx(), size.height),
@@ -326,7 +328,8 @@ internal fun PickerWindowRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     title,
-                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (window.focused) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -344,7 +347,7 @@ internal fun PickerWindowRow(
                 com.lumina.ui.components.LuminaLoadingIndicator(size = 16.dp)
             } else if (grabbed) {
                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(LuminaIconSize.Small), tint = colors.primary)
-            } else if (window.focused && !compact) {
+            } else if (window.focused) {
                 Icon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Check,
                     localizedCurrentWindow,

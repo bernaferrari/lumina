@@ -28,10 +28,16 @@ actual fun readClipboardText(): String? {
     return clip.getItemAt(0).coerceToText(context)?.toString()
 }
 
-actual fun writeClipboardText(text: String) {
+actual fun writeClipboardText(text: String, sensitive: Boolean) {
     val context = clipboardContext ?: return
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    manager.setPrimaryClip(ClipData.newPlainText("lumina", text))
+    val clip = ClipData.newPlainText("lumina", text)
+    if (sensitive) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    manager.setPrimaryClip(clip)
 }
 
 actual fun writeClipboardContent(content: ClipboardContent) {

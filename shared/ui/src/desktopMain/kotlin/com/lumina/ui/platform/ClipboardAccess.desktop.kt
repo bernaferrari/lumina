@@ -11,7 +11,7 @@ actual fun readClipboardText(): String? = runCatching {
     Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
 }.getOrNull()
 
-actual fun writeClipboardText(text: String) {
+actual fun writeClipboardText(text: String, sensitive: Boolean) {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Developer source installation of Lumina for Omarchy:
+# Build and install from your checkout: bash omarchy/install-source.sh --from-checkout
+# Or fetch a source revision:
 #
 #   curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | LUMINA_INSTALL_FROM_SOURCE=1 bash
 #
@@ -107,11 +108,18 @@ main() {
     git base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire \
     libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode wl-clipboard python
 
-  local ref="${LUMINA_REF:-${LUMINA_BRANCH:-}}"
-  [[ -n $ref ]] || ref="$(latest_release_tag "$repo")"
-  ref="${ref:-main}"
-  valid_ref "$ref" || fail "LUMINA_REF is not a valid Git tag, branch or commit: $ref"
-  checkout_source "$repo" "$ref" "$src"
+  local ref
+  if [[ ${1:-} == --from-checkout ]]; then
+    src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+    [[ -f $src/rust/Cargo.toml ]] || fail "Run --from-checkout from a Lumina source tree."
+    ref="the local checkout"
+  else
+    ref="${LUMINA_REF:-${LUMINA_BRANCH:-}}"
+    [[ -n $ref ]] || ref="$(latest_release_tag "$repo")"
+    ref="${ref:-main}"
+    valid_ref "$ref" || fail "LUMINA_REF is not a valid Git tag, branch or commit: $ref"
+    checkout_source "$repo" "$ref" "$src"
+  fi
 
   # The graphics card encodes the screen when VA-API is there (AMD and Intel on Omarchy):
   # sharper text in motion, less delay, almost no CPU. Software H.264 stays as the fallback.

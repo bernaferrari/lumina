@@ -15,11 +15,13 @@ internal class SessionRecorderStorage(
     private val baseDirectory: String,
     private val maxTrackBytes: Long = MAX_TRACK_BYTES,
     private val maxFrameBytes: Long = MAX_FRAME_BYTES,
+    private val encodeJpeg: ((Int, Int, ByteArray) -> ByteArray)? = null,
 ) {
     private val lock = SessionRecorderLock()
     private var sessionDir: String? = null
     private var videoSink: BufferedSink? = null
     private var audioSink: BufferedSink? = null
+    private var videoFrameCount = 0
     private var videoBytes = 0L
     private var audioBytes = 0L
     private var failed = false
@@ -42,7 +44,7 @@ internal class SessionRecorderStorage(
         var audio: BufferedSink? = null
         try {
             audio = FileSystem.SYSTEM.sink(dirPath / AUDIO_PART).buffer()
-            video.writeUtf8(LREC_MAGIC)
+            video.writeUtf8(if (encodeJpeg == null) LREC_MAGIC else "LREC2")
             audio.writeUtf8(LREC_MAGIC)
         } catch (e: Exception) {
             runCatching { video.close() }
@@ -53,6 +55,7 @@ internal class SessionRecorderStorage(
         sessionDir = dir
         videoSink = video
         audioSink = audio
+        videoFrameCount = 0
         videoBytes = 0L
         audioBytes = 0L
         lastVideoTimestamp = 0L
@@ -69,7 +72,6 @@ internal class SessionRecorderStorage(
             val payloadSize = rowBytes * frame.height
             require(rowBytes <= frame.stride && payloadSize in 1..maxFrameBytes)
             require((frame.height - 1L) * frame.stride + rowBytes <= frame.data.size)
-            if (!admitFrame(videoBytes, payloadSize, VIDEO_HEADER_BYTES)) return@withLock
             // LREC stores packed RGBA. Preserve that contract across decoder formats and row padding.
             val rgba = if (frame.format == PixelFormat.RGBA &&
                 frame.stride.toLong() == rowBytes &&
@@ -90,16 +92,18 @@ internal class SessionRecorderStorage(
                     }
                 }
             }
+            val payload = encodeJpeg?.invoke(frame.width, frame.height, rgba) ?: rgba
+            if (!admitFrame(videoBytes, payload.size.toLong(), VIDEO_HEADER_BYTES)) return@withLock
             lastVideoTimestamp = maxOf(lastVideoTimestamp, frame.timestampUs)
             sink.writeLong(lastVideoTimestamp)
             sink.writeInt(frame.width)
             sink.writeInt(frame.height)
             sink.writeInt(rowBytes.toInt())
-            sink.writeInt(rgba.size)
-            sink.write(rgba)
-            videoBytes += VIDEO_HEADER_BYTES + payloadSize
+            sink.writeInt(payload.size)
+            sink.write(payload)
+            videoBytes += VIDEO_HEADER_BYTES + payload.size.toLong()
             if (sink.buffer.size >= FLUSH_INTERVAL_BYTES) sink.flush()
-            if (videoBytes == maxTrackBytes) finishAtSizeLimit()
+            if (++videoFrameCount >= MAX_RECORDING_FRAMES || videoBytes == maxTrackBytes) finishAtSizeLimit()
         } catch (e: Exception) {
             failRecording()
             throw e

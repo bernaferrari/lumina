@@ -17,6 +17,7 @@ function surface() {
 
 function inputFixture({ frameWidth = 100, frameHeight = 100, rectWidth = 100, rectHeight = 100 } = {}) {
   const sent = [];
+  const cursors = [];
   const state = { watchOnly: false, connected: true };
   const canvas = surface();
   canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: rectWidth, height: rectHeight });
@@ -44,12 +45,12 @@ function inputFixture({ frameWidth = 100, frameHeight = 100, rectWidth = 100, re
       captureTransport: () => ({ isCurrent: () => true, sendInput }),
       sendInput,
     },
-    sessionCollab: {},
+    sessionCollab: { collabEnabled: true, reportNormalizedCursor: (...args) => cursors.push(args) },
     win: surface(),
     doc: surface(),
   });
   input.bind();
-  return { canvas, inputMode, sent, state };
+  return { canvas, inputMode, sent, state, cursors };
 }
 
 function trackpadDrag(canvas, inputMode) {
@@ -99,4 +100,15 @@ test("wheel input is ignored while disconnected", () => {
   fixture.state.connected = false;
   fixture.canvas.emit("wheel", { deltaX: 4, deltaY: 8, preventDefault() {} });
   assert.deepEqual(fixture.sent, []);
+});
+
+test("trackpad shares the remote cursor position and hides it when touch ends or leaves", () => {
+  const { canvas, inputMode, cursors } = inputFixture();
+  trackpadDrag(canvas, inputMode);
+  assert.deepEqual(cursors.at(-1), [0.7, 0.7, true]);
+  canvas.emit("pointerup", { pointerId: 1, pointerType: "touch" });
+  assert.deepEqual(cursors.at(-1), [0, 0, false]);
+  cursors.length = 0;
+  canvas.emit("pointerleave");
+  assert.deepEqual(cursors, [[0, 0, false]]);
 });

@@ -448,6 +448,7 @@ fun SessionScreen(
                 sessionVideoSurface(Modifier.fillMaxSize(), false, onPhysicalKeyDown)
             },
             viewportTransform = viewModel.viewportTransformFlow,
+            onFitWindow = viewModel::fitFocusedWindow,
         )
     } else {
         null

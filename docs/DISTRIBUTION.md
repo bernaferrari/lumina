@@ -358,7 +358,7 @@ administrator approval; log out and back in before checking readiness again.
 See [Omarchy setup](../omarchy/README.md) and [release updates](updates.md).
 
 For development before a stable release is public, testers with repository access
-can run `LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh` from their checkout.
+can run `bash omarchy/install-source.sh --from-checkout` from their checkout.
 This is an explicit source build, not the release installer acceptance result.
 
 The older `lumina-native-cpu-linux-ARCH-VERSION.tar.gz` and

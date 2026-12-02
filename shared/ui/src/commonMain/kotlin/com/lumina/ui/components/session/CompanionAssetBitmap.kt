@@ -111,7 +111,7 @@ private fun decodeCompanionAsset(
 
     val bytes = runCatching { kotlin.io.encoding.Base64.decode(base64) }.getOrNull() ?: return null
     if (bytes.isEmpty() || bytes.size > maxBytes) return null
-    val bitmap = decodeCompanionIconBytes(bytes, mimeType, maxDimension) ?: return null
+    val bitmap = decodeRasterBitmap(bytes, maxDimension, maxDimension) ?: return null
     val decodedBytes = bitmap.width.toLong().checkedTimes(bitmap.height.toLong())?.checkedTimes(COMPANION_ASSET_BYTES_PER_PIXEL)
         ?: return bitmap
     companionAssetBitmapCache.put(cacheKey, bitmap, bytes.size.toLong(), decodedBytes)
@@ -129,4 +129,4 @@ internal fun companionAssetBitmapCacheInputBytesForTest(): Long = companionAsset
 
 internal fun companionAssetBitmapCacheDecodedBytesForTest(): Long = companionAssetBitmapCache.totalDecodedBytes
 
-internal expect fun decodeCompanionIconBytes(bytes: ByteArray, mimeType: String, maxDimension: Int): ImageBitmap?
+internal expect fun decodeRasterBitmap(bytes: ByteArray, maxWidth: Int, maxHeight: Int): ImageBitmap?

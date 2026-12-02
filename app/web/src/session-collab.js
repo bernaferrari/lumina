@@ -119,32 +119,22 @@ export function createSessionCollab({
    * @param {boolean} active
    */
   function reportCollabCursor(clientX, clientY, active) {
+    const mapped = getStream().mapEventNormalized?.(clientX, clientY);
+    if (mapped || !active) reportNormalizedCursor(mapped?.x ?? 0, mapped?.y ?? 0, active);
+  }
+
+  /** @param {number} x @param {number} y @param {boolean} active */
+  function reportNormalizedCursor(x, y, active) {
     if (!collabEnabled) return;
     const state = getState();
     if (state.transport === "relay" && !state.webrtc) return;
     if (state.transport === "gateway" && state.socket?.readyState !== WebSocket.OPEN) return;
-    const stream = getStream();
-    const mapped = stream.mapEventNormalized?.(clientX, clientY);
-    if (!mapped) {
-      if (!active) {
-        sendControlFrame(
-          encodeControlCollabCursor({
-            participant_id: participantId,
-            name: participantName,
-            x: 0,
-            y: 0,
-            active: false,
-          }),
-        );
-      }
-      return;
-    }
     sendControlFrame(
       encodeControlCollabCursor({
         participant_id: participantId,
         name: participantName,
-        x: mapped.x,
-        y: mapped.y,
+        x,
+        y,
         active,
       }),
     );
@@ -173,6 +163,7 @@ export function createSessionCollab({
     applyCollabParticipantEvent,
     clearCollabCursors,
     reportCollabCursor,
+    reportNormalizedCursor,
     setCollabEnabled,
     toggleCollabEnabled,
     isCollabEnabled,

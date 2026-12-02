@@ -43,6 +43,7 @@ internal class NativeDeckVideo(
     val connectionStatus: ConnectionStatus = if (connected) ConnectionStatus.CONNECTED else ConnectionStatus.DISCONNECTED,
     /** Owned connection failure or automatic retry reason/countdown. */
     val connectionMessage: String? = null,
+    val onFitWindow: ((Float, Float, Float) -> Unit)? = null,
 ) {
     val status: UiText? get() = status(videoStalled = false)
 

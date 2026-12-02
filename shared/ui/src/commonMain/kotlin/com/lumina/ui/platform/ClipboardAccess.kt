@@ -2,7 +2,9 @@ package com.lumina.ui.platform
 
 expect fun readClipboardText(): String?
 
-expect fun writeClipboardText(text: String)
+fun writeClipboardText(text: String) = writeClipboardText(text, sensitive = false)
+
+expect fun writeClipboardText(text: String, sensitive: Boolean)
 
 /** Writes text or an image to the system clipboard. */
 expect fun writeClipboardContent(content: ClipboardContent)

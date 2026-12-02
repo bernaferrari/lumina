@@ -11,6 +11,18 @@ The primary Linux host is **Omarchy with a logged-in Hyprland session**. The fir
 
 **Public packages are not published yet.** The stable installer requires a published release; it will not silently build source if a package is unavailable. Until publication, use the source route if you have repository access.
 
+## Install from source
+
+With repository access, clone Lumina and explicitly choose the developer route:
+
+```bash
+git clone https://github.com/bernaferrari/lumina.git
+cd lumina
+bash omarchy/install-source.sh --from-checkout
+```
+
+This builds the current source. It needs a working Rust toolchain and native build dependencies. Follow the installer output for packages and any remaining setup.
+
 ## Install a published package
 
 Once a stable Linux release is published, run this on the host:
@@ -22,18 +34,6 @@ curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/in
 The installer verifies the signed release, installs the host and updater, adds Lumina to the bar and Omarchy menu, and checks prerequisites. It preserves an existing computer identity and paired devices.
 
 For a reinstall, turn sharing off first. Do not reinstall over a running session.
-
-## Install from source
-
-With repository access, clone Lumina and explicitly choose the developer route:
-
-```bash
-git clone https://github.com/bernaferrari/lumina.git
-cd lumina
-LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh
-```
-
-This builds the current source. It needs a working Rust toolchain and native build dependencies. Follow the installer output for packages and any remaining setup.
 
 ## Enable keyboard and mouse
 

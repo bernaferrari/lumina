@@ -301,7 +301,7 @@ fun HomeScreen(
         webUrl = state.invitationWebUrl,
         isLoading = state.isGeneratingInvitation,
         onCopy = { link ->
-            writeClipboardText(link)
+            writeClipboardText(link, sensitive = true)
             scope.launch {
                 // The sheet copies either a link or the (localized) ID text; compare against the links,
                 // never against copy, so the toast stays right in every language.

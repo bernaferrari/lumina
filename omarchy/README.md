@@ -4,10 +4,10 @@ Lumina lives in Omarchy the way Tailscale does: a widget in the bar, rows in the
 Omarchy menu, and firewall rules that open only to your own networks.
 
 ```bash
-LUMINA_REPO="$(git remote get-url origin)" LUMINA_REF="$(git rev-parse HEAD)" bash omarchy/install-source.sh
+bash omarchy/install-source.sh --from-checkout
 ```
 
-Run this from a checkout with access to its Git remote. The public signed host
+Run this from your Lumina checkout on the host. The public signed host
 release is pending.
 
 [`install.sh`](install.sh) verifies the signed stable release and installs `lumina-host-agent` into

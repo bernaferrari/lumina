@@ -126,6 +126,13 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
     def fetched(calls):
         return [line.split()[-1] for line in calls.splitlines() if ' fetch --depth 1 origin ' in line]
 
+    write(template / 'rust/Cargo.toml', '')
+    result = subprocess.run(['bash', str(template / 'omarchy/install-source.sh'), '--from-checkout'],
+                            env=base, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert not fetched(log.read_text())
+    assert f'--manifest-path {template.resolve()}/rust/Cargo.toml' in log.read_text()
+
     tags = ';'.join(f'{"0" * 40}\trefs/tags/{tag}' for tag in ('v0.9.0', 'v0.10.0', 'v0.2.0', 'v1.0.0-rc1', 'nightly'))
     _, calls = install(TAGS=tags)
     assert fetched(calls) == ['v0.10.0'], calls

@@ -488,6 +488,9 @@ class SessionViewModel(
 
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)
 
+    fun fitFocusedWindow(zoom: Float, panX: Float, panY: Float) =
+        viewportController.updateViewportTransform(zoom, panX, panY, trackpadCursorFlow.value)
+
     fun resetViewportTransform() = viewportController.resetViewportTransform()
 
     fun toggleToolbar() = intent {

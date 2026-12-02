@@ -52,7 +52,7 @@ export function forwardCanvasKey(event, { state, held }) {
  *   state: { watchOnly: boolean, connected: boolean },
  *   stream: any,
  *   sessionControl: { captureTransport: () => any, sendInput: (payload: string) => boolean },
- *   sessionCollab: { collabEnabled?: boolean, reportCollabCursor?: (x: number, y: number, active: boolean) => void, renderCollabCursors?: () => void },
+ *   sessionCollab: { collabEnabled?: boolean, reportNormalizedCursor?: (x: number, y: number, active: boolean) => void, reportCollabCursor?: (x: number, y: number, active: boolean) => void, renderCollabCursors?: () => void },
  *   win?: any,
  *   doc?: any,
  * }} deps
@@ -90,6 +90,9 @@ export function createViewerInput({
     sessionControl.sendInput(
       mouseMove(Math.round(remotePoint.x), Math.round(remotePoint.y), stream.frameWidth, stream.frameHeight),
     );
+    if (sessionCollab.collabEnabled) {
+      sessionCollab.reportNormalizedCursor?.(remotePoint.x / stream.frameWidth, remotePoint.y / stream.frameHeight, true);
+    }
   };
 
   const touch = createTouchInput({
@@ -126,7 +129,12 @@ export function createViewerInput({
     remotePoint = null;
   }
 
+  function hideCursor() {
+    if (state.connected && sessionCollab.collabEnabled) sessionCollab.reportNormalizedCursor?.(0, 0, false);
+  }
+
   function releaseHeldInput() {
+    hideCursor();
     touch.cancel();
     held.releaseAll();
   }
@@ -207,6 +215,7 @@ export function createViewerInput({
       if (state.watchOnly || event.pointerType === "touch") {
         if (event.type === "pointerup") touch.up(event.pointerId);
         else touch.cancelPointer(event.pointerId);
+        hideCursor();
         return;
       }
       held.releaseButton(event.pointerId);
@@ -214,6 +223,7 @@ export function createViewerInput({
     };
 
     els.canvas.addEventListener("pointerup", releasePointer);
+    els.canvas.addEventListener("pointerleave", hideCursor);
     els.canvas.addEventListener("pointercancel", releasePointer);
     els.canvas.addEventListener("lostpointercapture", releasePointer);
 

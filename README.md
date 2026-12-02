@@ -56,10 +56,10 @@ have access to the repository, you can build the host from a checkout now.
 1. From your Lumina checkout on Omarchy, run:
 
    ```bash
-   LUMINA_REPO="$(git remote get-url origin)" LUMINA_REF="$(git rev-parse HEAD)" bash omarchy/install-source.sh
+   bash omarchy/install-source.sh --from-checkout
    ```
 
-   The installer builds the checked-out revision, checks capture and input prerequisites, and adds Lumina to your Omarchy bar and menu.
+   The installer builds the local source tree, checks capture and input prerequisites, and adds Lumina to your Omarchy bar and menu.
 
 2. Click the Lumina icon in the bar to start sharing. It shows a pairing QR code.
 3. In the app, choose **Add computer** and scan the code.

@@ -13,7 +13,7 @@ export const site = {
   docs: "/docs",
   omarchyHostGuide: "/docs/install-host",
   competitorResearch: "https://github.com/bernaferrari/lumina/blob/main/docs/research/remote-desktop-competitors.md",
-  installScript: "https://github.com/bernaferrari/lumina/blob/main/omarchy/install.sh",
-  installCommand: "curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash",
+  installScript: "https://github.com/bernaferrari/lumina/blob/main/omarchy/install-source.sh",
+  installCommand: "bash omarchy/install-source.sh --from-checkout",
   status: "Open source",
 } as const

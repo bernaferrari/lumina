@@ -34,7 +34,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,14 +67,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlin.time.TimeSource
 
 private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f)
 
 /**
  * Full-screen modal that plays back a finished session recording.
  *
- * Recordings are stored as a sequence of raw frames (LREC format). This player
+ * Recordings contain timestamped raw or JPEG frames. This player
  * indexes their headers and reads only the visible frame on a background thread, then drives playback through the existing
  * [VideoFrameRenderer] — advancing one frame at a time at the recorded inter-frame
  * cadence, scaled by the selected speed. The timeline scrubber, play/pause, and
@@ -143,41 +145,35 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
 private fun PlayerBody(recordingDir: String, frames: List<LrecFrameIndex>, modifier: Modifier = Modifier) {
     val l10nRecordedFrameOf = stringResource(Res.string.session_recorded_frame_of)
     val renderer = remember { VideoFrameRenderer() }
-    var currentIndex by remember(frames) { mutableIntStateOf(0) }
+    val duration = frames.last().timestampUs - frames.first().timestampUs
+    var elapsedUs by remember(frames) { mutableLongStateOf(0L) }
     var isPlaying by remember(frames) { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(1f) }
     val lastIndex = frames.lastIndex
+    val currentIndex by remember(frames) {
+        derivedStateOf { recordingFrameAt(frames, frames.first().timestampUs + elapsedUs) }
+    }
 
-    // Reset to the start when a new recording loads.
-    LaunchedEffect(frames) {
-        currentIndex = 0
+    LaunchedEffect(isPlaying, speed, frames) {
+        if (!isPlaying) return@LaunchedEffect
+        val startUs = elapsedUs
+        val clock = TimeSource.Monotonic.markNow()
+        while (elapsedUs < duration) {
+            val advanced = (clock.elapsedNow().inWholeMicroseconds * speed.toDouble()).toLong()
+            elapsedUs = startUs + advanced.coerceAtMost(duration - startUs)
+            val nextFrame = frames.getOrNull(currentIndex + 1) ?: break
+            val untilNextUs = nextFrame.timestampUs - frames.first().timestampUs - elapsedUs
+            kotlinx.coroutines.delay((untilNextUs / speed / 1000).toLong().coerceIn(1L, 100L))
+        }
         isPlaying = false
     }
 
-    // Frame-accurate playback clock: when playing, wait for the next frame's
-    // recorded interval (scaled by speed), then advance. Re-launches on every
-    // index/speed change so seeking and speed changes take effect immediately.
-    LaunchedEffect(isPlaying, speed, currentIndex, frames) {
-        if (!isPlaying) return@LaunchedEffect
-        if (currentIndex >= lastIndex) {
-            isPlaying = false
-            return@LaunchedEffect
-        }
-        val current = frames[currentIndex]
-        val next = frames[currentIndex + 1]
-        val intervalMs =
-            (
-                (next.timestampUs - current.timestampUs)
-                    .coerceAtLeast(0L) / 1000.0 / speed
-                ).toLong().coerceAtLeast(1L)
-        kotlinx.coroutines.delay(intervalMs)
-        currentIndex += 1
-    }
-
     var currentFrame by remember(recordingDir) { mutableStateOf<LrecTimedVideoFrame?>(null) }
-    LaunchedEffect(recordingDir, frames, currentIndex) {
-        currentFrame = withContext(Dispatchers.Default) {
-            SessionRecordingLrecReader.readIndexedVideoFrame(recordingDir, frames[currentIndex])
+    LaunchedEffect(recordingDir, frames) {
+        snapshotFlow { currentIndex }.collect { index ->
+            currentFrame = withContext(Dispatchers.Default) {
+                SessionRecordingLrecReader.readIndexedVideoFrame(recordingDir, frames[index])
+            }
         }
     }
 
@@ -230,21 +226,32 @@ private fun PlayerBody(recordingDir: String, frames: List<LrecFrameIndex>, modif
         Controls(
             currentIndex = currentIndex,
             lastIndex = lastIndex,
-            currentTimestampUs = frames[currentIndex].timestampUs - frames.first().timestampUs,
-            totalTimestampUs = frames.last().timestampUs - frames.first().timestampUs,
+            currentTimestampUs = elapsedUs,
+            totalTimestampUs = duration,
             isPlaying = isPlaying,
             speed = speed,
-            onSeek = { index ->
+            onSeek = { fraction ->
                 isPlaying = false
-                currentIndex = index.coerceIn(0, lastIndex)
+                elapsedUs = (duration * fraction.toDouble()).roundToLong().coerceIn(0, duration)
             },
             onTogglePlay = {
-                if (currentIndex >= lastIndex) currentIndex = 0
+                if (elapsedUs >= duration) elapsedUs = 0
                 isPlaying = !isPlaying
             },
             onSpeedChanged = { speed = it },
         )
     }
+}
+
+/** Last frame presented by this time, including the last of any equal timestamps. */
+internal fun recordingFrameAt(frames: List<LrecFrameIndex>, timestampUs: Long): Int {
+    var low = 0
+    var high = frames.size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (frames[mid].timestampUs <= timestampUs) low = mid + 1 else high = mid
+    }
+    return (low - 1).coerceAtLeast(0)
 }
 
 @Composable
@@ -255,7 +262,7 @@ private fun Controls(
     totalTimestampUs: Long,
     isPlaying: Boolean,
     speed: Float,
-    onSeek: (Int) -> Unit,
+    onSeek: (Float) -> Unit,
     onTogglePlay: () -> Unit,
     onSpeedChanged: (Float) -> Unit,
 ) {
@@ -279,9 +286,9 @@ private fun Controls(
             )
         }
         Slider(
-            value = currentIndex.toFloat(),
-            onValueChange = { onSeek(it.roundToInt()) },
-            valueRange = 0f..lastIndex.toFloat().coerceAtLeast(1f),
+            value = if (totalTimestampUs > 0) currentTimestampUs.toFloat() / totalTimestampUs else 0f,
+            onValueChange = onSeek,
+            enabled = totalTimestampUs > 0,
             colors =
             SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,
