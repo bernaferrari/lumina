@@ -30,8 +30,8 @@ import com.lumina.ui.platform.SavedComputersAddPlacement
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_setup
 import com.lumina.ui.res.add_setup_terminal
-import com.lumina.ui.res.common_qr_code
 import com.lumina.ui.res.common_keyboard
+import com.lumina.ui.res.common_qr_code
 import com.lumina.ui.res.session_trackpad
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.SettingsScreen

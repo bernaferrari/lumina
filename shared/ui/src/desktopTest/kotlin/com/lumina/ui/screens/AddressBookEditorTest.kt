@@ -65,7 +65,8 @@ class AddressBookEditorTest {
                 val save = scene.nodes().first {
                     it.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(it).any { child ->
-                            child.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.common_save) } == true
+                            child.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.common_save) } ==
+                                true
                         }
                 }
                 assertTrue(save.boundsInRoot.height >= 48f)

@@ -2,18 +2,18 @@ package com.lumina.ui.components.session
 
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.menu_default_agent_item
-import com.lumina.ui.res.desktop_workspace_layout
 import com.lumina.ui.res.default_workspace_layout
+import com.lumina.ui.res.desktop_workspace_layout
+import com.lumina.ui.res.menu_default_agent_item
 import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
+import com.lumina.ui.res.session_empty
 import com.lumina.ui.res.session_workspace
 import com.lumina.ui.res.sui_display_size
 import com.lumina.ui.res.sui_palette_screen_off_detail
 import com.lumina.ui.res.sui_palette_screen_on_detail
 import com.lumina.ui.res.sui_palette_screen_on_title
 import com.lumina.ui.res.sui_palette_window_count
-import com.lumina.ui.res.session_empty
 import com.lumina.ui.res.sui_value_pair
 import com.lumina.ui.res.sui_workspace_named
 import com.lumina.ui.testing.l10n

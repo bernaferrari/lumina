@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +39,7 @@ import com.lumina.ui.res.auth_sign_in
 import com.lumina.ui.res.connect
 import com.lumina.ui.res.field_domain_optional
 import com.lumina.ui.res.field_username
+import com.lumina.ui.theme.LuminaCorners
 import org.jetbrains.compose.resources.stringResource
 
 /**

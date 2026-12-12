@@ -24,8 +24,8 @@ use crate::tls::{self, SelfSigned};
 /// A pinned host rejected or revoked the viewer's pairing credential. Other
 /// application close codes do not imply an authentication failure.
 pub const AUTHENTICATION_CLOSE_CODE: u32 = 0x4c55_4d41;
-/// TLS exporter label for the version 3 handshake's channel binding.
-pub const HANDSHAKE_EXPORTER_LABEL: &[u8] = b"EXPORTER-Lumina-handshake-v3";
+/// TLS exporter label for the bound handshake's channel binding.
+pub const HANDSHAKE_EXPORTER_LABEL: &[u8] = b"EXPORTER-Lumina-handshake-v1";
 /// The authenticated embedded host supports video, not control-only sessions.
 pub const VIDEO_REQUIRED_CLOSE_CODE: u32 = 0x4c55_4d53;
 pub const VIDEO_REQUIRED_MESSAGE: &str = "Turn on video to connect to this computer.";
@@ -357,7 +357,7 @@ impl QuicConnection {
         Ok(binding)
     }
 
-    /// TLS exporter value bound into the version 3 session handshake, so the
+    /// TLS exporter value bound into the session handshake, so the
     /// inner session cannot be spliced onto another TLS connection.
     pub fn handshake_channel_binding(&self) -> Result<[u8; 32]> {
         let mut binding = [0u8; 32];

@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -23,13 +21,14 @@ import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 

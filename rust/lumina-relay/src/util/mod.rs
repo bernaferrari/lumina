@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::state::ONLINE_TIMEOUT_SEC;
 
 pub use eviction::{evict_state, run_eviction_loop};
+pub(crate) use ice::{configured_stun_urls, configured_turn_urls};
 pub use ice::{
     ice_servers, ice_servers_for_user, issue_turn_rest_credentials, split_ice_urls,
     turn_credential_ttl_secs, turn_shared_secret,

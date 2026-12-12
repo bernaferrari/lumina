@@ -21,12 +21,12 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_setup_step1_title
 import com.lumina.ui.res.home_lumina
 import com.lumina.ui.res.home_search_computers
-import com.lumina.ui.res.ui_have_a_lumina_id_type_it_in_52e6e3
 import com.lumina.ui.res.settings_title
-import com.lumina.ui.res.ux_vnc
+import com.lumina.ui.res.ui_have_a_lumina_id_type_it_in_52e6e3
 import com.lumina.ui.res.ux_add_computer
 import com.lumina.ui.res.ux_home_empty_title
 import com.lumina.ui.res.ux_nearby
+import com.lumina.ui.res.ux_vnc
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
@@ -156,8 +156,11 @@ class UnifiedHomeLayoutTest {
         val actions = mutableListOf<String>()
         val scene = scene(390, 800) {
             OmarchyHome(
-                hosts = emptyList(), discovering = discovering.value, onConnect = {},
-                onAdd = { actions += "add" }, onEnterId = { actions += "address" },
+                hosts = emptyList(),
+                discovering = discovering.value,
+                onConnect = {},
+                onAdd = { actions += "add" },
+                onEnterId = { actions += "address" },
             )
         }
         try {

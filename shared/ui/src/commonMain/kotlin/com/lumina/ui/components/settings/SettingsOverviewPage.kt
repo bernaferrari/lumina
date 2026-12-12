@@ -1,6 +1,5 @@
 package com.lumina.ui.components.settings
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +24,7 @@ import com.lumina.ui.res.*
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.localizedSummary
 import com.lumina.ui.screens.localizedTitle
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 
@@ -113,7 +113,11 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
             HorizontalDivider(Modifier.padding(start = 50.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
         destinations.forEachIndexed { index, destination ->
-            if (index > 0) HorizontalDivider(Modifier.padding(start = 50.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            if (index >
+                0
+            ) {
+                HorizontalDivider(Modifier.padding(start = 50.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            }
             SettingsDestinationRow(
                 icon = destination.icon,
                 title = destination.localizedTitle(),

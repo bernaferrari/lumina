@@ -73,6 +73,7 @@ import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.common_disconnect
+import com.lumina.ui.res.common_more
 import com.lumina.ui.res.common_switch_display
 import com.lumina.ui.res.common_switch_sides
 import com.lumina.ui.res.common_transfer_session
@@ -80,25 +81,24 @@ import com.lumina.ui.res.msg_cancelled
 import com.lumina.ui.res.msg_complete
 import com.lumina.ui.res.pio_file_saved
 import com.lumina.ui.res.session_choose_another_file
-import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_exit_session
 import com.lumina.ui.res.session_go_back
+import com.lumina.ui.res.session_notifications
+import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_save_file
-import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.ui_browse_remote_files_91539c
 import com.lumina.ui.res.ui_capture_share_3da814
 import com.lumina.ui.res.ui_dismiss_transfer_dd5203
 import com.lumina.ui.res.ui_file_transfers_d65ed3
 import com.lumina.ui.res.ui_message_text_is_hidden_for_this_computer_c11476
 import com.lumina.ui.res.ui_no_received_files_260dc5
-import com.lumina.ui.res.session_notifications
 import com.lumina.ui.res.ui_received_files_0d5314
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_remove_from_history_5c3f6c
 import com.lumina.ui.res.ui_send_file_b6c178
 import com.lumina.ui.res.ui_send_image_b6efd3
 import com.lumina.ui.res.ui_view_69bd4e
-import com.lumina.ui.res.common_more
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
@@ -591,6 +591,9 @@ class SessionScreenFileTransferIntegrationTest {
         fun showShared(native: Boolean) = update {
             it.copy(
                 connection = it.connection.copy(
+                    // The in-memory engine connects via a VNC profile. Neither simulated
+                    // Lumina deck should inherit VNC's requirement for an SFTP sidecar.
+                    isVncSession = false,
                     nativeVideoSession = native,
                     companionMode = !native,
                     // No endpoint is given to the optional Sunshine probe: this fixture performs no network I/O.
@@ -729,7 +732,9 @@ class SessionScreenFileTransferIntegrationTest {
             awaitNoTransientLayers()
             tap(buttonNamed(l10n(Res.string.common_more)))
             tap(buttonText(l10n(Res.string.ui_capture_share_3da814)))
-            await { buttonsText("Send file…").size == 1 && buttonsText("Browse remote files").size == 1 }
+            val sendFile = l10n(Res.string.ui_send_file_b6c178)
+            val browseFiles = l10n(Res.string.ui_browse_remote_files_91539c)
+            await { buttonsText(sendFile).size == 1 && buttonsText(browseFiles).size == 1 }
         }
         override fun close() {
             scene.close()

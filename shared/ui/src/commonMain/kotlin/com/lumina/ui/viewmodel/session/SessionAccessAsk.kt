@@ -6,12 +6,12 @@ import com.lumina.engine.access.askComputerAccess
 import com.lumina.engine.access.pairingLink
 import com.lumina.engine.platform.thisDeviceName
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.access_computer
 import com.lumina.ui.res.msg_allowed_but_this_device_couldn_t
 import com.lumina.ui.res.msg_couldn_t_reach
 import com.lumina.ui.res.msg_let_you_in
 import com.lumina.ui.res.msg_no_answer_from
 import com.lumina.ui.res.msg_not_allowed_on
-import com.lumina.ui.res.access_computer
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim

@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -16,7 +14,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -28,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
 import com.lumina.engine.sunshine.SunshineStreamPhase
@@ -39,7 +35,6 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.perf_desktop_idle
-import com.lumina.ui.res.session_fps
 import com.lumina.ui.res.perf_frame_rate
 import com.lumina.ui.res.perf_move_panel
 import com.lumina.ui.res.perf_network_latency
@@ -47,21 +42,24 @@ import com.lumina.ui.res.perf_received_frame_rate
 import com.lumina.ui.res.perf_recent_activity
 import com.lumina.ui.res.perf_stream_resolution
 import com.lumina.ui.res.session_about_these_readings
-import com.lumina.ui.res.settings_collapsed
-import com.lumina.ui.res.settings_expanded
 import com.lumina.ui.res.session_close_performance_graphs
 import com.lumina.ui.res.session_disconnected_readings_paused
 import com.lumina.ui.res.session_drag_performance_graphs
 import com.lumina.ui.res.session_encode_queue
+import com.lumina.ui.res.session_fps
 import com.lumina.ui.res.session_fps_and_encoding_time_are_averages
 import com.lumina.ui.res.session_frame_age
+import com.lumina.ui.res.session_ms
 import com.lumina.ui.res.session_no_recent_measurements
 import com.lumina.ui.res.session_over_the_last_30_seconds
 import com.lumina.ui.res.session_performance
 import com.lumina.ui.res.session_position_performance_graphs
 import com.lumina.ui.res.session_readings_paused
-import com.lumina.ui.res.session_ms
+import com.lumina.ui.res.settings_collapsed
+import com.lumina.ui.res.settings_expanded
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
@@ -228,7 +226,12 @@ internal fun SessionPerformanceGraphs(
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(OmarchyHomeIcons.Drag, null, Modifier.size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(
+                            OmarchyHomeIcons.Drag,
+                            null,
+                            Modifier.size(LuminaIconSize.Small),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Text(l10nPerformance, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { about = !about }) {
@@ -246,7 +249,13 @@ internal fun SessionPerformanceGraphs(
                             PerformanceOverlayPlacement.entries.forEach { target ->
                                 OmarchyDropdownMenuItem(
                                     text = { Text(stringResource(target.label)) },
-                                    trailingIcon = { if (placement == target) Icon(OmarchyHomeIcons.Check, null, Modifier.size(LuminaIconSize.Medium)) },
+                                    trailingIcon = {
+                                        if (placement ==
+                                            target
+                                        ) {
+                                            Icon(OmarchyHomeIcons.Check, null, Modifier.size(LuminaIconSize.Medium))
+                                        }
+                                    },
                                     onClick = {
                                         dragging = null
                                         placement = target
@@ -347,7 +356,6 @@ internal fun SessionPerformanceGraphs(
     }
 }
 
-
 /** Inline readings for the session-details dialog: same samples and units, no drag chrome or nested scroll. */
 @Composable
 internal fun PerformanceReadingsContent(
@@ -376,7 +384,11 @@ internal fun PerformanceReadingsContent(
     val l10nAboutTheseReadings = stringResource(Res.string.session_about_these_readings)
     val l10nAboutState = stringResource(if (about) Res.string.settings_expanded else Res.string.settings_collapsed)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 36.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
             Text(
                 stringResource(Res.string.perf_stream_resolution),
                 Modifier.weight(1f),
@@ -411,18 +423,34 @@ internal fun PerformanceReadingsContent(
             !hasRecentReadings -> l10nNoRecentMeasurements
             else -> l10nRecentActivity
         }
-        Text(status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            status,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         OmarchyTextButton(
             onClick = { about = !about },
-            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = l10nAboutTheseReadings; stateDescription = l10nAboutState },
+            modifier = Modifier.heightIn(min = 48.dp).semantics {
+                contentDescription = l10nAboutTheseReadings
+                stateDescription =
+                    l10nAboutState
+            },
         ) {
             Text(stringResource(Res.string.session_about_these_readings))
         }
         if (about) {
             val encode = performanceMetricValue(latest?.encodeMs, l10nValueMs)
             val queue = latest?.queuedFrames?.let { "$it/${latest.queueCapacity}" } ?: "—"
-            Text(l10nEncodeQueue.fill(encode, queue), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            latest?.observations()?.firstOrNull()?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(
+                l10nEncodeQueue.fill(encode, queue),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            latest?.observations()?.firstOrNull()?.let {
+                Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(l10nFpsAndEncodingTime, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -475,7 +503,9 @@ internal fun InlineSessionPerformanceContent(
         }
     }
     val receivedResolution = if (sunshineStream != null) {
-        sunshineStream.takeIf { it.phase == SunshineStreamPhase.STREAMING && it.width > 0 && it.height > 0 }?.let { IntSize(it.width, it.height) }
+        sunshineStream.takeIf {
+            it.phase == SunshineStreamPhase.STREAMING && it.width > 0 && it.height > 0
+        }?.let { IntSize(it.width, it.height) }
     } else {
         resolution
     }

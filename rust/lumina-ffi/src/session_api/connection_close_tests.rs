@@ -8,7 +8,7 @@ use lumina_core::control::ControlMessage;
 use lumina_transport::quic::{QuicConfig, QuicConnection, QuicServer};
 use lumina_transport::tls;
 
-/// The test host's side of the viewer's pinned (version 3) handshake.
+/// The test host's side of the viewer's pinned handshake.
 async fn bound_host_handshake(
     control: &mut lumina_transport::quic::ControlStream,
     connection: &lumina_transport::QuicConnection,

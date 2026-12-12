@@ -5,7 +5,7 @@
 
 import { readSupportMessage, verifyHost } from "./support-verification.js";
 import { MAX_VIDEO_PAYLOAD_BYTES } from "./protocol.js";
-import { CodecError } from "./errors.js";
+import { CodecError, ProtocolVersionError } from "./errors.js";
 import {
   waitForRestartCandidates,
   isApplicableIceEntry,
@@ -225,7 +225,8 @@ export async function acceptHostSession(host, session) {
       host.retireViewerTransport();
       host.onState("waiting");
       host.resumeViewerPolling();
-      host.onStatus(error instanceof CodecError
+      host.onStatus(error instanceof ProtocolVersionError ? error.message
+        : error instanceof CodecError
         ? "This viewer cannot decode the formats available in your browser."
         : comparingNumbers ? "Screen sharing wasn’t approved. Invite the viewer again for a new code."
         : "Update Lumina on the viewing device, then share a fresh invitation to try again.", true);
@@ -430,7 +431,7 @@ export async function pollHostRestartOffer(host, sessionId, sessionToken, pc, si
       const servers = await fetchIceServers(host.currentSessionRelayBaseUrl || host.relayBaseUrl, sessionToken, owner).catch(() => null);
       if (host.signaling !== signaling) return;
       owner.throwIfAborted();
-      if (servers?.length) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: normalizeIceServers(servers) });
+      if (servers) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: normalizeIceServers(servers) });
       await pc.setRemoteDescription({ type: "offer", sdp: restart.sdp });
       restart.remoteApplied = true;
     }

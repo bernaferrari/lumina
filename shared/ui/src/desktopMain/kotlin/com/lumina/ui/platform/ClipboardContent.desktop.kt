@@ -100,9 +100,7 @@ internal actual fun createClipboardPollReader(): suspend () -> ClipboardContent?
     return { withContext(Dispatchers.IO) { systemClipboardContents()?.let(reader::read) } }
 }
 
-internal class DesktopClipboardPollReader(
-    private val encode: (BufferedImage) -> ClipboardContent.Image? = ::encodeClipboardPng,
-) {
+internal class DesktopClipboardPollReader(private val encode: (BufferedImage) -> ClipboardContent.Image? = ::encodeClipboardPng) {
     // AWT can supply a fresh Transferable or BufferedImage for the same clipboard contents.
     // Keep a private pixel snapshot so reused, mutable image instances are handled as well.
     private var previous: BufferedImage? = null

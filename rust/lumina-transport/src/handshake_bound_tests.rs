@@ -1,4 +1,4 @@
-//! Version 3 (bound, host-signed) handshake over an in-memory channel pair.
+//! Bound, host-signed handshake over an in-memory channel pair.
 
 use super::*;
 use tokio::sync::mpsc;
@@ -236,7 +236,7 @@ async fn a_stripped_or_altered_host_signature_is_refused() {
     let (certificate, host_identity) = identity();
     let pin = HostPin::new(certificate.cert().to_vec()).unwrap();
     let tampers: Vec<Tamper> = vec![
-        // Remove the version 3 fields from the host's final message.
+        // Remove the bound host-signature fields from the host's final message.
         Box::new(|message: &mut ControlMessage| {
             if let Ok(mut proof) = serde_json::from_slice::<AuthProof>(&message.payload)
                 && proof.signature.is_some()
@@ -298,11 +298,11 @@ async fn a_pinned_viewer_never_falls_back_to_the_unbound_handshake() {
         other => panic!("expected a clear update error, got {:?}", other.err()),
     }
 
-    // A relay rewriting the host's hello down to version 2 is refused too.
+    // A relay rewriting the host's hello to strip `bound` is refused too.
     let (viewer, mut host) = pair();
     host.tamper = Some(Box::new(|message: &mut ControlMessage| {
         if let Ok(mut hello) = serde_json::from_slice::<ServerHello>(&message.payload) {
-            hello.version = HANDSHAKE_VERSION;
+            hello.bound = false;
             message.payload = serde_json::to_vec(&hello).unwrap();
         }
     }));
@@ -395,4 +395,117 @@ async fn the_host_finds_the_matching_credential_in_any_slot() {
     );
     assert!(matches!(host_result, Err(LuminaError::Auth(_))));
     assert!(!host.crypto_enabled);
+}
+
+#[tokio::test]
+async fn both_peers_reject_incompatible_hellos_before_requiring_hybrid_fields() {
+    // Earlier hellos had identical client and server shapes. The same fields
+    // with the current version are malformed and must still fail authentication.
+    for version in [2, 3, HANDSHAKE_VERSION] {
+        let hello = serde_json::json!({
+            "version": version,
+            "pubkey": KeyPair::generate().unwrap().public_key_base64(),
+            "random": lumina_crypto::handshake::b64_encode(&[7; 32]),
+        });
+        let (mut viewer, mut host) = pair();
+        send_handshake(&mut viewer, &hello).await.unwrap();
+        let host_result = server_handshake_io(&mut host, CREDENTIAL).await;
+        assert!(viewer.rx.try_recv().is_err(), "host sent a reply");
+
+        send_handshake(&mut host, &hello).await.unwrap();
+        let viewer_result = client_handshake_io(&mut viewer, CREDENTIAL).await;
+        assert!(host.rx.try_recv().is_ok(), "viewer sent its initial hello");
+        assert!(
+            host.rx.try_recv().is_err(),
+            "viewer sent a proof or retried"
+        );
+        assert!(!viewer.crypto_enabled && !host.crypto_enabled);
+        for result in [host_result, viewer_result] {
+            if version == HANDSHAKE_VERSION {
+                assert!(matches!(result, Err(LuminaError::Auth(_))));
+            } else {
+                assert!(matches!(result, Err(LuminaError::NegotiationFailed(_))));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn pinned_handshake_uses_post_quantum_hybrid_and_rejects_tamper() {
+    let (certificate, host_identity) = identity();
+    let pin = HostPin::new(certificate.cert().to_vec()).unwrap();
+
+    // Happy path: pinned handshake runs version 1 post-quantum hybrid (X25519 + ML-KEM-768).
+    let (viewer, host) = pair();
+    let outcome = run(
+        viewer,
+        host,
+        &pin,
+        [9; 32],
+        Some(HostProof {
+            identity: &host_identity,
+            channel_binding: [9; 32],
+        }),
+    )
+    .await;
+    let host_session = outcome.host.expect("host accepts PQ hybrid handshake");
+    let viewer_secret = outcome
+        .viewer
+        .expect("viewer completes PQ hybrid handshake");
+    assert!(host_session.bound);
+    assert!(outcome.viewer_crypto && outcome.host_crypto);
+    assert_eq!(
+        viewer_secret.key(LABEL_CTRL_C2S),
+        host_session.secret.key(LABEL_CTRL_C2S)
+    );
+
+    // Relay rewriting ServerHello version to an unsupported version is rejected.
+    let (viewer, mut host) = pair();
+    host.tamper = Some(Box::new(|message: &mut ControlMessage| {
+        if let Ok(mut hello) = serde_json::from_slice::<ServerHello>(&message.payload) {
+            hello.version = 2;
+            message.payload = serde_json::to_vec(&hello).unwrap();
+        }
+    }));
+    let outcome = run(
+        viewer,
+        host,
+        &pin,
+        [9; 32],
+        Some(HostProof {
+            identity: &host_identity,
+            channel_binding: [9; 32],
+        }),
+    )
+    .await;
+    assert!(matches!(
+        outcome.viewer,
+        Err(LuminaError::NegotiationFailed(_))
+    ));
+    assert!(!outcome.viewer_crypto);
+
+    // Relay tampering with ML-KEM ciphertext breaks key agreement and fails auth.
+    let (viewer, mut host) = pair();
+    host.tamper = Some(Box::new(|message: &mut ControlMessage| {
+        if let Ok(mut hello) = serde_json::from_slice::<ServerHello>(&message.payload) {
+            let mut raw = lumina_crypto::handshake::b64_decode(&hello.kem_ciphertext).unwrap();
+            raw[0] ^= 0xFF;
+            hello.kem_ciphertext = lumina_crypto::handshake::b64_encode(&raw);
+            message.payload = serde_json::to_vec(&hello).unwrap();
+        }
+    }));
+    let outcome = run(
+        viewer,
+        host,
+        &pin,
+        [9; 32],
+        Some(HostProof {
+            identity: &host_identity,
+            channel_binding: [9; 32],
+        }),
+    )
+    .await;
+    assert!(matches!(outcome.host, Err(LuminaError::Auth(_))));
+    assert!(outcome.viewer.is_err());
+    assert!(!outcome.viewer_crypto && !outcome.host_crypto);
 }

@@ -1,7 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,7 +25,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.theme.LuminaExpressiveMotion
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** A plain theme-colored backdrop, for surfaces like the session where the pixel field would distract. */

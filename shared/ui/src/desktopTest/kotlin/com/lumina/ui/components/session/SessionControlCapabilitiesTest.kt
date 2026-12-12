@@ -4,10 +4,10 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_connection_interrupted
+import com.lumina.ui.res.session_video_interrupted
 import com.lumina.ui.res.sui_substate_pairing_required
 import com.lumina.ui.res.sui_substate_ready_to_connect
 import com.lumina.ui.res.sui_substate_stream_stopped
-import com.lumina.ui.res.session_video_interrupted
 import com.lumina.ui.res.sui_substate_video_off
 import com.lumina.ui.res.sui_substate_video_unavailable
 import com.lumina.ui.res.sui_video_off_body_companion

@@ -319,7 +319,7 @@ impl Drop for RelayTrustGuard {
 
 /// The relay registration and host services one poll loop serves viewers with.
 pub struct RelayPoll {
-    /// Signs version 3 handshakes so relay viewers can check the pinned host.
+    /// Signs bound handshakes so relay viewers can check the pinned host.
     pub host_identity: Arc<lumina_transport::HostIdentity>,
     pub relay_url: String,
     pub device_id: String,

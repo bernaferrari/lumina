@@ -18,11 +18,11 @@ import com.lumina.ui.res.msg_finishing
 import com.lumina.ui.res.received_files_load_failed
 import com.lumina.ui.res.received_files_loading
 import com.lumina.ui.res.session_save_file
-import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.ui_no_received_files_260dc5
 import com.lumina.ui.res.ui_received_files_0d5314
 import com.lumina.ui.res.ui_remove_from_history_5c3f6c
 import com.lumina.ui.res.ui_some_downloads_didn_t_finish_8084f8
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test

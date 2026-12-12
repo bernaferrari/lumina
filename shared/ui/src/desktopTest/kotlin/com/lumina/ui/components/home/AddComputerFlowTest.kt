@@ -28,7 +28,9 @@ import com.lumina.ui.res.add_setup_terminal_hide
 import com.lumina.ui.res.add_setup_title
 import com.lumina.ui.res.back
 import com.lumina.ui.res.cancel
+import com.lumina.ui.res.common_connecting
 import com.lumina.ui.res.connect
+import com.lumina.ui.res.gliff_checking
 import com.lumina.ui.res.home_opens_in_nconnection_server
 import com.lumina.ui.res.msg_enter_the_6_digit_support_code
 import com.lumina.ui.res.msg_invalid_pairing_link
@@ -38,13 +40,11 @@ import com.lumina.ui.res.nearby_results_title
 import com.lumina.ui.res.nearby_search_again
 import com.lumina.ui.res.nearby_searching_title
 import com.lumina.ui.res.nearby_use_address
-import com.lumina.ui.res.common_connecting
+import com.lumina.ui.res.platform_lumina_id
 import com.lumina.ui.res.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3
 import com.lumina.ui.res.ux_add_computer
 import com.lumina.ui.res.ux_add_open
-import com.lumina.ui.res.gliff_checking
 import com.lumina.ui.res.ux_adding
-import com.lumina.ui.res.platform_lumina_id
 import com.lumina.ui.res.ux_copy_command
 import com.lumina.ui.res.ux_nearby
 import com.lumina.ui.res.ux_review_computer

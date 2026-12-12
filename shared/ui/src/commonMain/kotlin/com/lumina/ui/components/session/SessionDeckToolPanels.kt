@@ -1,5 +1,4 @@
 package com.lumina.ui.components.session
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,7 @@ import com.lumina.engine.protocol.DesktopCompanionAsset
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** The modal tool pages over the remote: Menu/Pinned tabs, the Windows overview and Arrange. */

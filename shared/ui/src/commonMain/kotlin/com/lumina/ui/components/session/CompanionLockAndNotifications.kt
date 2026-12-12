@@ -1,8 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -30,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -61,7 +59,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.DesktopCompanionNotification
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.FormFieldHint
@@ -69,6 +66,8 @@ import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 

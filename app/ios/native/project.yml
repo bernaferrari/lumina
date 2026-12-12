@@ -91,6 +91,7 @@ targets:
     sources:
       - path: Sources/Shell
       - path: Tests
+      - path: ../../../shared/engine/lumina-ffi-ios/Sources/LuminaHostCaptureOwner.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lumina.ios.shelltests

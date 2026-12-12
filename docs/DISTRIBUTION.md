@@ -28,7 +28,10 @@ A pushed `vX.Y.Z` tag drives
 refuses the tag unless the tagged commit is already on `main`, the version equals
 the committed release metadata (`scripts/release-metadata.sh`) and
 `CHANGELOG.md` has a dated `## [X.Y.Z] - YYYY-MM-DD` entry
-(`scripts/check-release-version.py`). The host is then built in a digest-pinned
+(`scripts/check-release-version.py`). Both preparation and publication require
+the latest push run of `ci.yml` on `main` for the exact checked-out commit to
+have completed successfully. If it is pending or failed, rerun the release
+after CI passes. The host is then built in a digest-pinned
 Arch container against a dated Arch Linux Archive snapshot, a CycloneDX SBOM is
 generated for the shipped feature set, and the `publish` job (behind the
 `release` environment) signs the update metadata, records build-provenance and
@@ -196,6 +199,34 @@ connectivity:
 ```
 
 Clients call `GET /v1/bootstrap` on discover to pull STUN/TURN automatically.
+
+### Choosing ICE servers
+
+A standalone relay with neither `STUN_URLS` nor the older `STUN_URL` set
+advertises Google's public `stun:stun.l.google.com:19302`. Development Compose
+also includes loopback STUN. The production Compose override uses your own
+domain. To control discovery, set the following values in the relay's effective
+environment and restart it before connecting new sessions.
+
+| Desired behavior | `STUN_URLS` | `TURN_URLS` |
+| --- | --- | --- |
+| Private discovery and relay | `stun:ice.example.org:3478` | `turn:ice.example.org:3478` |
+| TURN only | Empty string | Your TURN URLs |
+| Host candidates only | Empty string | Empty string |
+
+Each plural variable accepts a comma-separated list. An explicitly empty
+variable overrides the corresponding singular variable and disables that
+service. For example, run `STUN_URLS='' TURN_URLS='' docker compose -f deploy/compose.yml up -d`
+for host-only development. Compose overrides may set their own values, so
+check the effective relay environment when using additional files.
+
+Host-only peers need a direct network path and may fail across NAT. Configure
+TURN credentials when using TURN. New clients add no public STUN servers of
+their own. An explicit empty `iceServers` array replaces previously saved ICE
+servers. A legacy response omitting the field can still use native local settings.
+Reconnect existing sessions after changing the list. A native host that learns
+of a switch to host-only ICE during a restart closes the previous connection
+because its WebRTC library cannot clear an existing server list in place.
 
 `RELAY_STATE_KEY` protects durable device, session, transfer, and TOTP secrets
 with ChaCha20-Poly1305. It must decode to 32 bytes and should be stored in your

@@ -28,7 +28,7 @@ class AndroidRemoteInputInjector : AccessibilityService() {
                 }
             }
             is RemoteInputCommand.Scroll -> pointer?.let { (x, y) -> scroll(x, y, command.dy, geometry.displayHeight) }
-            is RemoteInputCommand.Key -> if (command.pressed) performMappedKey(command.code)
+            is RemoteInputCommand.Key -> performMappedKey(command)
             is RemoteInputCommand.Touch -> {
                 val (x, y) = geometry.touch(command.x, command.y)
                 when (command.action) {
@@ -111,13 +111,13 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         )
     }
 
-    private fun performMappedKey(code: Int) {
+    private fun performMappedKey(key: RemoteInputCommand.Key) {
         val action =
-            when (code) {
-                4, 27 -> GLOBAL_ACTION_BACK
-                3, 36 -> GLOBAL_ACTION_HOME
-                187, 91, 93 -> GLOBAL_ACTION_RECENTS
-                else -> return
+            when (key.androidNavigation()) {
+                AndroidNavigation.BACK -> GLOBAL_ACTION_BACK
+                AndroidNavigation.HOME -> GLOBAL_ACTION_HOME
+                AndroidNavigation.RECENTS -> GLOBAL_ACTION_RECENTS
+                null -> return
             }
         performGlobalAction(action)
     }

@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,6 +23,8 @@ import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch

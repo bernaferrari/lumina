@@ -1,4 +1,4 @@
-//! Host identity for the bound (version 3) handshake.
+//! Host identity for the bound handshake.
 //!
 //! [`HostIdentity`] is the host's certificate and its private key: the host
 //! signs the bound transcript with it. [`HostPin`] is what a viewer stored at

@@ -59,33 +59,16 @@ pub fn ice_servers() -> Vec<Value> {
 pub fn ice_servers_for_user(user_id: &str) -> Vec<Value> {
     let mut servers = Vec::new();
 
-    let stun_urls = std::env::var("STUN_URLS")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            std::env::var("STUN_URL")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
-        .unwrap_or_else(|| "stun:stun.l.google.com:19302".into());
-    for url in split_ice_urls(&stun_urls) {
+    for url in configured_stun_urls() {
         servers.push(json!({ "urls": [url] }));
     }
 
-    let turn_urls = std::env::var("TURN_URLS")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            std::env::var("TURN_URL")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
-        .unwrap_or_default();
-    if turn_urls.trim().is_empty() {
+    let turn_urls = configured_turn_urls();
+    if turn_urls.is_empty() {
         return servers;
     }
 
-    let mut entry = json!({ "urls": split_ice_urls(&turn_urls) });
+    let mut entry = json!({ "urls": turn_urls });
     if let Some((username, credential, _expiry)) = issue_turn_rest_credentials(user_id) {
         entry["username"] = json!(username);
         entry["credential"] = json!(credential);
@@ -101,6 +84,22 @@ pub fn ice_servers_for_user(user_id: &str) -> Vec<Value> {
     }
     servers.push(entry);
     servers
+}
+
+// An explicitly empty list disables the service, even if the legacy
+// singular variable is still present. Bootstrap and session routes must agree.
+pub(crate) fn configured_stun_urls() -> Vec<String> {
+    let urls = std::env::var("STUN_URLS")
+        .or_else(|_| std::env::var("STUN_URL"))
+        .unwrap_or_else(|_| "stun:stun.l.google.com:19302".into());
+    split_ice_urls(&urls)
+}
+
+pub(crate) fn configured_turn_urls() -> Vec<String> {
+    let urls = std::env::var("TURN_URLS")
+        .or_else(|_| std::env::var("TURN_URL"))
+        .unwrap_or_default();
+    split_ice_urls(&urls)
 }
 
 pub fn split_ice_urls(raw: &str) -> Vec<String> {

@@ -13,10 +13,10 @@ import com.lumina.ui.res.msg_text_may_have_partially_applied
 import com.lumina.ui.res.msg_that_message_is_no_longer_in
 import com.lumina.ui.res.msg_the_connection_changed_while_this_text
 import com.lumina.ui.res.msg_the_connection_changed_while_this_text_2
-import com.lumina.ui.res.session_session_is_not_connected
 import com.lumina.ui.res.msg_the_text_could_not_be_delivered
 import com.lumina.ui.res.msg_the_text_could_not_be_encoded
 import com.lumina.ui.res.msg_typing_is_not_allowed_in_this
+import com.lumina.ui.res.session_session_is_not_connected
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim

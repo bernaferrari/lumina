@@ -47,7 +47,12 @@ class RelayOnboardingIntegrationTest {
     private val vncDiscovery = VncDiscovery { error("VNC scan unavailable in tests") }
 
     @Test
-    fun supportRoutingUsesIndependentLocalPairingWithoutASecondMint() = runBlocking {
+    fun supportRoutingUsesIndependentLocalPairingWithoutASecondMint() = checkSupportRouting("""[{"urls":["stun:example.test:3478"]}]""")
+
+    @Test
+    fun explicitHostOnlyIceSurvivesResolutionWithStaleSavedServers() = checkSupportRouting("[]")
+
+    private fun checkSupportRouting(advertisedIce: String) = runBlocking {
         val requests = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/devices/support-connect") { exchange ->
@@ -58,7 +63,7 @@ class RelayOnboardingIntegrationTest {
                 """{"deviceId":"123456789","sessionId":"support-session","token":"test-session-token",
                 "relayEndpoint":"ws://127.0.0.1:${exchange.localAddress.port}/signal","hostCertB64":"test-certificate",
                 "sessionSecret":"test-support-secret","agreedTransport":"WEBRTC",
-                "iceServers":[{"urls":["stun:example.test:3478"]}]}"""
+                "iceServers":$advertisedIce}"""
             } else {
                 """{"error":"invalid code"}"""
             }
@@ -78,7 +83,7 @@ class RelayOnboardingIntegrationTest {
             val config = TestConfig(
                 LuminaConfig().let {
                     it.copy(
-                        connectivity = it.connectivity.copy(relayUrl = url),
+                        connectivity = it.connectivity.copy(relayUrl = url, stunUrls = listOf("stun:old.example")),
                         security = it.security.copy(pairingCertificates = mapOf("123456789" to "locally-pinned-certificate")),
                     )
                 },

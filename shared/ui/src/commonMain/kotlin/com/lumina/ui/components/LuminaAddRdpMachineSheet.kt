@@ -21,13 +21,14 @@ import com.lumina.ui.res.field_name
 import com.lumina.ui.res.field_password_optional
 import com.lumina.ui.res.field_port
 import com.lumina.ui.res.field_username
+import com.lumina.ui.res.protocol_key_path
 import com.lumina.ui.res.protocol_mac_example
 import com.lumina.ui.res.protocol_rdp_host_example
 import com.lumina.ui.res.protocol_tls_fingerprint
+import com.lumina.ui.res.protocol_wake_mac
 import com.lumina.ui.res.rdp_add_title
 import com.lumina.ui.res.rdp_edit_title
 import com.lumina.ui.res.rdp_editor_description
-import com.lumina.ui.res.protocol_key_path
 import com.lumina.ui.res.rdp_save
 import com.lumina.ui.res.rdp_sftp_description
 import com.lumina.ui.res.rdp_sftp_title
@@ -38,7 +39,6 @@ import com.lumina.ui.res.rdp_ssh_port
 import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_tls_fingerprint_hint
 import com.lumina.ui.res.rdp_update
-import com.lumina.ui.res.protocol_wake_mac
 import org.jetbrains.compose.resources.stringResource
 
 @Composable

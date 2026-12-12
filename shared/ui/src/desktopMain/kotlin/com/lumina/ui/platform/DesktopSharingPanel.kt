@@ -1,7 +1,5 @@
 package com.lumina.ui.platform
 
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,26 +41,27 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.home.formatFingerprint
 import com.lumina.ui.components.settings.LuminaSwitch
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.status_connected
+import com.lumina.ui.res.auth_password
+import com.lumina.ui.res.host_stop_sharing
+import com.lumina.ui.res.onb_start_sharing
+import com.lumina.ui.res.pio_share_this_computer
 import com.lumina.ui.res.platform_copy
 import com.lumina.ui.res.platform_devices_connecting_for_the_first_time
 import com.lumina.ui.res.platform_lumina_id
 import com.lumina.ui.res.platform_off
 import com.lumina.ui.res.platform_on
 import com.lumina.ui.res.platform_pair_a_device
-import com.lumina.ui.res.auth_password
 import com.lumina.ui.res.platform_set_up
-import com.lumina.ui.res.pio_share_this_computer
 import com.lumina.ui.res.platform_sharing_is_off
 import com.lumina.ui.res.platform_sharing_is_on
 import com.lumina.ui.res.platform_show_security_code
-import com.lumina.ui.res.onb_start_sharing
 import com.lumina.ui.res.platform_starting
-import com.lumina.ui.res.host_stop_sharing
 import com.lumina.ui.res.platform_stopping
-import com.lumina.ui.res.ux_path_tailscale
 import com.lumina.ui.res.platform_type_this_id_in_add_computer
 import com.lumina.ui.res.platform_visible_nearby
+import com.lumina.ui.res.status_connected
+import com.lumina.ui.res.ux_path_tailscale
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -183,7 +183,12 @@ internal fun DesktopSharingPanel(
         }
         error?.let {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 2.dp).size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.error)
+                Icon(
+                    OmarchyHomeIcons.Warning,
+                    null,
+                    Modifier.padding(top = 2.dp).size(LuminaIconSize.Small),
+                    tint = MaterialTheme.colorScheme.error,
+                )
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,

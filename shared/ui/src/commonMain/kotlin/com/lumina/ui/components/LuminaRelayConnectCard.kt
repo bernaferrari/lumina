@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +19,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
 import org.jetbrains.compose.resources.stringResource
 
 @Composable

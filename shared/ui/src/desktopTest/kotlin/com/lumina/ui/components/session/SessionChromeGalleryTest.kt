@@ -26,11 +26,13 @@ import com.lumina.ui.components.SessionToolbarPlacement
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.common_disconnect
 import com.lumina.ui.res.common_more
+import com.lumina.ui.res.sui_tool_group_input
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Renders the connected session chrome over a stand-in desktop, for design review. */
@@ -72,8 +74,12 @@ class SessionChromeGalleryTest {
                             )
                         }
                         SessionHeaderBar(
-                            title = "Studio", connectionStatus = ConnectionStatus.CONNECTED,
-                            onBack = {}, onToggleToolbar = {}, toolbarVisible = true, companionAvailable = true,
+                            title = "Studio",
+                            connectionStatus = ConnectionStatus.CONNECTED,
+                            onBack = {},
+                            onToggleToolbar = {},
+                            toolbarVisible = true,
+                            companionAvailable = true,
                             tools = if (desktop) ({ tools(SessionToolbarPlacement.Header, Modifier) }) else null,
                             modifier = Modifier.align(Alignment.TopCenter),
                         )
@@ -84,31 +90,37 @@ class SessionChromeGalleryTest {
             try {
                 fun draw() {
                     Snapshot.sendApplyNotifications()
-                    scene.render(System.nanoTime())
+                    scene.render(System.nanoTime()).close()
                 }
                 fun save(name: String) {
                     System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
                         File(path).mkdirs()
-                        File(path, "$name-$width.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
+                        scene.render(System.nanoTime()).use { image ->
+                            image.encodeToData()!!.use { data -> File(path, "$name-$width.png").writeBytes(data.bytes) }
+                        }
                     }
                 }
                 draw()
                 save("session-connected")
-                val more = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.first { node ->
+                // The header renders the label as text. The compact dock exposes an icon's accessible name.
+                val label = l10n(Res.string.common_more)
+                val more = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.singleOrNull { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(node).any {
-                            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == l10n(Res.string.common_more) } ==
-                                true
+                            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == label } ||
+                                label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
                         }
                 }
-                more.config[SemanticsActions.OnClick].action!!.invoke()
+                assertNotNull(more, "Expected one accessible More action at width $width")
+                assertTrue(more.config[SemanticsActions.OnClick].action!!.invoke(), "More accepts clicks at width $width")
                 repeat(20) { draw() }
                 Thread.sleep(400)
                 draw()
                 save("session-tools")
                 val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                     .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
-                assertTrue(l10n(Res.string.common_disconnect) in texts && "INPUT" in texts, "More opens the grouped Session panel")
+                assertTrue(l10n(Res.string.sui_tool_group_input) in texts, "More shows the Input group at width $width")
+                assertTrue(l10n(Res.string.common_disconnect) in texts, "More shows Disconnect at width $width")
             } finally {
                 scene.close()
             }

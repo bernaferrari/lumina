@@ -2,7 +2,6 @@
 
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,15 +34,16 @@ import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
 import com.lumina.ui.components.LuminaChip
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_balanced
+import com.lumina.ui.res.msg_data_saver
+import com.lumina.ui.res.msg_quality
 import com.lumina.ui.res.sui_quality_level_critical
 import com.lumina.ui.res.sui_quality_level_excellent
 import com.lumina.ui.res.sui_quality_level_fair
 import com.lumina.ui.res.sui_quality_level_good
 import com.lumina.ui.res.sui_quality_level_poor
 import com.lumina.ui.res.sui_quality_preset_auto
-import com.lumina.ui.res.msg_balanced
-import com.lumina.ui.res.msg_data_saver
-import com.lumina.ui.res.msg_quality
+import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import org.jetbrains.compose.resources.stringResource
 

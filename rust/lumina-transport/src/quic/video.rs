@@ -76,6 +76,17 @@ impl VideoStream {
                 features: connection.features.clone(),
                 committed: false,
             };
+            // Reed-Solomon builds process-wide lookup tables on first use. Do
+            // that CPU work off the QUIC reactor before the first frame's send
+            // or repair deadline starts, and only for negotiated datagram media.
+            tokio::task::spawn_blocking(move || {
+                drop(reed_solomon_simd::engine::DefaultEngine::new());
+                if !sender {
+                    reed_solomon_simd::engine::tables::get_log_walsh();
+                }
+            })
+            .await
+            .map_err(|error| LuminaError::Transport(format!("video FEC setup failed: {error}")))?;
             let delivery = if sender {
                 send.write_all(crate::datagram_video::PREFACE)
                     .await

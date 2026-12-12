@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -42,6 +40,8 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
 import com.lumina.ui.text.uiText
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** A geometry preview and discrete gestures; no screenshot or continuous input stream is implied. */
@@ -599,7 +599,12 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(LuminaIconSize.Medium), tint = scheme.primary)
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Drag,
+                                null,
+                                Modifier.size(LuminaIconSize.Medium),
+                                tint = scheme.primary,
+                            )
                             Text(
                                 if (arrangement.draggingAddress !=
                                     null

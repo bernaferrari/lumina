@@ -2,7 +2,6 @@
 
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +36,7 @@ import com.lumina.ui.res.*
 import com.lumina.ui.screens.sessionStatusLabel
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.viewmodel.PendingPermissionRequest
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.supportsRemoteFiles
@@ -85,7 +85,11 @@ internal fun SessionPermissionControls(
                 onUpdatePermission { it.copy(canInput = !it.canInput) }
             }
             if (supportsRemoteFiles) {
-                PermissionSwitchRow(stringResource(Res.string.session_allow_file_transfer), permissions.canFileTransfer, enabled = !watchOnly) {
+                PermissionSwitchRow(
+                    stringResource(Res.string.session_allow_file_transfer),
+                    permissions.canFileTransfer,
+                    enabled = !watchOnly,
+                ) {
                     onUpdatePermission { it.copy(canFileTransfer = !it.canFileTransfer) }
                 }
             }
@@ -314,7 +318,6 @@ internal fun SessionTopOverlay(
             }
         }
     }
-
 }
 
 /** Friendly label for a permission action key (mirrors Rust action strings). */

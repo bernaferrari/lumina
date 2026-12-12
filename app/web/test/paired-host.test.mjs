@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { encodeHandshakeFrame, bytesToBase64 } from "../src/native-handshake.js";
 import { WebHost } from "../src/host.js";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
 import { parseVideoPacket, encodeControlMessage, MAX_VIDEO_PAYLOAD_BYTES } from "../src/protocol.js";
@@ -81,6 +82,20 @@ async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false, 
   });
   return { host, viewer, ready, packets, controls, statuses, get videoKey() { return videoKey; }, get negotiatedCodec() { return negotiatedCodec; }, get encoderStarts() { return encoderStarts; } };
 }
+
+test("browser host reports an incompatible viewer before attempting authentication", async t => {
+  const endpoints = await linkedEndpoints(t);
+  const { viewer, ready, statuses } = endpoints;
+  viewer.controlChannel.send(encodeHandshakeFrame({
+    version: 2,
+    pubkey: bytesToBase64(new Uint8Array(32).fill(1)),
+    random: bytesToBase64(new Uint8Array(32).fill(2)),
+  }));
+  assert.equal(await ready, "waiting");
+  assert.match(statuses.at(-1)[0], /Update Lumina on both devices/);
+  assert.equal(statuses.at(-1)[1], true);
+  assert.equal(endpoints.encoderStarts, 0);
+});
 
 test("browser endpoint readiness reports the actual encoder codec", async t => {
   const endpoints = await linkedEndpoints(t, undefined, false, 300, {
@@ -262,17 +277,17 @@ function assertRetainedPeerClosed(peer) {
 
 test("idle invitation timer closes an authenticated retained peer and permits a fresh generation", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
-  const endpoints = await linkedEndpoints(t, undefined, false, 1);
+  const endpoints = await linkedEndpoints(t, undefined, false, 10);
   await endpoints.viewer.runNativeHandshakeIfPossible();
   assert.equal(await endpoints.ready, "streaming");
   const retired = { pc: endpoints.host.pc, video: endpoints.host.videoChannel, control: endpoints.host.controlChannel };
   const capture = endpoints.host.displayStream;
-  t.mock.timers.tick(1000); await settleOwnerCallbacks();
+  t.mock.timers.tick(10_000); await settleOwnerCallbacks();
   assertRetainedPeerClosed(retired);
   assert.equal(endpoints.host.endpointCredential, null);
   assert.equal(endpoints.host.displayStream, capture);
   assert.equal(endpoints.host.capturing, true, "owner authorization retirement does not revoke separately owned screen capture");
-  const freshCredential = endpoints.host.createInvitation(1).credential;
+  const freshCredential = endpoints.host.createInvitation(10).credential;
   const fresh = await nextAuthenticatedPeer(t, endpoints.host, freshCredential, "timer-fresh");
   await freshEncryptedPicture(endpoints.host, fresh, 7);
 });

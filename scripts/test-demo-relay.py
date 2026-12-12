@@ -83,7 +83,12 @@ elif name.startswith('lumina-host-agent'):
    state={'pid':os.getpid(),'port':int(value('--bind').rsplit(':',1)[1]),'serviceRunning':True,'controlReady':True,
     'videoState':os.environ.get('DEMO_SPEC_VIDEO_STATE','initializing')}
    if os.environ.get('DEMO_SPEC_STALE_HOST_STATE'): state['pid']=os.getpid()+100000
-   pathlib.Path(value('--sharing-state')).write_text(json.dumps(state))
+   # Mirror the real host's atomic publication so the readiness probe
+   # cannot observe a just-created, still empty JSON file.
+   destination=pathlib.Path(value('--sharing-state'))
+   pending=destination.with_suffix('.tmp')
+   pending.write_text(json.dumps(state))
+   pending.replace(destination)
   # Keep the listener alive until the test observes the actual script's ready
   # output. Short fake lifetimes race Python startup under concurrent builds.
   deadline=time.monotonic()+30

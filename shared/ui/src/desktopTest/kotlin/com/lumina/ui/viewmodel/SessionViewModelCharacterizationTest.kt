@@ -1168,11 +1168,17 @@ class SessionViewModelCharacterizationTest {
 
     @Test
     fun visibleFinderReloadsThroughReplacementOwnerAfterReconnect() = runTest {
-        val replacement = ScriptedProtocolEngine()
-        val harness = newHarness(realTime = true, replacementEngine = replacement)
+        val replacement = ScriptedProtocolEngine(TransportType.QUIC)
+        val harness = newHarness(
+            native = true,
+            config = nativeConfig,
+            endpointResolver = StaticNativeEndpointResolver,
+            realTime = true,
+            replacementEngine = replacement,
+        )
         val oldReply = CompletableDeferred<Result<RemoteDirectoryListing>>()
         try {
-            harness.vm.connect(vncHost, vncProfile)
+            harness.vm.connect(nativeHost, nativeProfile)
             harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             harness.engine.directoryReply = oldReply
             val pending = harness.vm.openRemoteFinder()

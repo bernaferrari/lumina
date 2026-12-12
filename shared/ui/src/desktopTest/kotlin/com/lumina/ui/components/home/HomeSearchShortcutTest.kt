@@ -31,10 +31,13 @@ class HomeSearchShortcutTest {
         val scene = ImageComposeScene(840, 800, Density(1f)) {
             LuminaTheme {
                 Column(
-                    Modifier.homeSearchShortcut(onSearch = {
-                        openings++
-                        searchVisible = true
-                    }),
+                    Modifier.homeSearchShortcut(
+                        searchVisible = searchVisible,
+                        onSearch = {
+                            openings++
+                            searchVisible = true
+                        },
+                    ),
                 ) {
                     LuminaHomeBar(onShare = null, onOpenSettings = {}, compact = false)
                     OmarchyHome(
@@ -50,11 +53,21 @@ class HomeSearchShortcutTest {
                 if (searchVisible) ComputerSearchDialog(emptyList(), { searchVisible = false }, {})
             }
         }
-        fun draw() {
-            Snapshot.sendApplyNotifications()
-            scene.render(System.nanoTime())
-        }
         fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        var frame = System.nanoTime()
+        fun draw() {
+            // Advance the scene clock through dialog transitions and deferred
+            // focus requests before dispatching the next keyboard shortcut.
+            repeat(12) {
+                Snapshot.sendApplyNotifications()
+                frame += 16_666_667L
+                scene.render(frame).close()
+            }
+            if (searchVisible) {
+                val field = nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
+                assertTrue(field.config[SemanticsProperties.Focused], "Search must receive keyboard focus when opened")
+            }
+        }
         fun key(key: Key, ctrl: Boolean = false, meta: Boolean = false) {
             scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl, isMetaPressed = meta))
             scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isCtrlPressed = ctrl, isMetaPressed = meta))

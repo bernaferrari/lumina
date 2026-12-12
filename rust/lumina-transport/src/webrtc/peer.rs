@@ -15,7 +15,7 @@ use webrtc::peer_connection::{
     Registry, SettingEngineBuilder, StatsSelector, register_default_interceptors,
 };
 
-use super::config::{IceServer, WebRtcConfig, default_ice_servers, signal_token, transport_err};
+use super::config::{IceServer, WebRtcConfig, signal_token, transport_err};
 use super::signaling::{RelayRoom, SignalEnvelope, post_signal};
 use super::{CONTROL_LABEL, DATA_CHANNEL_SEND_BUFFER_BYTES, SharedChannel, VIDEO_LABEL};
 
@@ -207,13 +207,9 @@ pub(super) async fn build_peer_connection(
     let registry = Registry::new();
     let registry =
         register_default_interceptors(registry, &mut media_engine).map_err(transport_err)?;
-    let servers = if ice_servers.is_empty() {
-        default_ice_servers()
-    } else {
-        ice_servers.to_vec()
-    };
-    let rtc_ice_servers: Vec<RTCIceServer> = servers
-        .into_iter()
+    let rtc_ice_servers: Vec<RTCIceServer> = ice_servers
+        .iter()
+        .cloned()
         .map(|server| RTCIceServer {
             urls: server.urls,
             username: server.username.unwrap_or_default(),

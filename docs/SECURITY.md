@@ -37,26 +37,35 @@ metadata, and it can deny or delay service. Endpoint authentication and
 authenticated records protect paired session contents and mutations from an
 operator that controls routing but does not hold the private pairing credential.
 
+WebRTC peers contact the ICE servers advertised by the relay. A STUN service
+can observe the requesting public address and timing. With no STUN environment
+settings, the standalone relay advertises Google's public STUN service.
+Development Compose also advertises it. To use private infrastructure or
+host-only ICE, see [Choosing ICE servers](DISTRIBUTION.md#choosing-ice-servers).
+Direct QUIC sessions do not use WebRTC address discovery.
+
 ## Authenticated session protocol
 
-A mutual X25519 handshake runs on the control channel before normal traffic.
-HKDF-SHA256 extracts with the ephemeral shared secret as salt and the private
-credential as input; each key is then expanded with its own label and the
-transcript. Both peers prove possession of the credential with HMAC proofs over
-that derivation. Separate labels derive the client-to-server and
-server-to-client control keys and the server-to-client video key; audio travels
-on the control keys. A peer public key that yields a non-contributory (all-zero)
-shared secret, such as a small-order Curve25519 point, is rejected before key
-derivation.
+A mutual post-quantum hybrid (`X25519 + ML-KEM-768`, FIPS 203, protocol version 1)
+handshake runs on the control channel before normal traffic across both native
+and browser peers. HKDF-SHA256 extracts with the domain-separated combination of
+both ephemeral shared secrets (`"lumina-v1/hybrid-x25519-mlkem768\0" || x25519_ss || mlkem768_ss`)
+as salt and the private credential as input; each key is then expanded with its
+own label and `SHA-256(transcript)`. Both peers prove possession of the
+credential with HMAC proofs over that derivation. Separate labels derive the
+client-to-server and server-to-client control keys and the server-to-client video
+key; audio travels on the control keys. A peer X25519 public key that yields a
+non-contributory (all-zero) shared secret is rejected before key derivation, and
+ML-KEM-768 encapsulation validates the peer encapsulation key per FIPS 203 §7.2.
 
-Protocol version 3, which every native viewer that holds a pin uses, also binds
-the transcript to the outer channel (the TLS exporter on QUIC, both DTLS
-fingerprints on WebRTC) and to the pinned host certificate, and the host signs
-the transcript with that certificate's key. A spliced channel breaks every proof,
-and only the holder of the pinned key can complete the handshake as the host.
-Such a viewer never falls back to version 2. Hosts still answer version 2, which
-browser peers and browser-screen pairings use. A viewer cannot connect to a host
-that predates version 3, so update hosts first.
+When a native viewer holds a host pin, it sets `bound: true`, which binds the
+transcript to the outer channel (the TLS exporter on QUIC, both DTLS fingerprints
+on WebRTC) and to the pinned host certificate, and requires the host to sign the
+transcript with that certificate's key. A spliced channel breaks every proof, and
+only the holder of the pinned key can complete the handshake as the host. Such a
+viewer never falls back to unbound. Browser peers and browser-screen pairings use
+the unbound mode (`bound: false`), still with full `X25519 + ML-KEM-768` hybrid
+forward secrecy.
 
 Before authentication only handshake and ask-to-connect messages exist on the
 control channel, at most 16 KiB each; after it, those kinds are refused. Both
@@ -74,9 +83,10 @@ stripped encryption flags and modified headers before decoder admission. Native
 paired QUIC/WebRTC and browser viewers enforce strictly ordered receive
 admission. The primitives follow [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439).
 
-Version 1 peers receive an update-required error. Authenticated paired sessions
-never fall back to empty credentials, relay credentials or password-derived
-WebRTC video keys. Control writes on QUIC and WebRTC have a 3-second deadline.
+Peers speaking any protocol version other than `1` are rejected with a
+negotiation error. Authenticated paired sessions never fall back to empty
+credentials, relay credentials or password-derived WebRTC video keys. Control
+writes on QUIC and WebRTC have a 3-second deadline.
 
 After authentication, QUIC and WebRTC exchange the same bounded, encrypted
 session intent. The running host reports its selected encoder codec and accepted

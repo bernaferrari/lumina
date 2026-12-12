@@ -98,8 +98,8 @@ That adds:
   - with `--ask-to-connect`, a device that asks: the name it gave (marked unverified),
     its address, a six-digit code to match on the device, and Decline, View only
     Full control (keyboard, mouse and clipboard), or Full control + files. The cursor starts on Decline.
-  - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
-    copies the address, `l` copies the pairing link, `n` toggles nearby, `r`
+  - Keys: arrow keys or `h`/`j`/`k`/`l` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
+    copies the address, `y` copies the pairing link, `n` toggles nearby, `r`
     refreshes, Esc closes.
 - **Menu entries** in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between
   `lumina:begin` / `lumina:end` markers:
@@ -173,3 +173,18 @@ lumina-omarchy pair                  # pairing QR and link right in the terminal
 
 Check the manifest against Omarchy's own validator before publishing:
 `omarchy plugin validate omarchy/plugin`.
+
+### Check a shell update
+
+From the Lumina checkout, point the offscreen tests at local Omarchy source
+directories. They exercise the upstream keyboard dispatcher, menu extension
+and shell entry points, then render and decode Lumina invitations. Repeat
+with `QT_SCALE_FACTOR=1.25` or `2` to check display scaling.
+
+```bash
+uv run --no-project --with PySide6-Essentials --with pillow --with qrcode --with zxing-cpp \
+  python scripts/test-omarchy-qt.py /path/to/omarchy-4.5.0 /path/to/omarchy-4.6.0 /path/to/omarchy-4.6.1
+```
+
+On a live desktop, also verify the widget opens in both tiling and desktop
+modes, scan the code with a phone, and check sharing stops from the bar.

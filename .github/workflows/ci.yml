@@ -104,6 +104,8 @@ jobs:
         with:
           workspaces: rust/fuzz
           key: fuzz
+      - name: Verify standalone fuzz dependencies
+        run: cargo metadata --locked --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
       # Debug assertions (-a) turn integer overflow into a finding and keep the
       # relay's scrypt at test cost. Each target starts from its seed corpus.
       - name: Build fuzz targets
@@ -176,7 +178,13 @@ jobs:
         run: cargo deny --manifest-path rust/Cargo.toml check
 
       - name: Test workspace
-        run: cargo test --workspace --manifest-path rust/Cargo.toml
+        run: LUMINA_TEST_SCRYPT_LOG_N=8 cargo test --locked --workspace --manifest-path rust/Cargo.toml
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: Verify browser and Rust handshakes in both directions
+        run: make handshake-interop
 
       - name: Deterministic malformed-input and authorization suites
         run: ./scripts/test-security-inputs.sh
@@ -346,7 +354,7 @@ jobs:
         run: cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
 
       - name: Test workspace
-        run: cargo test --workspace --manifest-path rust/Cargo.toml
+        run: LUMINA_TEST_SCRYPT_LOG_N=8 cargo test --locked --workspace --manifest-path rust/Cargo.toml
 
       - name: Exercise Swift host encoder and received-file errors against the debug FFI
         run: |
@@ -411,13 +419,6 @@ jobs:
             :shared:eventlog:desktopTest \
             :shared:ui:desktopTest \
             :shared:plugins:desktopTest \
-            :shared:domain:testAndroidHostTest \
-            :shared:connectivity:testAndroidHostTest \
-            :shared:engine:testAndroidHostTest \
-            :shared:network:testAndroidHostTest \
-            :shared:eventlog:testAndroidHostTest \
-            :shared:ui:testAndroidHostTest \
-            :shared:plugins:testAndroidHostTest \
             --no-daemon
 
   android:
@@ -469,6 +470,7 @@ jobs:
             :shared:connectivity:testAndroidHostTest \
             :shared:engine:testAndroidHostTest \
             :shared:network:testAndroidHostTest \
+            :shared:eventlog:testAndroidHostTest \
             :shared:ui:testAndroidHostTest \
             :shared:plugins:testAndroidHostTest \
             --max-workers=2 --no-daemon

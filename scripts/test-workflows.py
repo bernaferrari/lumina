@@ -28,7 +28,7 @@ CHECKS = {
     "test-package-native-cpu-host.py": (), "test-platform-resources.py": (),
     "test-setup-native-cpu.py": (), "test-setup-omarchy.py": (), "test-setup-sunshine-cpu.py": (),
     "test-support-bundle.py": (), "test-previous-appcast.py": (), "test-release-installer.py": (),
-    "test-check-release-version.py": (), "test-omarchy-install.py": (), "test-omarchy-remove.py": (),
+    "test-release-ci.py": (), "test-check-release-version.py": (), "test-omarchy-install.py": (), "test-omarchy-remove.py": (),
     "test-omarchy-service.mjs": (),
     "test-quality-evidence.mjs": (), "test-native-session-soak.py": (),
     "check-docs.sh": ("git",),

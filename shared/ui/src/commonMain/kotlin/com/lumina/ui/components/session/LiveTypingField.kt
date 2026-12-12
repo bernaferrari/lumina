@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -23,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.platform.sunshineVirtualKeyFor
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
 import org.jetbrains.compose.resources.stringResource
 
 private const val KEY_BACKSPACE = 8
@@ -121,7 +121,9 @@ internal fun LiveTypingField(
                     val printable = event.remoteHardwarePrintable()
                     val currentHeld = heldProvider()
                     if (printable != null &&
-                        !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
+                        !event.isCtrlPressed &&
+                        !event.isAltPressed &&
+                        !event.isMetaPressed &&
                         (currentHeld - TYPING_SHIFT).isEmpty()
                     ) {
                         val emission = typingCommit(printable, currentHeld)

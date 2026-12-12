@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Column
@@ -27,6 +26,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.theme.LuminaCorners
 
 /** A flat anchored menu with native dismissal, focus, and scrolling behavior. */
 @Composable

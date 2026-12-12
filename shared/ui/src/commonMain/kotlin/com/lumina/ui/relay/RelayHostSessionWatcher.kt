@@ -102,8 +102,8 @@ class RelayHostSessionWatcher(
         if (attempts.failures >= MAX_SESSION_ATTEMPTS) return
         attempts.retryNotBefore?.let { if (it.hasNotPassedNow()) return }
 
-        val iceServers = pending.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() }
-        val stunUrl = iceServers.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
+        val iceServers = pending.iceServers ?: config.connectivity.iceServersFromConfig()
+        val stunUrl = Json.encodeToString(iceServers)
 
         var owner: RustEngineBridge? = null
         try {

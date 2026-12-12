@@ -88,7 +88,7 @@ export interface ViewerView {
   setStatus: (text: string, tone?: string) => void;
   showSession: (visible: boolean) => void;
   showWatchLayout?: (enabled: boolean, ready: boolean) => void;
-  showOverlay: (message: string, visible?: boolean, opts?: { showReconnect?: boolean }) => void;
+  showOverlay: (message: string, visible?: boolean, opts?: { showReconnect?: boolean, showBack?: boolean }) => void;
   setPathChip: (label: string) => void;
 }
 

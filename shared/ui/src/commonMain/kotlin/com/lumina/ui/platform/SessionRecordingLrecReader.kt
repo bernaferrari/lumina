@@ -12,7 +12,15 @@ internal data class LrecTimedVideoFrame(val timestampUs: Long, val width: Int, v
 internal data class LrecAudio(val pcm: ByteArray, val sampleRate: Int, val channels: Int)
 internal data class LrecAudioFrame(val timestampUs: Long, val pcm: ByteArray, val sampleRate: Int, val channels: Int)
 internal const val MAX_RECORDING_FRAMES = 100_000
-internal data class LrecFrameIndex(val offset: Long, val timestampUs: Long, val width: Int, val height: Int, val stride: Int, val size: Int, val jpeg: Boolean = false)
+internal data class LrecFrameIndex(
+    val offset: Long,
+    val timestampUs: Long,
+    val width: Int,
+    val height: Int,
+    val stride: Int,
+    val size: Int,
+    val jpeg: Boolean = false,
+)
 
 /** Shared reader for recorder playback and all platform exporters. */
 internal object SessionRecordingLrecReader {

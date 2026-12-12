@@ -215,7 +215,7 @@ class ConnectToHostUseCase(
                 else -> resolved.hostAddress ?: config.viewer.hostAddress
             }
 
-        val iceServers = resolved.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() }
+        val iceServers = resolved.iceServers ?: config.connectivity.iceServersFromConfig()
 
         return NegotiatedSession(
             sessionId = sessionId,

@@ -19,7 +19,7 @@ sealed interface ConnectionFailureKind {
     /** Host identity or capability the client refuses to accept (untrusted certificate). */
     data object Unsupported : ConnectionFailureKind
 
-    /** Host and viewer disagree on the active video codec. */
+    /** Host and viewer disagree on the handshake or media settings. */
     data class Negotiation(val message: String) : ConnectionFailureKind
 
     /** Connection or bounded wait deadline elapsed. */

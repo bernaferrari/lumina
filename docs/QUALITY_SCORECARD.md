@@ -65,6 +65,34 @@ Platform-specific capability claims are recorded separately in the versioned
 intentional: physical-device, public/off-site, and CI-to-runtime gaps are not
 treated as passing evidence.
 
+## Repeatable native device checks
+
+Use the signed candidate and a fresh test identity. Record the exact host and viewer
+artifacts, OS versions, device models, network route and timestamps in the raw log.
+Keep credentials, invitations and personal screen content out of the log. Run each
+step separately on Android and iOS as viewers, then Linux, macOS and Windows.
+iOS hosting is unavailable. A simulator run cannot qualify a physical device.
+
+1. Pair by QR or address. Compare the displayed identity and confirm the saved host.
+   Deny the relevant permission once, restore it, and confirm the session can start.
+2. Stream a moving clock. Verify the first picture advances, send a unique string
+   to a scratch editor, and check the host sees it exactly once.
+3. On phones, rotate both ways and tap a known target after each rotation.
+   Background, lock, unlock and resume. Verify fresh frames and no stuck keys.
+   Record thermal behavior during the sustained session.
+4. On desktops, switch monitors, round-trip clipboard text and a test file,
+   verify the file hash, sleep and wake, and complete the eight-hour soak.
+5. Interrupt the route, restore it, and record the reconnect time. Disconnect,
+   verify the host releases the viewer and stops accepting input, then reconnect
+   once more to detect stale ownership.
+
+Use one result per platform and step. For example, `ios/rotation` cannot stand
+in for `android/rotation`. Print the complete list from the repository root.
+
+```sh
+node --input-type=module -e 'import {requiredScenarios as s} from "./scripts/quality-evidence.mjs"; console.log([...s.mobile_device, ...s.desktop_device].join("\n"))'
+```
+
 ## Controlled competitor procedure
 
 The [current competitor research](research/remote-desktop-competitors.md) records

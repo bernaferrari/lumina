@@ -19,24 +19,19 @@ import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.domain.model.VncMachine
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.field_name
+import com.lumina.ui.res.field_port
 import com.lumina.ui.res.protocol_auth_auto
 import com.lumina.ui.res.protocol_auth_mac
 import com.lumina.ui.res.protocol_auth_none
-import com.lumina.ui.res.ux_vnc
 import com.lumina.ui.res.protocol_authentication
 import com.lumina.ui.res.protocol_files_only
 import com.lumina.ui.res.protocol_files_only_hint
 import com.lumina.ui.res.protocol_key_path
 import com.lumina.ui.res.protocol_mac_example
-import com.lumina.ui.res.field_name
-import com.lumina.ui.res.field_port
 import com.lumina.ui.res.protocol_ssh
 import com.lumina.ui.res.protocol_ssh_destination
 import com.lumina.ui.res.protocol_ssh_hint
-import com.lumina.ui.res.rdp_ssh_host
-import com.lumina.ui.res.rdp_ssh_password
-import com.lumina.ui.res.rdp_ssh_port
-import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.protocol_tls
 import com.lumina.ui.res.protocol_tls_fingerprint
 import com.lumina.ui.res.protocol_tls_fingerprint_hint
@@ -48,7 +43,12 @@ import com.lumina.ui.res.protocol_vnc_edit
 import com.lumina.ui.res.protocol_vnc_host_example
 import com.lumina.ui.res.protocol_wake_mac
 import com.lumina.ui.res.rdp_save
+import com.lumina.ui.res.rdp_ssh_host
+import com.lumina.ui.res.rdp_ssh_password
+import com.lumina.ui.res.rdp_ssh_port
+import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_update
+import com.lumina.ui.res.ux_vnc
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalLayoutApi::class)

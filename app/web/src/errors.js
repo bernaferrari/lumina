@@ -51,6 +51,14 @@ export class AuthenticationError extends Error {
   }
 }
 
+/** An incompatible handshake requires an update on the endpoints. */
+export class ProtocolVersionError extends Error {
+  constructor() {
+    super("Update Lumina on both devices to establish this secure connection.");
+    this.name = "ProtocolVersionError";
+  }
+}
+
 /**
  * Thrown when a video/audio codec is unavailable, unsupported by the browser,
  * or fails to encode/decode a frame.

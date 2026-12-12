@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -32,6 +30,8 @@ import com.lumina.ui.text.UiText
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
 import com.lumina.ui.viewmodel.session.SessionTextSubmission

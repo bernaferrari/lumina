@@ -63,7 +63,7 @@ pub struct WebRtcConnection {
     clipboard_rx: parking_lot::Mutex<ClipboardAssembly>,
     clipboard_tx: Mutex<()>,
     /// Hash of both DTLS fingerprints as this side signalled and received
-    /// them; bound into the version 3 session handshake.
+    /// them; bound into the session handshake.
     handshake_binding: [u8; 32],
 }
 

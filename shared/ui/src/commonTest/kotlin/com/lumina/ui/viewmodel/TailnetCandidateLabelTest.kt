@@ -10,10 +10,10 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_android_phone
 import com.lumina.ui.res.msg_linux_pc
-import com.lumina.ui.res.ux_path_nearby
 import com.lumina.ui.res.msg_on_your_tailnet
 import com.lumina.ui.res.msg_over_tailscale
 import com.lumina.ui.res.msg_tailscale_device
+import com.lumina.ui.res.ux_path_nearby
 import com.lumina.ui.text.assertText
 import kotlin.test.Test
 import kotlin.test.assertFalse

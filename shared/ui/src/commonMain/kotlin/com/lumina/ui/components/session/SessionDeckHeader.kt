@@ -1,5 +1,4 @@
 package com.lumina.ui.components.session
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Box
@@ -25,11 +24,12 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyTextButton
-import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.components.localizedLabel
+import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** The deck's top bar: workspaces or the phone bar, the stream sub-state, search, Windows and the ⋯ menu. */
@@ -535,7 +535,9 @@ internal fun SessionDeckMoreMenu(
                     SessionMenuAction(stringResource(Res.string.ui_search_bce064)) {
                         paletteOpen = true
                     } to com.lumina.ui.components.home.OmarchyHomeIcons.Search
-                } else null,
+                } else {
+                    null
+                },
                 snapshot?.notifications?.takeIf {
                     snapshot.notificationsAvailable
                 }?.let { notes ->

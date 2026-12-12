@@ -47,7 +47,17 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, o
                     val target = address ?: return@OmarchyButton
                     val verified = key
                     if (verified != null) {
-                        onSave(GliffProfile(target.host, target.port, username.trim(), verified.algorithm, verified.fingerprint, softwareCapture = softwareCapture), password)
+                        onSave(
+                            GliffProfile(
+                                target.host,
+                                target.port,
+                                username.trim(),
+                                verified.algorithm,
+                                verified.fingerprint,
+                                softwareCapture = softwareCapture,
+                            ),
+                            password,
+                        )
                     } else {
                         busy = true
                         error = false

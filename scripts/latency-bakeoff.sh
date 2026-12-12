@@ -75,7 +75,7 @@ Automated loopback numbers from \`./scripts/latency-bakeoff.sh\`.
 |-------|-------|
 | **When (UTC)** | ${DATE_UTC} |
 | **Host** | ${HOST_UNAME} |
-| **Path** | In-process QUIC loopback + X25519 E2EE handshake |
+| **Path** | In-process QUIC loopback + hybrid X25519 and ML-KEM-768 handshake |
 | **Samples** | ${SAMPLES} |
 
 ## Lumina (this run)

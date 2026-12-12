@@ -1,5 +1,7 @@
 use super::*;
-use lumina_core::control::MSG_FILE_ACK;
+use lumina_core::control::{
+    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_REQUEST_KEYFRAME, MSG_SWITCH_SIDES,
+};
 use lumina_transport::quic::{QuicClient, QuicConnection};
 use std::time::Duration;
 

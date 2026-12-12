@@ -56,8 +56,13 @@ fn dns_candidates_prefer_ipv4_but_explicit_ipv6_stays_ipv6() {
 
 #[test]
 fn receive_sockets_are_unique_and_ignore_occupied_legacy_defaults() {
-    let _legacy_video = UdpSocket::bind("0.0.0.0:50000").unwrap();
-    let _legacy_audio = UdpSocket::bind("0.0.0.0:50001").unwrap();
+    // These ports are in the OS ephemeral range. Another process may already
+    // provide the occupied-port condition. Keep every socket we do acquire.
+    let _legacy = [50000, 50001].map(|port| match UdpSocket::bind(("0.0.0.0", port)) {
+        Ok(socket) => Some(socket),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => None,
+        Err(error) => panic!("cannot reserve legacy port {port}: {error}"),
+    });
     let endpoint = SunshineEndpoint::new("127.0.0.1", DEFAULT_SUNSHINE_PORT).unwrap();
     let first = allocate_receive_sockets(&endpoint).unwrap();
     let second = allocate_receive_sockets(&endpoint).unwrap();

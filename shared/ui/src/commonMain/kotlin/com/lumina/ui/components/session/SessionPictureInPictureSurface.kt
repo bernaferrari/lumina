@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 
-
 /** Live picture dimensions eligible for admission to Android picture-in-picture. */
 internal fun sessionPictureInPictureSize(
     overHome: Boolean,

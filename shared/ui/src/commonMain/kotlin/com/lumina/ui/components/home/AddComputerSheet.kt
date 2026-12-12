@@ -1,7 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -21,10 +19,9 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.components.ConnectionFormField
@@ -36,11 +33,12 @@ import com.lumina.ui.components.LuminaChoiceRow
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.LuminaInlineLink
-import com.lumina.ui.components.supportCodeDigits
 import com.lumina.ui.components.LuminaSupportCodeConnectCard
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
+import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.modalAction
+import com.lumina.ui.components.supportCodeDigits
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
@@ -49,8 +47,9 @@ import com.lumina.ui.platform.supportsGliff
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
-import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 
@@ -183,7 +182,8 @@ internal fun OmarchySetupSheet(
     val addressInvalid = addressValidationAttempted &&
         !busy &&
         !isPairingInvitation(address) &&
-        typedId == null && typedSupportCode == null &&
+        typedId == null &&
+        typedSupportCode == null &&
         HomeConnectValidation.validateManualAddress(address) == null
     val visibleError = error.takeUnless {
         pairingErrorDismissed || busy || (page != AddComputerPage.Connect && preview == null)
@@ -244,7 +244,9 @@ internal fun OmarchySetupSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OmarchyButton(
                             onClick = ::submitAddress,
-                            enabled = address.isNotBlank() && !busy && !supportCodeBusy &&
+                            enabled = address.isNotBlank() &&
+                                !busy &&
+                                !supportCodeBusy &&
                                 (typedSupportCode == null || supportAvailable) &&
                                 (typedId == null || (relayEnabled && idPassword.isNotBlank())),
                             modifier = Modifier.modalAction(),
@@ -382,13 +384,17 @@ internal fun OmarchySetupSheet(
                         },
                         isId = typedId != null,
                         idAvailable = relayEnabled,
-                        supportHint = if (typedSupportCode == null) null else stringResource(
-                            when {
-                                saveOnly -> Res.string.add_support_temporary
-                                !relayEnabled -> Res.string.add_support_needs_server
-                                else -> Res.string.ux_support_code_title
-                            },
-                        ),
+                        supportHint = if (typedSupportCode == null) {
+                            null
+                        } else {
+                            stringResource(
+                                when {
+                                    saveOnly -> Res.string.add_support_temporary
+                                    !relayEnabled -> Res.string.add_support_needs_server
+                                    else -> Res.string.ux_support_code_title
+                                },
+                            )
+                        },
                     )
                     if (typedId != null && relayEnabled) {
                         ConnectionFormField(
@@ -399,7 +405,11 @@ internal fun OmarchySetupSheet(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Go,
+                                autoCorrectEnabled = false,
+                            ),
                             onSubmit = ::submitAddress,
                         )
                     }
@@ -432,7 +442,6 @@ internal fun OmarchySetupSheet(
                             icon = OmarchyHomeIcons.ScreenShare,
                             detail = stringResource(Res.string.ux_vnc_body),
                         )
-
                     }
                 }
                 AddComputerPage.Support -> LuminaSupportCodeConnectCard(
@@ -446,7 +455,12 @@ internal fun OmarchySetupSheet(
         }
         if (visibleError != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Icon(OmarchyHomeIcons.Warning, null, Modifier.padding(top = 2.dp).size(LuminaIconSize.Small), tint = MaterialTheme.colorScheme.error)
+                Icon(
+                    OmarchyHomeIcons.Warning,
+                    null,
+                    Modifier.padding(top = 2.dp).size(LuminaIconSize.Small),
+                    tint = MaterialTheme.colorScheme.error,
+                )
                 Text(
                     visibleError,
                     color = MaterialTheme.colorScheme.error,
@@ -516,7 +530,17 @@ private fun AddressOrInvitation(
         maxLines = 4,
         enabled = !busy,
         isError = addressInvalid,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = if (isId && idAvailable) ImeAction.Next else ImeAction.Go, autoCorrectEnabled = false),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Uri,
+            imeAction = if (isId &&
+                idAvailable
+            ) {
+                ImeAction.Next
+            } else {
+                ImeAction.Go
+            },
+            autoCorrectEnabled = false,
+        ),
         onSubmit = onSubmit,
         // Paste sits in the empty field it would fill, and steps aside once there's text.
         trailingIcon = if (value.isBlank() && !busy) {

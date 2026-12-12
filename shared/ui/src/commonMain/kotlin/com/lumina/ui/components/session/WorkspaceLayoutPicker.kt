@@ -68,7 +68,9 @@ internal fun WorkspaceLayoutPicker(
                     },
                     trailingIcon = if (isCurrent) {
                         { Icon(OmarchyHomeIcons.Check, null, Modifier.size(LuminaIconSize.Small)) }
-                    } else null,
+                    } else {
+                        null
+                    },
                     modifier = Modifier.semantics { selected = isCurrent },
                     onClick = {
                         open = false

@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -38,6 +37,7 @@ import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_session_tools
 import com.lumina.ui.security.LocalAppPrivacyLocked
+import com.lumina.ui.theme.LuminaCorners
 import org.jetbrains.compose.resources.stringResource
 
 /**

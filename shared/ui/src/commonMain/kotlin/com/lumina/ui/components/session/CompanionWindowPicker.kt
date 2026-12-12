@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -25,16 +24,16 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.ui.components.LuminaSearchField
-import com.lumina.ui.components.settings.SettingsDisclosure
 import com.lumina.ui.components.OmarchyTextButton
-import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.components.settings.SettingsDisclosure
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource

@@ -85,13 +85,13 @@ published or that a release gate passed; see the
   SSO state are all evicted or capped.
 - SSO `/v1/auth/sso/verify` requires a single-use nonce from the new
   `/v1/auth/sso/nonce` endpoint (`400 sso_nonce_required` without one).
-- Session handshake version 3. A viewer that holds a pin binds the handshake
-  to the TLS connection (direct) or to both DTLS fingerprints (relay) and
-  requires the host to sign it with its pinned certificate's key, so a relay that
-  rewrites fingerprints, or anyone holding a leaked pairing credential, can no
-  longer impersonate the host on relay sessions. Such a viewer never falls back
-  to the old handshake. Hosts still answer version 2 for browser peers.
-  **Upgrade hosts before viewers:** a new viewer cannot connect to an older host.
+- **Breaking change. Update hosts and viewers together.** Every session uses
+  handshake version 1 with X25519 and ML-KEM-768. Earlier builds cannot
+  connect. Reload browser clients after updating the host. Generating a new
+  invitation cannot resolve a version mismatch.
+  Viewers with a host pin also bind the handshake to the direct TLS channel
+  or both relay DTLS fingerprints and verify the host's signature. They never
+  fall back to an unbound handshake.
 - Before authentication the control channel carries only handshake and
   ask-to-connect messages, at most 16 KiB each, and after it those kinds are
   refused, in both directions. Kinds 56 to 58 can no longer be read under the

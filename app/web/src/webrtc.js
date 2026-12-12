@@ -6,7 +6,6 @@ import { assertControlMessageSize, parseVideoPacket } from "./protocol.js";
 import { ControlRecords } from "./control-records.js";
 import { acceptedVideoSession, createSessionInbox, DEFAULT_VIDEO_PROFILE, videoSessionRequest } from "./session-intent.js";
 
-const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
 const LIVE_SIGNAL_POLL_MS = 15_000;
 const SIGNAL_REQUEST_TIMEOUT_MS = 5_000;
@@ -70,7 +69,7 @@ export async function waitForRestartCandidates(pc, owner) {
  */
 export function normalizeIceServers(iceServers) {
   if (!Array.isArray(iceServers) || iceServers.length === 0) {
-    return DEFAULT_ICE_SERVERS;
+    return [];
   }
   /** @param {unknown} url @returns {url is string} */
   const validUrl = (url) => typeof url === "string" && /^(?:stun|stuns|turn|turns):[^\s]+$/i.test(url);
@@ -601,7 +600,7 @@ export class LuminaWebRtcViewer {
     try {
       // Keep the authenticated SCTP connection and its control-record counters.
       const servers = await fetchIceServers(this.signalingUrl, this.token, owner).catch(() => null);
-      if (servers?.length) this.updateIceServers(servers);
+      if (servers && !this.updateIceServers(servers)) throw new Error("Could not apply the new ICE servers. Reconnect and try again.");
       const localFingerprint = sdpFingerprints(pc.localDescription?.sdp);
       const description = await pc.createOffer({ iceRestart: true });
       const sdp = await gatherRestartDescription(pc, description, owner);

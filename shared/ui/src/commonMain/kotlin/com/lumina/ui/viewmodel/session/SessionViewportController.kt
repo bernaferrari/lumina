@@ -20,7 +20,12 @@ import org.orbitmvi.orbit.OrbitContainerHost
  * The pinch camera over the remote picture: the layer scales by [zoom] about its
  * centre, then moves by ([panX], [panY]) pixels. 1x with no pan fits the picture.
  */
-data class SessionViewportTransform(val zoom: Float = 1f, val panX: Float = 0f, val panY: Float = 0f, val heldPointer: SessionPointerController.Position? = null)
+data class SessionViewportTransform(
+    val zoom: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val heldPointer: SessionPointerController.Position? = null,
+)
 
 /** A camera that never moves, for pictures without a pinch owner (previews, fixtures). */
 internal val FittedViewportTransform: StateFlow<SessionViewportTransform> =

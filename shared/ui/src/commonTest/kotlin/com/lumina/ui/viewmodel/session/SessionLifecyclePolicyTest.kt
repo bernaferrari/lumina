@@ -123,6 +123,17 @@ class SessionLifecyclePolicyTest {
     }
 
     @Test
+    fun incompatibleHandshakeShowsUpdateGuidanceWithoutRetryingOrPairingAgain() {
+        val detail = "Update Lumina on both devices to establish this secure connection."
+        val error = FfiException(detail, code = "NegotiationFailed")
+        for (transport in listOf(TransportType.QUIC, TransportType.WEBRTC)) {
+            val message = classifyConnectionError(error, transport)
+            assertEquals(detail, message)
+            assertNull(SessionLifecyclePolicy.reconnectReason(error, message))
+        }
+    }
+
+    @Test
     fun rejectedNativePairingExplainsHowToRestoreAccessWithoutRetrying() {
         val error = FfiException("authentication failed", code = "AuthFailed")
         val message = classifyConnectionError(error, TransportType.QUIC)

@@ -45,6 +45,7 @@ Panel {
     // Decline is row 0, where `ask()` puts the cursor.
     if (lumina.asking) { list.push({ key: "decline" }); list.push({ key: "view" }); list.push({ key: "control" }); list.push({ key: "control_with_files" }) }
     list.push({ key: "toggle" })
+    if (lumina.active && !lumina.asking && lumina.pairLink) list.push({ key: "link" })
     if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
     if (lumina.appInstalled) list.push({ key: "app" })
@@ -73,6 +74,7 @@ Panel {
   function activate(key) {
     if (key === "decline" || key === "view" || key === "control" || key === "control_with_files") lumina.answer(key)
     else if (key === "toggle") lumina.toggleSharing()
+    else if (key === "link") lumina.copy(lumina.pairLink)
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
     else if (key === "update") lumina.update()
@@ -106,7 +108,16 @@ Panel {
     var id = lumina.asking ? String(lumina.asking.id || "") : ""
     if (id === shownQuestionId) return
     shownQuestionId = id
-    if (id !== "") cursor = 0
+    cursor = 0
+    if (id === "") cursorActive = false
+  }
+
+  function reveal(item) {
+    if (!root.opened || !item.visible || flick.height <= 0) return
+    var top = item.mapToItem(column, 0, 0).y
+    var bottom = top + item.height
+    if (top < flick.contentY) flick.contentY = Math.max(0, top)
+    else if (bottom > flick.contentY + flick.height) flick.contentY = Math.max(0, bottom - flick.height)
   }
 
   function moveCursor(dy) {
@@ -121,6 +132,7 @@ Panel {
   onOpenedChanged: {
     lumina.pairingVisible = opened
     if (opened) {
+      flick.contentY = 0
       minimumOpenHeight = column.implicitHeight
       cursorActive = false
       cursor = 0
@@ -159,6 +171,10 @@ Panel {
 
   BarIconButton {
     id: button
+    tooltipText: "Lumina · " + lumina.summary
+    Accessible.role: Accessible.Button
+    Accessible.name: tooltipText
+    Accessible.onPressAction: root.toggle()
     anchors.fill: parent
     bar: root.bar
     iconComponent: Component {
@@ -195,7 +211,7 @@ Panel {
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
-        root.moveCursor(dy)
+        root.moveCursor(dy || dx)
       }
       onActivateRequested: root.activateCursor()
       onCloseRequested: root.close()
@@ -204,7 +220,7 @@ Panel {
         if (t === "t" || t === "T") lumina.toggleSharing()
         else if (t === "p" || t === "P") lumina.pair()
         else if (t === "c" || t === "C") lumina.copy(root.address)
-        else if (t === "l" || t === "L") { if (lumina.pairLink !== "") lumina.copy(lumina.pairLink) }
+        else if (t === "y" || t === "Y") { if (lumina.pairLink !== "") lumina.copy(lumina.pairLink) }
         else if (t === "n" || t === "N") lumina.setNearby(!lumina.nearbyEnabled)
         else if (t === "r" || t === "R") lumina.refresh()
       }
@@ -230,6 +246,7 @@ Panel {
             width: parent.width
             implicitHeight: hero.implicitHeight
             readonly property bool ringVisible: root.hasCursor("toggle")
+            onRingVisibleChanged: if (ringVisible) Qt.callLater(function() { if (header.ringVisible) root.reveal(header) })
 
             PanelHero {
               id: hero
@@ -389,35 +406,17 @@ Panel {
               id: qrCard
               readonly property int modules: lumina.pairRows.length
               readonly property real side: Math.min(parent.width, Style.space(248))
-              readonly property real cell: modules > 0 ? Math.floor((side - Style.space(24)) / modules) : 0
-              width: modules > 0 ? cell * modules + Style.space(24) : side
+              width: Math.floor(side)
               height: width
               anchors.horizontalCenter: parent.horizontalCenter
-              // The squares wear the theme's text colour, straight on the panel; the
-              // margin around them is the code's quiet zone.
               color: "transparent"
               border.width: modules > 0 ? 0 : 1
               border.color: root.dim
 
-              // Drawn as native squares.
-              Column {
-                anchors.centerIn: parent
-                Repeater {
-                  model: lumina.pairRows
-                  Row {
-                    id: qrRow
-                    required property string modelData
-                    Repeater {
-                      model: qrRow.modelData.length
-                      Rectangle {
-                        required property int index
-                        width: qrCard.cell
-                        height: qrCard.cell
-                        color: qrRow.modelData.charAt(index) === "1" ? root.foreground : "transparent"
-                      }
-                    }
-                  }
-                }
+              PairingCode {
+                anchors.fill: parent
+                rows: lumina.pairRows
+                visible: qrCard.modules > 0
               }
 
               Text {
@@ -426,7 +425,7 @@ Panel {
                 width: parent.width - Style.space(32)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: lumina.pairing ? "Making a code…" : (lumina.lastError !== "" ? lumina.lastError + "\nClick to try again" : "Click for a code")
+                text: lumina.pairing ? "Making a code…" : lumina.pairLink ? "QR code unavailable. Copy the pairing link below." : (lumina.lastError !== "" ? lumina.lastError + "\nClick to try again" : "Click for a code")
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -444,11 +443,22 @@ Panel {
             Text {
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
-              text: "Scan with Lumina on your phone"
+              text: qrCard.modules ? "Scan with Lumina on your phone" : "Pair this computer"
               color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
             }
+          }
+
+          ActionRow {
+            visible: lumina.installed && lumina.active && !lumina.asking && lumina.pairLink !== ""
+            rowKey: "link"
+            glyph: "󰌷"
+            title: "Pairing link"
+            subtitle: "Share only with a trusted device"
+            trailing: lumina.copied === "link" ? "Copied" : "Copy"
+            trailingReserve: "Copied"
+            trailingButton: true
           }
 
           ActionRow {
@@ -457,7 +467,8 @@ Panel {
             glyph: lumina.tailscaleAddress !== "" ? "󰖂" : "󰈀"
             title: root.address
             subtitle: lumina.tailscaleAddress !== "" ? "Or type this address · Tailscale" : "Or type this address · this network"
-            trailing: "Copy"
+            trailing: lumina.copied === "address" ? "Copied" : "Copy"
+            trailingReserve: "Copied"
             trailingButton: true
           }
 
@@ -553,7 +564,11 @@ Panel {
     property bool primary: false
     enabled: !lumina.actionBusy
     opacity: enabled ? 1 : 0.6
-    readonly property bool focused: root.hasCursor(rowKey) || askMouse.containsMouse
+    readonly property bool focused: root.hasCursor(rowKey)
+    onFocusedChanged: if (focused) Qt.callLater(function() { if (askButton.focused) root.reveal(askButton) })
+    Accessible.role: Accessible.Button
+    Accessible.name: label
+    Accessible.onPressAction: if (enabled) root.activate(rowKey)
     implicitWidth: askLabel.implicitWidth + Style.space(28)
     implicitHeight: askLabel.implicitHeight + Style.space(14)
     color: primary || focused ? root.accent : "transparent"
@@ -575,6 +590,7 @@ Panel {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
+      onPositionChanged: { root.cursorActive = true; root.cursor = root.rowIndex(askButton.rowKey) }
       onClicked: root.activate(askButton.rowKey)
     }
   }
@@ -591,6 +607,11 @@ Panel {
 
     width: parent ? parent.width : 0
     hasCursor: root.hasCursor(rowKey)
+    onHasCursorChanged: if (hasCursor) Qt.callLater(function() { if (actionRow.hasCursor) root.reveal(actionRow) })
+    Accessible.role: Accessible.Button
+    Accessible.name: title + (trailing ? ", " + trailing : "")
+    Accessible.description: subtitle
+    Accessible.onPressAction: if (enabled) root.activate(rowKey)
     foreground: root.foreground
     implicitHeight: inner.implicitHeight + Style.spacing.rowPaddingX
 
@@ -679,7 +700,7 @@ Panel {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onEntered: { root.cursorActive = true; root.cursor = Math.max(0, root.rowIndex(actionRow.rowKey)) }
+      onPositionChanged: { root.cursorActive = true; root.cursor = Math.max(0, root.rowIndex(actionRow.rowKey)) }
       onClicked: root.activate(actionRow.rowKey)
     }
   }

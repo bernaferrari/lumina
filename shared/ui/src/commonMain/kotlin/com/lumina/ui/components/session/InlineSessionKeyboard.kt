@@ -1,16 +1,23 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -18,61 +25,51 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.EditProcessor
-import androidx.compose.ui.text.input.MoveCursorCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.MoveCursorCommand
 import androidx.compose.ui.text.input.TextFieldValue
-import com.lumina.ui.text.UiText
-import com.lumina.ui.text.asString
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.resolveVncKeySym
 import com.lumina.ui.components.settings.ConnectedChoiceRow
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.inline_keyboard_draft_hint
 import com.lumina.ui.res.inline_keyboard_hide
 import com.lumina.ui.res.inline_keyboard_type_here
-import com.lumina.ui.res.sui_key_enter
-import com.lumina.ui.res.session_backspace
-import com.lumina.ui.res.send
-import com.lumina.ui.res.inline_keyboard_draft_hint
-import com.lumina.ui.res.inline_typing_mode
 import com.lumina.ui.res.inline_mode_draft
 import com.lumina.ui.res.inline_mode_live
-import androidx.compose.foundation.background
+import com.lumina.ui.res.inline_typing_mode
+import com.lumina.ui.res.send
+import com.lumina.ui.res.session_arrow_down
+import com.lumina.ui.res.session_arrow_left
+import com.lumina.ui.res.session_arrow_right
+import com.lumina.ui.res.session_arrow_up
+import com.lumina.ui.res.session_backspace
+import com.lumina.ui.res.sui_key_enter
 import com.lumina.ui.res.sui_key_esc
 import com.lumina.ui.res.sui_key_tab
-import com.lumina.ui.res.session_arrow_right
-import com.lumina.ui.res.session_arrow_down
-import com.lumina.ui.res.session_arrow_up
-import com.lumina.ui.res.session_arrow_left
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.asString
+import com.lumina.ui.theme.LuminaCorners
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 internal enum class InlineTypingMode { Live, Draft }
@@ -103,7 +100,6 @@ internal class InlineSessionKeyboardState {
     }
 }
 
-
 @Composable
 internal fun rememberInlineSessionKeyboardState(resetKey: Any?): InlineSessionKeyboardState = remember(resetKey) {
     InlineSessionKeyboardState()
@@ -126,17 +122,16 @@ internal fun inlineVncKeySym(keyCode: Int): Int = when (keyCode) {
     else -> resolveVncKeySym(keyCode)
 }
 
-internal fun inlineKeyboardBatch(events: List<SunshineInputEvent>, vncSession: Boolean): List<SunshineInputEvent> =
-    if (!vncSession) {
-        events
-    } else {
-        events.map { event ->
-            when (event) {
-                is SunshineInputEvent.Key -> event.copy(keyCode = inlineVncKeySym(event.keyCode))
-                else -> event
-            }
+internal fun inlineKeyboardBatch(events: List<SunshineInputEvent>, vncSession: Boolean): List<SunshineInputEvent> = if (!vncSession) {
+    events
+} else {
+    events.map { event ->
+        when (event) {
+            is SunshineInputEvent.Key -> event.copy(keyCode = inlineVncKeySym(event.keyCode))
+            else -> event
         }
     }
+}
 
 /** One compact accessory row spanning the dock, directly above the software keyboard. */
 @Composable
@@ -341,7 +336,15 @@ internal fun InlineSessionTypingInput(
                     )
                 }
             }
-            IconButton(onClick = { if (state.mode == InlineTypingMode.Live) liveSpecial(8) else state.editDraft(BackspaceCommand()) }, enabled = enabled, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = {
+                if (state.mode ==
+                    InlineTypingMode.Live
+                ) {
+                    liveSpecial(8)
+                } else {
+                    state.editDraft(BackspaceCommand())
+                }
+            }, enabled = enabled, modifier = Modifier.size(48.dp)) {
                 Icon(OmarchyHomeIcons.Backspace, contentDescription = backspaceLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(
@@ -352,7 +355,13 @@ internal fun InlineSessionTypingInput(
                 Icon(
                     if (state.mode == InlineTypingMode.Live) OmarchyHomeIcons.ArrowRight else OmarchyHomeIcons.Send,
                     contentDescription = if (state.mode == InlineTypingMode.Live) stringResource(Res.string.sui_key_enter) else null,
-                    tint = if (state.mode == InlineTypingMode.Draft) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (state.mode ==
+                        InlineTypingMode.Draft
+                    ) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
         }

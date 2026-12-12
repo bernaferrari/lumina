@@ -1,8 +1,5 @@
 package com.lumina.ui.components.settings
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -22,9 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import com.lumina.ui.components.LuminaConnectionDialog
-import com.lumina.ui.theme.isAutomaticAppearance
-import com.lumina.ui.theme.omarchyWebsiteTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,9 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.ViewportPreset
+import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.hideDockWhenBackgroundedDescription
 import com.lumina.ui.platform.menuBarIconSettingDescription
@@ -45,7 +40,11 @@ import com.lumina.ui.platform.supportsMenuBarIconSetting
 import com.lumina.ui.platform.supportsPhoneViewportSetting
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.OmarchyThemePicker
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
+import com.lumina.ui.theme.isAutomaticAppearance
 import com.lumina.ui.theme.luminaAccentSeed
+import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.theme.supportsDynamicAccent
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.StringResource
@@ -60,7 +59,15 @@ internal fun SettingsAppPage(
 ) {
     var choosingTheme by rememberSaveable { mutableStateOf(false) }
     val themeName = omarchyWebsiteTheme(settings.accent)?.name ?: stringResource(
-        if (isAutomaticAppearance(settings.accent, settings.theme)) Res.string.aui_transport_label_auto else Res.string.settings_custom_appearance,
+        if (isAutomaticAppearance(
+                settings.accent,
+                settings.theme,
+            )
+        ) {
+            Res.string.aui_transport_label_auto
+        } else {
+            Res.string.settings_custom_appearance
+        },
     )
     SettingsActionRow(
         title = stringResource(Res.string.lumina_theme),

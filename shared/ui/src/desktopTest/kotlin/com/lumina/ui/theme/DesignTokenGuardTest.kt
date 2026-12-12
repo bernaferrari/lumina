@@ -22,8 +22,7 @@ class DesignTokenGuardTest {
         }
     }
 
-    private fun assertNone(rule: String, found: List<String>) =
-        assertTrue(found.isEmpty(), "$rule\n" + found.joinToString("\n"))
+    private fun assertNone(rule: String, found: List<String>) = assertTrue(found.isEmpty(), "$rule\n" + found.joinToString("\n"))
 
     @Test
     fun cornersComeFromLuminaCorners() = assertNone(
@@ -57,7 +56,9 @@ class DesignTokenGuardTest {
     @Test
     fun everyStringIsUsed() {
         val code = listOf("src", "../../app").map(::File).filter { it.isDirectory }
-            .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" && "/build/" !in it.invariantSeparatorsPath }.toList() }
+            .flatMap { root ->
+                root.walkTopDown().filter { it.isFile && it.extension == "kt" && "/build/" !in it.invariantSeparatorsPath }.toList()
+            }
             .joinToString("\n") { file -> file.readLines().filterNot { it.startsWith("import ") }.joinToString("\n") }
         val identifiers = Regex("""\b[a-z][a-z0-9_]+\b""").findAll(code).map { it.value }.toSet()
         assertNone("Unused string resources (delete them):", strings.keys.filterNot { it in identifiers }.sorted())
@@ -66,7 +67,12 @@ class DesignTokenGuardTest {
     @Test
     fun copyIsWrittenForPeople() = assertNone(
         "User-facing copy uses engineering terms; say what the person can do instead:",
-        strings.filterValues { Regex("""\b(teardown|dispatcher|ledger|advertised|input-owner|re-register|validated)\b""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        strings.filterValues {
+            Regex(
+                """\b(teardown|dispatcher|ledger|advertised|input-owner|re-register|validated)\b""",
+                RegexOption.IGNORE_CASE,
+            ).containsMatchIn(it)
+        }
             .map { (key, value) -> "$key: $value" },
     )
 }

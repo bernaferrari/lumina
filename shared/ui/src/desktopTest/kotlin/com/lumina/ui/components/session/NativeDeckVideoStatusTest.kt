@@ -2,13 +2,13 @@ package com.lumina.ui.components.session
 
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_connection_interrupted
+import com.lumina.ui.res.session_updating_video
+import com.lumina.ui.res.session_video_interrupted
 import com.lumina.ui.res.status_reconnecting
 import com.lumina.ui.res.sui_connecting_to_your_computer
-import com.lumina.ui.res.ui_connecting_video_96cddc
 import com.lumina.ui.res.sui_native_video_turned_off
-import com.lumina.ui.res.session_updating_video
-import com.lumina.ui.res.session_connection_interrupted
-import com.lumina.ui.res.session_video_interrupted
+import com.lumina.ui.res.ui_connecting_video_96cddc
 import com.lumina.ui.text.assertText
 import kotlin.test.Test
 import kotlin.test.assertNull

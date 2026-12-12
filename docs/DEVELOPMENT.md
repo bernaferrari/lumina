@@ -67,6 +67,8 @@ Without `-Plumina.nativeProfile=debug`, the desktop app loads the release native
 ```bash
 make test        # what CI runs: script checks, web tests, Rust fmt/clippy/deny/test, ktlint, Kotlin suites
 make desktop-test # desktop Kotlin suites with freshly built debug bindings
+make handshake-interop # exercise Rust and browser peers in both directions
+make fuzz-lock-check # verify the standalone parser fuzz workspace lockfile
 make docs-check  # local Markdown links and doc contracts
 # Android changes:
 ./gradlew :app:android:assembleDebug :app:android:lintDebug :app:android:testDebugUnitTest --max-workers=2

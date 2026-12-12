@@ -1,8 +1,5 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +36,8 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.ReceivedFileHistoryEntry
 import com.lumina.ui.platform.displayFileName
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -233,7 +233,12 @@ private fun ReceivedFileRow(
     val folder = entry.itemKind == TransferItemKind.Folder
     val details: @Composable (Modifier) -> Unit = { modifier ->
         Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(if (folder) OmarchyHomeIcons.Folder else OmarchyHomeIcons.File, null, Modifier.size(LuminaIconSize.Medium), tint = colors.onSurfaceVariant)
+            Icon(
+                if (folder) OmarchyHomeIcons.Folder else OmarchyHomeIcons.File,
+                null,
+                Modifier.size(LuminaIconSize.Medium),
+                tint = colors.onSurfaceVariant,
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(entry.displayFileName(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(

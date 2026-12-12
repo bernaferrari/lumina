@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
-import com.lumina.ui.theme.LuminaTheme
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionShortcut
@@ -26,13 +25,14 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.menu_default_agent_item
-import com.lumina.ui.res.desktop_workspace_layout
 import com.lumina.ui.res.default_workspace_layout
+import com.lumina.ui.res.desktop_workspace_layout
+import com.lumina.ui.res.menu_default_agent_item
 import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.sui_palette_screen_on_title
 import com.lumina.ui.testing.l10n
+import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -215,10 +215,19 @@ class HyprlandSessionTest {
 
     @Test fun repeatedBindingsAndIncompleteMenuBranchesStillProduceUniqueUsableResults() {
         val bind = snapshot.keybinds.first()
-        val entries = paletteEntries(snapshot.copy(
-            keybinds = listOf(bind, bind, bind.copy(description = "Launch shell")),
-            menu = listOf(DesktopCompanionMenuItem("orphan", parentId = "missing", label = "Hidden", action = DesktopCompanionAction("menu_action", "orphan"))),
-        ))
+        val entries = paletteEntries(
+            snapshot.copy(
+                keybinds = listOf(bind, bind, bind.copy(description = "Launch shell")),
+                menu = listOf(
+                    DesktopCompanionMenuItem(
+                        "orphan",
+                        parentId = "missing",
+                        label = "Hidden",
+                        action = DesktopCompanionAction("menu_action", "orphan"),
+                    ),
+                ),
+            ),
+        )
         assertEquals(entries.map { it.key }.distinct().size, entries.size)
         assertEquals(2, entries.count { it.kind == PaletteKind.Keybind })
         assertTrue(filterPalette(entries, "Hidden").isEmpty())

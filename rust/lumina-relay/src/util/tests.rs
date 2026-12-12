@@ -387,3 +387,45 @@ fn trusted_proxy_cidrs_reject_out_of_range_prefixes_and_canonicalize_exact_ips()
     assert!(ip_trusted_by("192.0.2.8".parse().unwrap(), &mapped_cidr));
     assert!(!ip_trusted_by("192.0.3.8".parse().unwrap(), &mapped_cidr));
 }
+
+#[test]
+fn absent_stun_setting_keeps_relay_default() {
+    if isolated_environment(&[
+        ("STUN_URLS", None),
+        ("STUN_URL", None),
+        ("TURN_URLS", Some("")),
+    ]) {
+        return;
+    }
+    assert_eq!(configured_stun_urls(), ["stun:stun.l.google.com:19302"]);
+    assert_eq!(ice_servers()[0]["urls"][0], "stun:stun.l.google.com:19302");
+}
+
+#[test]
+fn explicit_empty_ice_settings_override_legacy_urls_for_host_only_sessions() {
+    if isolated_environment(&[
+        ("STUN_URLS", Some("")),
+        ("STUN_URL", Some("stun:old.example")),
+        ("TURN_URLS", Some("")),
+        ("TURN_URL", Some("turn:old.example")),
+    ]) {
+        return;
+    }
+    assert!(configured_stun_urls().is_empty());
+    assert!(configured_turn_urls().is_empty());
+    assert!(ice_servers_for_user("session").is_empty());
+}
+
+#[test]
+fn private_stun_setting_is_the_entire_advertisement() {
+    if isolated_environment(&[
+        ("STUN_URLS", None),
+        ("STUN_URL", Some("stun:192.168.1.2:3478")),
+        ("TURN_URLS", Some("")),
+    ]) {
+        return;
+    }
+    let servers = ice_servers();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0]["urls"][0], "stun:192.168.1.2:3478");
+}

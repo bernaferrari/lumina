@@ -1,7 +1,5 @@
 package com.lumina.ui.security
 
-import com.lumina.ui.theme.LuminaIconSize
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +12,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +43,7 @@ import com.lumina.ui.components.OmarchyFilledTonalButton
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -201,8 +201,15 @@ fun AppLockScreen(
                     onClick = { requestBiometrics(showFailure = true) },
                     enabled = !biometricInProgress,
                 ) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fingerprint, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Small))
-                    Text(stringResource(Res.string.ui_use_biometrics_7827a5), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Fingerprint,
+                        contentDescription = null,
+                        modifier = Modifier.size(LuminaIconSize.Small),
+                    )
+                    Text(
+                        stringResource(Res.string.ui_use_biometrics_7827a5),
+                        modifier = Modifier.padding(start = ButtonDefaults.IconSpacing),
+                    )
                 }
             }
         }

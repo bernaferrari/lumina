@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
@@ -12,6 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 @Composable

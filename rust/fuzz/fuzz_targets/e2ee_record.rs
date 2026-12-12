@@ -7,9 +7,9 @@ use libfuzzer_sys::fuzz_target;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::handshake::{decode_frame, transcript};
 use lumina_crypto::{
-    AuthProof, ClientHello, Decryptor, Encryptor, HANDSHAKE_VERSION, KeyPair, MOQ_SALT_PREFIX_LEN,
-    ServerHello, decrypt_video_packet, decrypt_video_packet_unordered, encrypt_video_packet,
-    server_session_secret, split_moq_salt_prefix, verify_client,
+    AuthProof, ClientHello, Decryptor, Encryptor, KeyPair, MOQ_SALT_PREFIX_LEN, ServerHello,
+    decrypt_video_packet, decrypt_video_packet_unordered, encrypt_video_packet,
+    server_hybrid_exchange, split_moq_salt_prefix, verify_client,
 };
 
 const KEY: [u8; 32] = [0x42; 32];
@@ -157,16 +157,13 @@ fn handshake(data: &[u8]) {
         public_key: vec![9; 32],
         secret_key: vec![7; 32],
     };
-    let server_hello = ServerHello {
-        version: HANDSHAKE_VERSION,
-        pubkey: server.public_key_base64(),
-        random: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
-    };
-    let _ = transcript(&hello, &server_hello);
-    let Ok(secret) = server_session_secret(&server, &hello, &server_hello, b"fuzz-credential")
-    else {
+    let Ok((server_hello, hybrid)) = server_hybrid_exchange(&server, &hello) else {
         return;
     };
+    let Ok(t) = transcript(&hello, &server_hello) else {
+        return;
+    };
+    let secret = hybrid.session_secret(b"fuzz-credential", &t);
     if let Ok((proof, _)) = decode_frame::<AuthProof>(&data[used..]) {
         assert!(
             !verify_client(&secret, &proof),

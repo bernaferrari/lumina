@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -20,6 +19,7 @@ import com.lumina.ui.res.*
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
+import com.lumina.ui.theme.LuminaCorners
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs

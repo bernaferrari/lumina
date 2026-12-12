@@ -1,10 +1,9 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.*
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +24,7 @@ import com.lumina.ui.components.modalAction
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /**

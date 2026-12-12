@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,13 +6,7 @@ use std::sync::mpsc::{TrySendError, sync_channel};
 use std::thread;
 use std::time::Instant;
 
-use lumina_core::control::{
-    AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
-    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_INPUT, MSG_LIST_DISPLAYS,
-    MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY, MSG_SELECT_DISPLAY_PROVEN, MSG_STREAM_CONFIG,
-    MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
-};
-use lumina_core::host_authorization::{EmbeddedControlRoute, embedded_control_scope};
+use lumina_core::control::{AudioFramePayload, ControlMessage, DisplayInfo};
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_packet};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
@@ -22,132 +15,24 @@ use parking_lot::Mutex;
 
 use crate::{LuminaEncodedPacket, LuminaFfiError};
 
-#[uniffi::export(callback_interface)]
-pub trait HostInputCallback: Send + Sync {
-    fn on_input_json(&self, json: String, admission: Arc<NativeHostInputAdmission>);
-}
-
-/// Depth of the reversed-input marshal queue. Input events are high-rate
-/// (pointer moves); the queue absorbs bursts while the Kotlin callback is
-/// busy, and drops the *oldest* pending event (with a counter) at capacity so
-/// the freshest gesture always reaches the host app next.
-const HOST_INPUT_QUEUE_CAPACITY: usize = 256;
-const HOST_INPUT_QUEUE_BYTES: usize = 8 * 1024 * 1024;
-
-/// Bounded mailbox: one parking_lot mutex + condvar over a deque, with a
-/// dropped-events counter. Producers only ever lock-push-notify (they never
-/// block); the single drain thread waits on the condvar.
-struct HostInputQueue {
-    events: Mutex<VecDeque<HostInputEvent>>,
-    ready: parking_lot::Condvar,
-    dropped: AtomicU64,
-    queued_bytes: AtomicUsize,
-}
-
-impl HostInputQueue {
-    fn push(&self, event: HostInputEvent) {
-        let mut events = self.events.lock();
-        if event.json.len() > HOST_INPUT_QUEUE_BYTES {
-            return;
-        }
-        while events.len() >= HOST_INPUT_QUEUE_CAPACITY
-            || self
-                .queued_bytes
-                .load(Ordering::Relaxed)
-                .saturating_add(event.json.len())
-                > HOST_INPUT_QUEUE_BYTES
-        {
-            // Drop-oldest: the freshest gesture must be the next one the
-            // host app sees, and the counter keeps the loss observable.
-            if let Some(old) = events.pop_front() {
-                self.queued_bytes
-                    .fetch_sub(old.json.len(), Ordering::Relaxed);
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        self.queued_bytes
-            .fetch_add(event.json.len(), Ordering::Relaxed);
-        events.push_back(event);
-        self.ready.notify_one();
-    }
-
-    fn pop(&self) -> HostInputEvent {
-        let mut events = self.events.lock();
-        loop {
-            if let Some(event) = events.pop_front() {
-                self.queued_bytes
-                    .fetch_sub(event.json.len(), Ordering::Relaxed);
-                return event;
-            }
-            self.ready.wait(&mut events);
-        }
-    }
-
-    fn take_dropped(&self) -> u64 {
-        self.dropped.swap(0, Ordering::Relaxed)
-    }
-}
-
-static HOST_INPUT_CALLBACK: std::sync::LazyLock<Mutex<Option<Arc<dyn HostInputCallback>>>> =
-    std::sync::LazyLock::new(|| Mutex::new(None));
-
-#[uniffi::export]
-pub fn set_host_input_callback(callback: Box<dyn HostInputCallback>) {
-    *HOST_INPUT_CALLBACK.lock() = Some(Arc::from(callback));
-}
-
-static HOST_INPUT_QUEUE: std::sync::LazyLock<Arc<HostInputQueue>> =
-    std::sync::LazyLock::new(|| {
-        Arc::new(HostInputQueue {
-            events: Mutex::new(VecDeque::new()),
-            ready: parking_lot::Condvar::new(),
-            dropped: AtomicU64::new(0),
-            queued_bytes: AtomicUsize::new(0),
-        })
-    });
-
-/// Guards the one-time spawn of the drain thread that owns callback
-/// invocation. Started lazily on first reversed input so sessions that never
-/// reverse control pay nothing.
-static HOST_INPUT_DRAIN_STARTED: AtomicBool = AtomicBool::new(false);
-
-fn ensure_host_input_drain_thread() {
-    if HOST_INPUT_DRAIN_STARTED.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let queue = Arc::clone(&HOST_INPUT_QUEUE);
-    thread::spawn(move || {
-        loop {
-            let event = queue.pop();
-            let dropped = queue.take_dropped();
-            if dropped > 0 {
-                tracing::warn!(
-                    "host input callback lagged; dropped {dropped} oldest event(s) at capacity {}",
-                    HOST_INPUT_QUEUE_CAPACITY
-                );
-            }
-            let callback = HOST_INPUT_CALLBACK.lock().clone();
-            match callback.filter(|_| event.authority.is_current()) {
-                Some(callback) => {
-                    callback.on_input_json(
-                        event.json,
-                        Arc::new(NativeHostInputAdmission {
-                            authority: event.authority,
-                        }),
-                    );
-                }
-                _ => {
-                    tracing::debug!("host input dropped (no injector registered)");
-                }
-            }
-        }
-    });
-}
-
+mod control_loop;
 mod input_admission;
+mod input_queue;
 mod media;
 pub(crate) mod private_paths;
+
+use control_loop::run_host_control_loop;
 pub use input_admission::NativeHostInputAdmission;
+pub(crate) use input_queue::host_forward_viewer_input;
+#[cfg(test)]
+use input_queue::{HOST_INPUT_CALLBACK, HOST_INPUT_QUEUE};
+use input_queue::{HostInputAuthority, host_forward_granted_control};
+#[cfg(test)]
+pub(crate) use input_queue::{HostInputCallback, set_host_input_callback};
+#[cfg(feature = "webrtc")]
+pub(crate) use input_queue::{
+    host_forward_granted_transport_clipboard, host_forward_granted_transport_input,
+};
 use media::HostVideoReady;
 pub use media::configure_host_video;
 #[cfg(feature = "webrtc")]
@@ -190,7 +75,7 @@ struct HostEngineState {
     stream_max_fps: AtomicU32,
     host_grant: Option<HostGrantSnapshot>,
     host_certificate: Option<Vec<u8>>,
-    /// The listener's certificate and key; signs version 3 handshakes on
+    /// The listener's certificate and key; signs bound handshakes on
     /// both the QUIC listener and relay sessions.
     host_identity: Option<Arc<lumina_transport::HostIdentity>>,
     video_ready: Option<HostVideoReady>,
@@ -298,207 +183,6 @@ static HOST_AUDIO_TX: std::sync::LazyLock<
     Mutex<Option<tokio::sync::mpsc::Sender<AudioFramePayload>>>,
 > = std::sync::LazyLock::new(|| Mutex::new(None));
 
-struct HostInputEvent {
-    json: String,
-    authority: HostInputAuthority,
-}
-
-enum HostInputAuthority {
-    Grant {
-        grant: HostGrantSnapshot,
-        scope: &'static str,
-        connection: HostInputConnection,
-    },
-    ViewerTransport(crate::transport_registry::TransportLease),
-}
-
-enum HostInputConnection {
-    Direct {
-        generation: u64,
-        lifetime: Arc<HostLifetime>,
-    },
-    #[cfg(feature = "webrtc")]
-    Transport(crate::transport_registry::TransportLease),
-}
-
-impl HostInputConnection {
-    fn is_current(&self, scope: &str) -> bool {
-        match self {
-            Self::Direct {
-                generation,
-                lifetime,
-            } => {
-                let host = HOST.lock();
-                !lifetime.stopped.load(Ordering::SeqCst)
-                    && host.session_generation.load(Ordering::SeqCst) == *generation
-                    && host.session.as_ref().is_some_and(|session| {
-                        Arc::ptr_eq(&session.lifetime, lifetime)
-                            && (scope != "input" || !session.switched_sides.load(Ordering::SeqCst))
-                    })
-            }
-            #[cfg(feature = "webrtc")]
-            Self::Transport(transport) => crate::engine::transport_is_current(transport),
-        }
-    }
-}
-
-impl HostInputAuthority {
-    fn permits_json(&self, json: &str) -> bool {
-        if json.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-            return false;
-        }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-            return false;
-        };
-        let Some(kind) = value.get("type").and_then(serde_json::Value::as_str) else {
-            return false;
-        };
-        if matches!(
-            self,
-            Self::Grant {
-                scope: "clipboard",
-                ..
-            }
-        ) {
-            return kind == "clipboard";
-        }
-        match kind {
-            "mouse_move" | "mouse_button" | "mouse_scroll" | "key" | "touch" | "stylus" => {
-                json.len() <= 64 * 1024
-            }
-            "text" | "paste_text" => value
-                .get("text")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|text| {
-                    !text.is_empty() && text.len() <= 16 * 1024 && !text.contains('\0')
-                }),
-            _ => false,
-        }
-    }
-
-    fn is_current(&self) -> bool {
-        match self {
-            Self::Grant {
-                grant,
-                scope,
-                connection,
-            } => {
-                grant.allows(scope) && host_grant_is_current(grant) && connection.is_current(scope)
-            }
-            Self::ViewerTransport(transport) => crate::engine::transport_is_current(transport),
-        }
-    }
-}
-
-fn enqueue_host_input(json: String, authority: HostInputAuthority) {
-    // Recheck at callback delivery: queued controls must not outlive the
-    // invitation or authenticated reverse-control transport that accepted them.
-    if authority.is_current() && authority.permits_json(&json) {
-        ensure_host_input_drain_thread();
-        HOST_INPUT_QUEUE.push(HostInputEvent { json, authority });
-    }
-}
-
-#[cfg(feature = "webrtc")]
-pub(crate) fn host_forward_granted_transport_input(
-    json: String,
-    grant: &HostGrantSnapshot,
-    transport: crate::transport_registry::TransportLease,
-) {
-    enqueue_host_input(
-        json,
-        HostInputAuthority::Grant {
-            grant: grant.clone(),
-            scope: "input",
-            connection: HostInputConnection::Transport(transport),
-        },
-    );
-}
-
-#[cfg(feature = "webrtc")]
-pub(crate) fn host_forward_granted_transport_clipboard(
-    text: String,
-    grant: &HostGrantSnapshot,
-    transport: crate::transport_registry::TransportLease,
-) {
-    enqueue_host_input(
-        serde_json::json!({"type":"clipboard", "text":text}).to_string(),
-        HostInputAuthority::Grant {
-            grant: grant.clone(),
-            scope: "clipboard",
-            connection: HostInputConnection::Transport(transport),
-        },
-    );
-}
-
-fn host_forward_granted_control(
-    json: String,
-    grant: &HostGrantSnapshot,
-    scope: &'static str,
-    generation: u64,
-    lifetime: &Arc<HostLifetime>,
-) {
-    enqueue_host_input(
-        json,
-        HostInputAuthority::Grant {
-            grant: grant.clone(),
-            scope,
-            connection: HostInputConnection::Direct {
-                generation,
-                lifetime: lifetime.clone(),
-            },
-        },
-    );
-}
-
-pub(crate) fn host_forward_viewer_input(
-    json: String,
-    transport: crate::transport_registry::TransportLease,
-) {
-    enqueue_host_input(json, HostInputAuthority::ViewerTransport(transport));
-}
-
-fn apply_direct_capture_control(
-    grant: &HostGrantSnapshot,
-    generation: u64,
-    lifetime: &Arc<HostLifetime>,
-    kind: u8,
-) -> lumina_core::error::Result<()> {
-    let host = HOST.lock();
-    let session = host
-        .session
-        .as_ref()
-        .ok_or_else(|| lumina_core::error::LuminaError::Auth("Host permission ended.".into()))?;
-    let scope = if kind == MSG_SWITCH_SIDES {
-        "input"
-    } else {
-        "view"
-    };
-    if !host.owns_grant(grant)
-        || !grant.allows(scope)
-        || host.session_generation.load(Ordering::SeqCst) != generation
-        || lifetime.stopped.load(Ordering::SeqCst)
-        || !Arc::ptr_eq(&session.lifetime, lifetime)
-    {
-        return Err(lumina_core::error::LuminaError::Auth(
-            "Host permission ended.".into(),
-        ));
-    }
-    match kind {
-        MSG_SWITCH_SIDES => {
-            let enabled = !session.switched_sides.load(Ordering::SeqCst);
-            session.switched_sides.store(enabled, Ordering::SeqCst);
-            tracing::info!(
-                "host switch-sides: input reversed ({})",
-                if enabled { "active" } else { "inactive" }
-            );
-        }
-        MSG_REQUEST_KEYFRAME => host.keyframe_requested.store(true, Ordering::SeqCst),
-        _ => unreachable!("only direct capture mutations are dispatched here"),
-    }
-    Ok(())
-}
-
 /// Whether reverse control is active on the host.
 #[uniffi::export]
 pub fn host_switched_sides() -> bool {
@@ -521,196 +205,6 @@ pub(crate) fn display_selection_is_valid(index: usize, display_count: usize) -> 
 #[uniffi::export]
 pub fn host_selected_display() -> u32 {
     u32::try_from(HOST.lock().selected_display.load(Ordering::SeqCst)).unwrap_or(u32::MAX)
-}
-
-async fn run_host_control_loop(
-    mut stream: ControlStream,
-    displays: Vec<DisplayInfo>,
-    session_generation: u64,
-    grant: HostGrantSnapshot,
-    mut audio_rx: tokio::sync::mpsc::Receiver<AudioFramePayload>,
-    session_lifetime: Arc<HostLifetime>,
-) -> lumina_core::error::Result<()> {
-    // On ANY exit (send/recv error, or the audio channel closing), drop the
-    // installed session so host_is_viewer_connected() reports false and
-    // host_send_video_packet stops hitting a disconnected channel — unless a
-    // newer viewer has already replaced this session.
-    let result = run_host_control_loop_inner(
-        &mut stream,
-        &displays,
-        &mut audio_rx,
-        session_generation,
-        &grant,
-        &session_lifetime,
-    )
-    .await;
-    HOST.lock().clear_session_if_current(session_generation);
-    result
-}
-
-async fn run_host_control_loop_inner(
-    stream: &mut ControlStream,
-    displays: &[DisplayInfo],
-    audio_rx: &mut tokio::sync::mpsc::Receiver<AudioFramePayload>,
-    session_generation: u64,
-    grant: &HostGrantSnapshot,
-    session_lifetime: &Arc<HostLifetime>,
-) -> lumina_core::error::Result<()> {
-    stream
-        .send_message(&ControlMessage::display_list(displays))
-        .await?;
-
-    let supported_files = stream.file_transfer_status_enabled();
-    let file_grant = grant.clone();
-    let file_lifetime = session_lifetime.clone();
-    let files = lumina_transport::file_transfers::FileTransferSession::new(
-        lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
-        supported_files,
-    )
-    .with_admission_guard(Arc::new(move || {
-        let state = HOST.lock();
-        state.owns_grant(&file_grant)
-            && file_grant.allows("file_transfer")
-            && !file_lifetime.stopped.load(Ordering::SeqCst)
-            && state.session_generation.load(Ordering::SeqCst) == session_generation
-            && state
-                .session
-                .as_ref()
-                .is_some_and(|session| Arc::ptr_eq(&session.lifetime, &file_lifetime))
-    }));
-    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
-    let result = async {
-    loop {
-        tokio::select! {
-            biased;
-            result = files.wait_finished() => { result?; return Ok(()); }
-            _ = grant.cancelled() => return Err(lumina_core::error::LuminaError::Auth("Host permission ended.".into())),
-            audio = audio_rx.recv() => {
-                match audio {
-                    Some(frame) => {
-                        stream
-                            .send_message(&ControlMessage::audio_frame(&frame))
-                            .await?;
-                    }
-                    None => return Ok(()),
-                }
-            }
-            message_result = stream.recv_message() => {
-                let message = message_result?;
-                let Some(scope) = embedded_control_scope(message.kind, EmbeddedControlRoute::Direct) else {
-                    return Err(lumina_core::error::LuminaError::Auth("Unsupported host control.".into()));
-                };
-                if !host_grant_is_current(grant) || !grant.allows(scope) ||
-                    HOST.lock().session_generation.load(Ordering::SeqCst) != session_generation {
-                    return Err(lumina_core::error::LuminaError::Auth("Host permission ended.".into()));
-                }
-                #[cfg(test)]
-                let _dispatch_guard = tests::pause_admitted_control(message.kind).await;
-                if files.try_submit(&message, grant.allows("file_transfer"))? { continue; }
-                match message.kind {
-            MSG_LIST_DISPLAYS => {
-                stream
-                    .send_message(&ControlMessage::display_list(displays))
-                    .await?;
-            }
-            MSG_CLIPBOARD => {
-                if let Ok(text) = message.clipboard_text()
-                    && !text.is_empty() {
-                        tracing::info!("host clipboard from viewer ({} chars)", text.len());
-                        host_forward_granted_control(
-                            serde_json::json!({ "type": "clipboard", "text": text }).to_string(),
-                            grant,
-                            "clipboard",
-                            session_generation,
-                            session_lifetime,
-                        );
-                    }
-            }
-            MSG_SELECT_DISPLAY_PROVEN => {
-                if let Ok(request) = message.parse_select_display()
-                    && let Some(reply) = ControlMessage::display_selection(&request, false)
-                {
-                    stream.send_message(&reply).await?;
-                }
-            }
-            MSG_SELECT_DISPLAY => match message.parse_select_display() {
-                Ok(request) => {
-                    let index = request.index;
-                    let mut accepted = false;
-                    if display_selection_is_valid(index, displays.len()) {
-                        let state = HOST.lock();
-                        if state.owns_grant(grant) && state.session_generation.load(Ordering::SeqCst) == session_generation {
-                            state.selected_display.store(index, Ordering::SeqCst);
-                            accepted = true;
-                        }
-                    } else {
-                        tracing::warn!(
-                            "rejecting out-of-range display selection {index} (have {})",
-                            displays.len()
-                        );
-                    }
-                    if let Some(reply) = ControlMessage::display_selection(&request, accepted) {
-                        stream.send_message(&reply).await?;
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!("invalid display selection on mobile host: {error}")
-                }
-            },
-            MSG_REQUEST_KEYFRAME => apply_direct_capture_control(grant, session_generation, session_lifetime, message.kind)?,
-            MSG_STREAM_CONFIG => match message.parse_stream_config() {
-                Ok(config) => {
-                    let state = HOST.lock();
-                    if state.owns_grant(grant) && state.session_generation.load(Ordering::SeqCst) == session_generation
-                        && state.session.as_ref().is_some_and(|session|
-                            !session.lifetime.stopped.load(Ordering::SeqCst)
-                            && Arc::ptr_eq(&session.grant.stop, &grant.stop))
-                    {
-                        state.apply_stream_config(config.max_width, config.max_height, config.bitrate_kbps, config.max_fps);
-                    }
-                },
-                Err(error) => tracing::warn!("invalid stream config on mobile host: {error}"),
-            },
-            MSG_INPUT => match message.parse_input_json() {
-                Ok(json) => {
-                    // Reverse control active: stop injecting input locally.
-                    if !host_switched_sides() {
-                        host_forward_granted_control(json, grant, "input", session_generation, session_lifetime);
-                    }
-                }
-                Err(error) => tracing::warn!("invalid input on mobile host: {error}"),
-            },
-            MSG_SWITCH_SIDES => {
-                apply_direct_capture_control(grant, session_generation, session_lifetime, message.kind)?;
-            },
-            MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
-                Ok(cursor) => {
-                    stream
-                        .send_message(&ControlMessage::collab_cursor(&cursor))
-                        .await?;
-                }
-                Err(error) => tracing::warn!("invalid collab cursor on mobile host: {error}"),
-            },
-            MSG_COLLAB_PARTICIPANT => match message.parse_collab_participant() {
-                Ok(participant) => {
-                    stream
-                        .send_message(&ControlMessage::collab_participant(&participant))
-                        .await?;
-                }
-                Err(error) => tracing::warn!("invalid collab participant on mobile host: {error}"),
-            },
-            MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO => {
-                tracing::trace!("host relayed control message {}", message.kind);
-            }
-            MSG_DISPLAY_LIST => {}
-            other => tracing::warn!("host ignoring control message {other}"),
-                }
-            }
-        }
-    }
-    }.await;
-    let cleanup = files.shutdown().await;
-    result.and(cleanup)
 }
 
 mod listener;

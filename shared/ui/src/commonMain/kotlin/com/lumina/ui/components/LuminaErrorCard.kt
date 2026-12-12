@@ -1,8 +1,5 @@
 package com.lumina.ui.components
 
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -14,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,8 +25,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -87,7 +86,11 @@ fun LuminaErrorCard(
                 ) {
                     OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.dismiss)) }
                     OmarchyButton(onClick = onRetry, enabled = retryEnabled) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null, Modifier.size(LuminaIconSize.Small))
+                        Icon(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Refresh,
+                            contentDescription = null,
+                            Modifier.size(LuminaIconSize.Small),
+                        )
                         Text(stringResource(Res.string.ux_try_again), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
                     }
                 }

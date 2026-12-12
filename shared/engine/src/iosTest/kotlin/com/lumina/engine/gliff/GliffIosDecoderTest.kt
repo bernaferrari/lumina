@@ -8,13 +8,13 @@ import com.lumina.engine.decode.EncodedVideoPacket
 import com.lumina.engine.decode.createOwnedSurfaceDecoder
 import com.lumina.engine.platform.GliffPlatform
 import com.lumina.engine.rust.FfiException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 
 class GliffIosDecoderTest {
     private val redIdr = hex(
@@ -43,7 +43,9 @@ class GliffIosDecoderTest {
         val decoderA = createOwnedSurfaceDecoder(
             VideoCodec.H264,
             onRecoveryNeeded = {},
-            onDecodedFrame = { frame -> decodedA.trySend(Decoded(frame.width, frame.height, frame.timestampUs, frame.nativeSessionGeneration)) },
+            onDecodedFrame = { frame ->
+                decodedA.trySend(Decoded(frame.width, frame.height, frame.timestampUs, frame.nativeSessionGeneration))
+            },
             factory = { codec, id, recovery, callback ->
                 ownerA = id
                 com.lumina.engine.decode.createPlatformVideoDecoder(codec, id, recovery, callback)
@@ -52,7 +54,9 @@ class GliffIosDecoderTest {
         val decoderB = createOwnedSurfaceDecoder(
             VideoCodec.H264,
             onRecoveryNeeded = {},
-            onDecodedFrame = { frame -> decodedB.trySend(Decoded(frame.width, frame.height, frame.timestampUs, frame.nativeSessionGeneration)) },
+            onDecodedFrame = { frame ->
+                decodedB.trySend(Decoded(frame.width, frame.height, frame.timestampUs, frame.nativeSessionGeneration))
+            },
             factory = { codec, id, recovery, callback ->
                 ownerB = id
                 com.lumina.engine.decode.createPlatformVideoDecoder(codec, id, recovery, callback)

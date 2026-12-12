@@ -1,6 +1,6 @@
 //! Authenticated E2EE handshake driver over a control channel.
 //!
-//! [`client_handshake`] / [`server_handshake`] exchange ephemeral X25519 keys,
+//! [`client_handshake`] / [`server_handshake`] exchange ephemeral X25519 and ML-KEM-768 keys,
 //! derive a [`SessionSecret`] bound to the shared credential + transcript, and
 //! mutually authenticate. On success they call [`ControlStream::enable_crypto`]
 //! for both QUIC and WebRTC control channels. The entire authentication
@@ -18,10 +18,9 @@ use std::pin::Pin;
 use lumina_core::control::{ControlMessage, MSG_HANDSHAKE, parse_bounded_json};
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{
-    AuthProof, ClientHello, HANDSHAKE_VERSION, HANDSHAKE_VERSION_BOUND, HandshakeBinding, KeyPair,
-    LABEL_CTRL_C2S, LABEL_CTRL_S2C, ServerHello, SessionSecret, client_proof,
-    client_session_secret_for, host_signature_message, server_ecdh, server_proof, verify_client,
-    verify_server,
+    AuthProof, ClientHello, HANDSHAKE_VERSION, HandshakeBinding, KeyPair, LABEL_CTRL_C2S,
+    LABEL_CTRL_S2C, PqKeyPair, ServerHello, SessionSecret, client_proof, client_session_secret_for,
+    host_signature_message, server_hybrid_exchange, server_proof, verify_client, verify_server,
 };
 
 pub use crate::host_identity::{HostIdentity, HostPin};
@@ -55,14 +54,15 @@ pub trait HandshakeIo: Send {
 
 /// Authentication result when a host accepts one of several independent
 /// device credentials. The credential itself never leaves the handshake.
+/// Every session uses post-quantum hybrid key exchange (`X25519` + `ML-KEM-768`).
 pub struct AuthenticatedSession {
     pub secret: SessionSecret,
     pub credential_id: String,
-    /// Whether the viewer ran the bound, host-signed handshake (version 3).
+    /// Whether the viewer ran a channel- and host-signed bound handshake.
     pub bound: bool,
 }
 
-/// What a host proves in a version 3 handshake: its identity, over the
+/// What a host proves in a bound handshake: its identity, over the
 /// binding of the channel the handshake runs on.
 #[derive(Clone, Copy)]
 pub struct HostProof<'a> {
@@ -70,7 +70,7 @@ pub struct HostProof<'a> {
     pub channel_binding: [u8; 32],
 }
 
-/// What a viewer requires in a version 3 handshake.
+/// What a viewer requires in a bound handshake.
 #[derive(Clone, Copy)]
 pub struct ViewerExpectation<'a> {
     pub host_pin: &'a HostPin,
@@ -142,16 +142,39 @@ async fn send_handshake<T: serde::Serialize>(io: &mut dyn HandshakeIo, message: 
     .await
 }
 
-async fn recv_handshake<T: serde::de::DeserializeOwned>(io: &mut dyn HandshakeIo) -> Result<T> {
+async fn recv_handshake_payload(io: &mut dyn HandshakeIo) -> Result<Vec<u8>> {
     let message = io.recv_msg().await?;
     if message.kind != MSG_HANDSHAKE {
         return Err(LuminaError::Auth("expected handshake message".into()));
     }
-    // Read before authentication: the same JSON budget as every other payload.
-    parse_bounded_json(&message.payload).map_err(|error| LuminaError::Auth(error.to_string()))
+    Ok(message.payload)
 }
 
-/// Viewer side over any [`HandshakeIo`], unbound (version 2).
+async fn recv_hello<T: serde::de::DeserializeOwned>(io: &mut dyn HandshakeIo) -> Result<T> {
+    #[derive(serde::Deserialize)]
+    struct HelloVersion {
+        version: u8,
+    }
+
+    // Check the version before requiring fields specific to this protocol.
+    // The bounded parse validates the entire payload, including ignored fields.
+    let payload = recv_handshake_payload(io).await?;
+    let header: HelloVersion =
+        parse_bounded_json(&payload).map_err(|error| LuminaError::Auth(error.to_string()))?;
+    if header.version != HANDSHAKE_VERSION {
+        return Err(LuminaError::NegotiationFailed(
+            "Update Lumina on both devices to establish this secure connection.".into(),
+        ));
+    }
+    serde_json::from_slice(&payload).map_err(|error| LuminaError::Auth(error.to_string()))
+}
+
+async fn recv_proof(io: &mut dyn HandshakeIo) -> Result<AuthProof> {
+    let payload = recv_handshake_payload(io).await?;
+    parse_bounded_json(&payload).map_err(|error| LuminaError::Auth(error.to_string()))
+}
+
+/// Viewer side over any [`HandshakeIo`], unbound.
 ///
 /// Only for peers that have no host identity to check: the browser screen
 /// pairing (whose host is a web page) and tests. A viewer holding a pin uses
@@ -168,9 +191,9 @@ pub async fn client_handshake_io(
     .map_err(|_| LuminaError::Transport("computer authentication timed out".into()))?
 }
 
-/// Viewer side over any [`HandshakeIo`], bound (version 3): the host must
-/// present the pinned certificate and sign the transcript, which includes the
-/// channel binding. There is no fallback to version 2.
+/// Viewer side over any [`HandshakeIo`], bound: the host must present the
+/// pinned certificate and sign the transcript, which includes the channel
+/// binding. There is no fallback to an unbound handshake.
 pub async fn client_handshake_io_bound(
     io: &mut dyn HandshakeIo,
     credential: &[u8],
@@ -184,7 +207,7 @@ pub async fn client_handshake_io_bound(
     .map_err(|_| LuminaError::Transport("computer authentication timed out".into()))?
 }
 
-/// Viewer side over a pinned QUIC connection: version 3 bound to its TLS exporter.
+/// Viewer side over a pinned QUIC connection: bound to its TLS exporter.
 pub async fn client_handshake_pinned(
     stream: &mut ControlStream,
     connection: &QuicConnection,
@@ -209,14 +232,16 @@ async fn client_handshake_inner(
     expectation: Option<ViewerExpectation<'_>>,
 ) -> Result<SessionSecret> {
     let keypair = KeyPair::generate()?;
-    let hello = match expectation {
-        Some(_) => ClientHello::new_bound(&keypair)?,
-        None => ClientHello::new(&keypair)?,
+    let pq_keypair = PqKeyPair::generate()?;
+    let hello = if expectation.is_some() {
+        ClientHello::new_bound(&keypair, &pq_keypair)?
+    } else {
+        ClientHello::new(&keypair, &pq_keypair)?
     };
     send_handshake(io, &hello).await?;
-    let server_hello: ServerHello = match recv_handshake(io).await {
+    let server_hello: ServerHello = match recv_hello(io).await {
         Ok(reply) => reply,
-        // An older host drops a version 3 hello without answering. That is
+        // An incompatible host drops the hello without answering. That is
         // indistinguishable from a network failure, so it stays a transport
         // error (retryable), with a message that names the likely cause.
         Err(LuminaError::Transport(_)) if expectation.is_some() => {
@@ -224,9 +249,9 @@ async fn client_handshake_inner(
         }
         Err(error) => return Err(error),
     };
-    if server_hello.version != hello.version {
+    if server_hello.bound != hello.bound {
         return Err(LuminaError::NegotiationFailed(
-            "Update Lumina on both devices to establish this secure connection.".into(),
+            "This computer did not match the expected handshake binding.".into(),
         ));
     }
     let binding = expectation.map(|expectation| HandshakeBinding {
@@ -235,13 +260,14 @@ async fn client_handshake_inner(
     });
     let secret = client_session_secret_for(
         &keypair,
+        &pq_keypair,
         &hello,
         &server_hello,
         credential,
         binding.as_ref(),
     )?;
     send_handshake(io, &client_proof(&secret)).await?;
-    let proof: AuthProof = recv_handshake(io).await?;
+    let proof = recv_proof(io).await?;
     if !verify_server(&secret, &proof) {
         return Err(LuminaError::Auth(
             "server authentication proof did not verify".into(),
@@ -311,9 +337,9 @@ pub async fn server_handshake_io_with_credentials(
     server_handshake_io_bound(io, credentials, None).await
 }
 
-/// Host side that answers both versions: version 2 viewers as before, and
-/// version 3 viewers with `host`'s identity over its channel binding. Without
-/// `host`, a version 3 viewer is refused rather than answered unbound.
+/// Host side that answers both unbound and bound viewers, proving `host`'s
+/// identity over its channel binding when `bound` is set. Without `host`, a
+/// bound viewer is refused rather than answered unbound.
 pub async fn server_handshake_io_bound(
     io: &mut dyn HandshakeIo,
     credentials: &[(String, Vec<u8>)],
@@ -356,43 +382,37 @@ async fn server_handshake_inner(
     }
     let client_hello = tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        recv_handshake::<ClientHello>(io),
+        recv_hello::<ClientHello>(io),
     )
     .await
     .map_err(|_| LuminaError::Transport("viewer handshake timed out".into()))??;
-    let bound = match (client_hello.version, host) {
-        (HANDSHAKE_VERSION, _) => None,
-        (HANDSHAKE_VERSION_BOUND, Some(host)) => Some((
+    let bound = match (client_hello.bound, host) {
+        (false, _) => None,
+        (true, Some(host)) => Some((
             host,
             HandshakeBinding {
                 channel: host.channel_binding,
                 host_certificate_sha256: host.identity.fingerprint(),
             },
         )),
-        (HANDSHAKE_VERSION_BOUND, None) => {
+        (true, None) => {
             return Err(LuminaError::NegotiationFailed(
                 "This connection cannot prove the computer's identity yet.".into(),
-            ));
-        }
-        _ => {
-            return Err(LuminaError::NegotiationFailed(
-                "Update Lumina on both devices to establish a secure connection.".into(),
             ));
         }
     };
     let binding = bound.as_ref().map(|(_, binding)| binding);
     let keypair = KeyPair::generate()?;
-    let hello = ServerHello::answering(&keypair, &client_hello)?;
+    let (hello, hybrid_secret) = server_hybrid_exchange(&keypair, &client_hello)?;
     send_handshake(io, &hello).await?;
-    let proof: AuthProof = recv_handshake(io).await?;
-    // One key agreement; only the credential mix is redone per credential.
+    let proof = recv_proof(io).await?;
+    // One hybrid key agreement; only the credential mix is redone per credential.
     // Every credential is tried even after a match, so the time taken does
     // not reveal which slot matched.
     let transcript = lumina_crypto::handshake::transcript_for(&client_hello, &hello, binding)?;
-    let ecdh = server_ecdh(&keypair, &client_hello)?;
     let mut matched = None;
     for (id, credential) in credentials {
-        let secret = ecdh.session_secret(credential, &transcript);
+        let secret = hybrid_secret.session_secret(credential, &transcript);
         if verify_client(&secret, &proof) && matched.is_none() {
             matched = Some((id.clone(), secret));
         }
@@ -422,8 +442,8 @@ async fn server_handshake_inner(
     })
 }
 
-/// Viewer side. `credential` is the device password / access code (empty for
-/// ECDHE-only / transport-authenticated direct sessions).
+/// Viewer side. `credential` is the device password or access code.
+/// An empty credential still requires the hybrid key exchange.
 pub async fn client_handshake(
     stream: &mut ControlStream,
     credential: &[u8],
@@ -459,7 +479,7 @@ pub async fn server_handshake_webrtc_with_credentials(
     server_handshake_io_with_credentials(&mut io, credentials).await
 }
 
-/// Host side over a WebRTC control data channel, answering version 3 viewers
+/// Host side over a WebRTC control data channel, answering bound viewers
 /// with `identity` over the DTLS fingerprint binding.
 #[cfg(feature = "webrtc")]
 pub async fn server_handshake_webrtc_bound(
@@ -475,8 +495,8 @@ pub async fn server_handshake_webrtc_bound(
     server_handshake_io_bound(&mut io, credentials, host).await
 }
 
-/// Viewer side over a relay WebRTC connection to a pinned host (version 3,
-/// bound to both DTLS fingerprints as signalled).
+/// Viewer side over a relay WebRTC connection to a pinned host (bound to
+/// both DTLS fingerprints as signalled).
 #[cfg(feature = "webrtc")]
 pub async fn client_handshake_webrtc_pinned(
     connection: &WebRtcConnection,
@@ -552,13 +572,16 @@ mod tests {
             (true, None),
         ] {
             let pair = KeyPair::generate().unwrap();
+            let pq = PqKeyPair::generate().unwrap();
+            let dummy_client = ClientHello::new(&pair, &pq).unwrap();
+            let (dummy_server, _) = server_hybrid_exchange(&pair, &dummy_client).unwrap();
             let mut io = StallingHandshakeIo {
                 received: 0,
                 sent: 0,
                 stall_send,
                 first_hello: first_hello.then(|| ControlMessage {
                     kind: MSG_HANDSHAKE,
-                    payload: serde_json::to_vec(&ServerHello::new(&pair).unwrap()).unwrap(),
+                    payload: serde_json::to_vec(&dummy_server).unwrap(),
                 }),
                 crypto_enabled: false,
             };
@@ -582,13 +605,14 @@ mod tests {
     async fn stalled_server_proof_has_a_complete_authentication_deadline() {
         for stall_send in [Some(1), None] {
             let pair = KeyPair::generate().unwrap();
+            let pq = PqKeyPair::generate().unwrap();
             let mut io = StallingHandshakeIo {
                 received: 0,
                 sent: 0,
                 stall_send,
                 first_hello: Some(ControlMessage {
                     kind: MSG_HANDSHAKE,
-                    payload: serde_json::to_vec(&ClientHello::new(&pair).unwrap()).unwrap(),
+                    payload: serde_json::to_vec(&ClientHello::new(&pair, &pq).unwrap()).unwrap(),
                 }),
                 crypto_enabled: false,
             };

@@ -4,6 +4,7 @@
  * unified gateway WebSocket facade.
  */
 
+import { ProtocolVersionError } from "./errors.js";
 import { incompatibleVideoCodec } from "./session-intent.js";
 import { showFieldError } from "./connect-form.js";
 import { parseVideoPacket, encodeControlListDisplays } from "./protocol.js";
@@ -260,8 +261,12 @@ export function createViewerTransport({
       sessionAudio?.resetAudioState();
       sessionFiles.clearFileTransfers();
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof ProtocolVersionError) {
+        runtime.suppressAutoReconnect = true;
+        stopAutoReconnect();
+      }
       view.setStatus(message || "WebRTC connect failed", "error");
-      view.showOverlay(message || "Could not establish WebRTC session", true, { showReconnect: true });
+      view.showOverlay(message || "Could not establish WebRTC session", true, { showReconnect: !(error instanceof ProtocolVersionError), showBack: true });
       throw error;
     }
   }
@@ -319,7 +324,7 @@ export function createViewerTransport({
       console.warn("relay connect failed", error);
       const message = error instanceof Error ? error.message : String(error);
       view.setStatus(message || "Relay connect failed", "error");
-      view.showOverlay(message || "Could not connect via relay", true, { showReconnect: true });
+      view.showOverlay(message || "Could not connect via relay", true, { showReconnect: !(error instanceof ProtocolVersionError), showBack: true });
     }
   }
 

@@ -61,28 +61,35 @@ web-check:
 	./website/node_modules/.bin/tsc -p app/web/tsconfig.json --noEmit
 	node --test app/web/test/*.test.mjs
 
+.PHONY: fuzz-lock-check handshake-interop
+handshake-interop:
+	cargo test --locked --workspace --manifest-path rust/Cargo.toml --test web_handshake_interop -- --ignored
+
+fuzz-lock-check:
+	cargo metadata --locked --manifest-path rust/fuzz/Cargo.toml --format-version 1 > /dev/null
+
 # Fast developer gate: source-artifact and workflow checks, web unit tests, Rust,
 # ktlint, and desktop tests. Unlike `test`, it does not require an Android NDK
 # native JNI rebuild or current mobile JNI artifacts.
-check-quick: web-check
+check-quick: web-check fuzz-lock-check
 	bash scripts/check-source-artifacts.sh
 	python3 scripts/test-workflows.py
 	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 	cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
-	cargo test --workspace --manifest-path rust/Cargo.toml
+	LUMINA_TEST_SCRYPT_LOG_N=8 cargo test --locked --workspace --manifest-path rust/Cargo.toml
 	./gradlew ktlintCheck --no-daemon
 	$(MAKE) desktop-test
 
 # Mirrors CI: hermetic script gate (includes check-docs.sh), web tests, Rust and Kotlin suites.
 # check-android-jni.sh needs current JNI libraries from MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh.
-test: web-check
+test: web-check fuzz-lock-check handshake-interop
 	bash scripts/check-source-artifacts.sh
 	python3 scripts/test-workflows.py
 	./scripts/check-android-jni.sh
 	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 	cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
 	cargo deny --manifest-path rust/Cargo.toml check
-	cargo test --workspace --manifest-path rust/Cargo.toml
+	LUMINA_TEST_SCRYPT_LOG_N=8 cargo test --locked --workspace --manifest-path rust/Cargo.toml
 	./gradlew ktlintCheck --no-daemon
 	$(MAKE) desktop-test
 	./gradlew :shared:domain:testAndroidHostTest \

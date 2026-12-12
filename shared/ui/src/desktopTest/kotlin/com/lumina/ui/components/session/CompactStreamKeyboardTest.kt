@@ -24,6 +24,7 @@ import com.lumina.ui.platform.SessionDesktopKeys
 import com.lumina.ui.platform.composeKeyCode
 import com.lumina.ui.platform.sessionFocusedHardwareInput
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.common_keyboard
 import com.lumina.ui.res.companion_close_keyboard
 import com.lumina.ui.res.fine_compose_text
 import com.lumina.ui.res.fine_remote_keyboard
@@ -34,7 +35,6 @@ import com.lumina.ui.res.session_arrow_right
 import com.lumina.ui.res.session_arrow_up
 import com.lumina.ui.res.session_backspace
 import com.lumina.ui.res.session_enter
-import com.lumina.ui.res.common_keyboard
 import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_view_69bd4e

@@ -30,10 +30,8 @@ connectivity:
   #   relayUrl: https://relay.example.com
   # Env: LUMINA_DEFAULT_RELAY_URL (e.g. https://relay.example.com)
   # Users: Settings → Relay URL. Discover uses GET /v1/bootstrap — docs/DISTRIBUTION.md.
-  # STUN/TURN for relay WebRTC (WAN NAT traversal). Matches deploy/coturn when using docker-compose.
-  stunUrls:
-    - "stun:127.0.0.1:3478"
-    - "stun:stun.l.google.com:19302"
+  # Relay sessions supply their own ICE list. No implicit public STUN on clients.
+  stunUrls: []
   # TURN credentials are never committed: they come from the relay bootstrap
   # (GET /v1/bootstrap issues time-limited TURN REST credentials) or from
   # deployment env (docker-compose TURN_SECRET / TURN_USERNAME). Set

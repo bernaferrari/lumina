@@ -1,9 +1,5 @@
 package com.lumina.ui.screens
 
-import com.lumina.ui.theme.LuminaIconSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.key
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,10 +9,12 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -29,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +54,7 @@ import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
 import com.lumina.ui.text.asString
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource

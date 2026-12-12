@@ -14,7 +14,5 @@
     <string name="screens_connect_with_the_native_engine_to">Connect with the native engine to compare modes.</string>
     <string name="screens_control_access_is_needed_to_compare">Control access is needed to compare modes.</string>
     <string name="screens_update_lumina_on_your_computer_to">Update Lumina on your computer to compare modes.</string>
-    <string name="screens_hide_performance_graphs">Hide performance graphs</string>
-    <string name="screens_show_performance_graphs">Show performance graphs</string>
     <string name="screens_back_to_settings">Back to settings</string>
 </resources>

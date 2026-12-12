@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -51,6 +50,7 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -275,8 +275,7 @@ internal fun CompanionMenu(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 displayLabel,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                ),
+                                style = MaterialTheme.typography.bodyMedium.copy(),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )

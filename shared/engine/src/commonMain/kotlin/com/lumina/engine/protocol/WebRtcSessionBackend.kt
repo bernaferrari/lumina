@@ -48,7 +48,7 @@ internal class BridgeWebRtcSessionBackend(private val bridge: RustEngineBridge) 
             sessionId = session.sessionId,
             sessionToken = session.relayToken,
             certPath = certPath,
-            stunUrl = session.iceServers.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) },
+            stunUrl = Json.encodeToString(session.iceServers),
         )
     }
 

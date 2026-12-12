@@ -25,8 +25,8 @@ import com.lumina.engine.protocol.DesktopCompanionNotification
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.msg_sending_2
 import com.lumina.ui.res.msg_desktop_accepted_action
+import com.lumina.ui.res.msg_sending_2
 import com.lumina.ui.res.session_close_menu
 import com.lumina.ui.res.session_omarchy_menu
 import com.lumina.ui.res.session_session_tools
@@ -67,7 +67,9 @@ class SessionControlDeckFixtureTest {
                 scene.draw()
                 val before = refreshes
                 scene.nodes().single { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.ui_refresh_controls_24873c) } == true &&
+                    node.config.getOrNull(SemanticsProperties.Text)?.any {
+                        it.text == l10n(Res.string.ui_refresh_controls_24873c)
+                    } == true &&
                         node.config.getOrNull(SemanticsActions.OnClick) != null
                 }.config[SemanticsActions.OnClick].action!!.invoke()
                 assertEquals(before + 1, refreshes)

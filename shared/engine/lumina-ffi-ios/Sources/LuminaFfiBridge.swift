@@ -163,9 +163,21 @@ import Security
         return viewer?.connectedEndpoint()
     }
 
+    // IosFfiInterop reads the NSError domain as the FFI code. Swift's default
+    // bridge uses one domain for every variant and loses the negotiation detail.
+    func connectNativeViewer(_ connect: () throws -> Void) throws {
+        do {
+            try connect()
+        } catch LuminaFfiError.NegotiationFailed(let message) {
+            throw NSError(domain: "NegotiationFailed", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        } catch LuminaFfiError.AuthFailed {
+            throw NSError(domain: "AuthFailed", code: 1, userInfo: [NSLocalizedDescriptionKey: "Authentication failed"])
+        }
+    }
+
     @objc public func connectViewer() throws {
         let owner = try requireViewer()
-        try owner.connect()
+        try connectNativeViewer { try owner.connect() }
 
         viewerLock.lock()
         let shouldConfigureVideo = viewer === owner && !viewerCompanionMode

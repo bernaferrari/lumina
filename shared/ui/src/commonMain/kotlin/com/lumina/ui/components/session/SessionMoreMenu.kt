@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +33,7 @@ import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 internal data class SessionMenuAction(
@@ -160,7 +160,10 @@ private fun SessionMenuActionRow(
             }
         },
         enabled = action.enabled,
-        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(LuminaIconSize.Medium), tint = if (destructive) tint else LocalContentColor.current) } }
+        leadingIcon =
+        icon?.let {
+            { Icon(it, null, Modifier.size(LuminaIconSize.Medium), tint = if (destructive) tint else LocalContentColor.current) }
+        }
             ?: if (indent) ({ androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp)) }) else null,
         modifier = (action.id?.let { Modifier.testTag(it) } ?: Modifier).semantics {
             action.selected?.let { selected = it }

@@ -1,16 +1,16 @@
-# Paired relay protocol, version 2
+# Paired relay protocol, version 1
 
 ## Authority
 
 The relay arranges SDP/ICE and transports bytes. It does not mint endpoint authority. Endpoint credentials come from either a locally confirmed, non-legacy device pairing or a grant created by the running capture owner. Relay passwords, support codes, tokens, `sessionSecret` and relay-provided certificates are never sources of the endpoint proof.
 
-Native dedicated hosts use their local device trust store, retain the matched grant and enforce its current scopes. Embedded hosts use a private owner grant ID resolved against native capture state; their version 2 host authorization envelope contains only `{luminaHostAuth:2,sessionToken,grantId}`. Caller-supplied credentials or scopes cannot create that grant. Viewer native sessions and capture authority have independent lifetimes.
+Native dedicated hosts use their local device trust store, retain the matched grant and enforce its current scopes. Embedded hosts use a private owner grant ID resolved against native capture state; their host authorization envelope contains only `{luminaHostAuth:2,sessionToken,grantId}`. Caller-supplied credentials or scopes cannot create that grant. Viewer native sessions and capture authority have independent lifetimes.
 
 ## Handshake and readiness
 
-Peers exchange version 2 ClientHello and ServerHello records carrying 32-byte X25519 public keys and random values. HKDF-SHA256 extracts with the X25519 shared secret as salt and the private credential as input, then expands each key with its label and the hello transcript (both hellos). Mutual HMAC proofs bind that transcript and the credential. The server verifies the client proof before exposing capture or control; the viewer verifies the server proof before reporting readiness.
+Peers exchange version 1 `ClientHello` and `ServerHello` records carrying ephemeral 32-byte X25519 public keys, 32-byte random nonces, and FIPS 203 ML-KEM-768 encapsulation key (1,184 bytes) / ciphertext (1,088 bytes), plus an optional `bound: true` flag for channel and certificate binding. HKDF-SHA256 extracts with the domain-separated hybrid combiner (`"lumina-v1/hybrid-x25519-mlkem768\0" || x25519_ss || mlkem768_ss`) as salt and the private credential as input, then expands each key with its label and `SHA-256(transcript)`. Mutual HMAC proofs bind `SHA-256(transcript)` and the credential. The server verifies the client proof before exposing capture or control; the viewer verifies the server proof before reporting readiness.
 
-The final proof uses the handshake framing. Directional control AEAD is installed only after final proof verification/sending completes, so no peer encrypts a proof while its counterpart is still parsing plaintext handshake messages. New peers reject version 1 with an update-required negotiation error. Both hello versions are checked; malformed key/random lengths fail authentication.
+The final proof uses the handshake framing. Directional control AEAD is installed only after final proof verification/sending completes, so no peer encrypts a proof while its counterpart is still parsing plaintext handshake messages. Both hello versions must equal `1` and `bound` flags must match; malformed key, random, or KEM lengths fail authentication.
 
 ## Records
 
@@ -33,7 +33,7 @@ The encryption bit is set before sealing. The payload length includes the nonce,
 
 View authorizes screen/audio and display settings. Input, clipboard and file transfer are separately granted. The input JSON lane accepts only supported input kinds; it cannot carry a clipboard mutation. Text clipboard work uses its separately scoped message and retains the exact owner grant and transport through the bounded callback queue. Unrecognized scopes/actions fail closed. Each accepted embedded session retains the exact immutable owner grant snapshot and observes its expiry/revocation signal. Dedicated host sessions revalidate local device trust. Receive admission checks closure before and after waiting, so queued commands do not bypass retirement.
 
-A new owner invitation rotates the private credential and grant ID. The exported invitation slot stays stable (`owner-invitation`) so an explicitly confirmed replacement does not accumulate ambiguous active viewer credentials. A relay routing ID is a separate optional route. On relay sessions a native viewer authenticates the host by its pinned certificate as on direct QUIC: the version 3 handshake binds both DTLS fingerprints as signalled and the host signs the transcript with its certificate's key (`webrtc_connect_viewer_for` in `rust/lumina-ffi/src/webrtc_transport.rs`; see [PROTOCOL.md](PROTOCOL.md) section 5). A relay that rewrites a fingerprint, or a holder of the pairing credential without the host key, cannot complete it. Browser peers and browser-screen pairings have no pin and still run the unbound version 2 handshake.
+A new owner invitation rotates the private credential and grant ID. The exported invitation slot stays stable (`owner-invitation`) so an explicitly confirmed replacement does not accumulate ambiguous active viewer credentials. A relay routing ID is a separate optional route. On relay sessions a native viewer authenticates the host by its pinned certificate as on direct QUIC: the bound handshake (`bound: true`) binds both DTLS fingerprints as signalled and the host signs the transcript with its certificate's key (`webrtc_connect_viewer_for` in `rust/lumina-ffi/src/webrtc_transport.rs`; see [PROTOCOL.md](PROTOCOL.md) section 5). A relay that rewrites a fingerprint, or a holder of the pairing credential without the host key, cannot complete it. Browser peers and browser-screen pairings have no pin and run the unbound version 1 `X25519 + ML-KEM-768` handshake (`bound: false`).
 
 ## Relay endpoint rules
 

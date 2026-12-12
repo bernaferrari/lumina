@@ -1,7 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,6 +20,8 @@ import com.lumina.ui.components.LuminaPaletteRow
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import com.lumina.ui.viewmodel.isUnverifiedTailnetDevice
 import org.jetbrains.compose.resources.stringResource

@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,6 +45,7 @@ import com.lumina.ui.res.protocol_ssh_import_key
 import com.lumina.ui.res.protocol_ssh_key_import_error
 import com.lumina.ui.res.protocol_ssh_key_imported
 import com.lumina.ui.res.protocol_ssh_remove_key
+import com.lumina.ui.theme.LuminaCorners
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

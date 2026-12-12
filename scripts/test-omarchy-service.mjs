@@ -29,7 +29,7 @@ function service() {
   c.Qt = { callLater: fn => c.later.push(fn) };
   Object.defineProperty(c, "active", { get: () => c._desired === -1 ? c.running : c._desired === 1 });
   for (const name of ["refresh", "refreshStatus", "parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction", "runUpdate", "update", "finishUpdate",
-    "start", "stop", "toggleSharing", "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
+    "copy", "start", "stop", "toggleSharing", "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
     const match = source.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
     assert.ok(match, name);
     vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
@@ -309,5 +309,36 @@ test("a question starts on Decline, so Enter right away declines", () => {
   // The same question re-read by a refresh keeps the person's place.
   c.cursor = 1; c.lumina.asking = { id: "two", name: "Phone" }; c.followQuestion();
   assert.equal(c.cursor, 1);
+  c.lumina.asking = null; c.followQuestion();
+  assert.equal(c.cursorActive, false, "a dismissed request must not leave Enter targeting another action");
+});
+test("copy only from a live panel, with the invitation passed through stdin", () => {
+  const c = service();
+  c.clipboard = { running: false };
+  c.running = true;
+  c.pairLink = "lumina://pair?token=example";
+  c.copy(c.pairLink);
+  assert.equal(c.clipboard.running, false);
+  c.pairingVisible = true;
+  c.copy(c.pairLink);
+  assert.equal(c.clipboard.pending, c.pairLink);
+  assert.equal(c.clipboard.kind, "link");
+  assert.ok(c.clipboard.stdinEnabled && c.clipboard.running);
+  c.copy("192.0.2.1");
+  assert.equal(c.clipboard.pending, c.pairLink);
+  assert.match(source, /onStarted: \{\s+write\(pending\)\s+pending = ""\s+stdinEnabled = false/);
+});
+
+test("keyboard focus reveals clipped rows without moving an already visible row", () => {
+  const panel = readFileSync(new URL("../omarchy/plugin/Panel.qml", import.meta.url), "utf8");
+  const c = vm.createContext({ opened: true, column: {}, flick: { contentY: 0, height: 200 } });
+  c.root = c;
+  vm.runInContext(panel.match(/  function reveal\(item\) \{[\s\S]*?\n  \}/)[0], c);
+  const reveal = y => c.reveal({ visible: true, height: 40, mapToItem: () => ({ y }) });
+  reveal(230); assert.equal(c.flick.contentY, 70);
+  reveal(100); assert.equal(c.flick.contentY, 70);
+  reveal(20); assert.equal(c.flick.contentY, 20);
+  assert.match(panel, /root.moveCursor\(dy \|\| dx\)/);
+  assert.match(panel, /t === "y".*lumina.copy\(lumina.pairLink\)/);
 });
 if (failures) process.exit(1);

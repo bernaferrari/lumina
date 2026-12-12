@@ -2,7 +2,7 @@
 // state and authorization must always reach the network unchanged.
 // The production image embeds the complete graph's content hashes.
 const ASSET_HASHES = null;
-const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v18";
+const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v20";
 const STORAGE_DEADLINE_MS = 2000;
 const PUBLIC_STATIC = new Set([
   '/',
@@ -52,6 +52,7 @@ const PUBLIC_STATIC = new Set([
   '/src/touch-input.js',
   '/src/keyboard.js',
   '/src/latest-slot.js',
+  '/src/ml-kem-768.js',
   '/src/native-handshake.js',
   '/src/pairing.js',
   '/src/protocol.js',

@@ -137,7 +137,7 @@ install_plugin() {
       cp -rf "$SOURCE_DIR/plugin/." "$PLUGIN_DIR/" || fail "could not copy Omarchy plugin files"
     chmod +x "$PLUGIN_DIR"/bin/* || fail "could not make Omarchy plugin commands executable"
   fi
-  omarchy-shell -q shell rescanPlugins || fail "could not refresh Omarchy plugins. Open the Omarchy desktop and run lumina-omarchy install again."
+  omarchy-shell shell rescanPlugins >/dev/null || fail "could not refresh Omarchy plugins. Open the Omarchy desktop and run lumina-omarchy install again."
   # `bar put` enables the widget and preserves an existing placement on reruns.
   omarchy bar put "$PLUGIN_ID" --before omarchy.tailscale || fail "could not place Lumina on the bar. Run lumina-omarchy install again after checking the Omarchy shell."
 }

@@ -110,7 +110,7 @@ import kotlin.test.assertTrue
  * retry refuses instead of silently retargeting.
  */
 class SessionLiteralDispatchTest {
-    private val vncHost = "vnc://box.local:5900"
+    private val nativeProfile = ConnectionProfile(id = "native", name = "Box", hostId = "literal-input-fixture")
     private val vncProfile = ConnectionProfile(
         id = "vnc_box",
         name = "Box",
@@ -125,7 +125,7 @@ class SessionLiteralDispatchTest {
      * through `paste_text`), and [correlatedResult] stands in for the host's
      * correlated response.
      */
-    private class RecordingInputEngine : ProtocolEngine {
+    private class RecordingInputEngine(override val transport: TransportType) : ProtocolEngine {
         val sent = mutableListOf<InputEvent>()
         var inputError: Throwable? = null
 
@@ -152,7 +152,6 @@ class SessionLiteralDispatchTest {
         val desktopActions = mutableListOf<DesktopCompanionAction>()
         var desktopActionResult: Result<com.lumina.engine.protocol.DesktopCompanionSnapshot>? = null
 
-        override val transport: TransportType = TransportType.VNC
         override val isConnected: Boolean = true
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
@@ -269,16 +268,17 @@ class SessionLiteralDispatchTest {
         }
     }
 
-    private fun TestScope.newHarness(): Harness {
+    private fun TestScope.newHarness(native: Boolean = false): Harness {
         // Orbit reduces on Default. Keep integration timers on that same real
         // clock instead of expiring notices while this harness polls across dispatchers.
         val vmScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-        val engine = RecordingInputEngine()
+        val engine = RecordingInputEngine(if (native) TransportType.QUIC else TransportType.VNC)
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
         val database = LuminaDatabase(driver)
         val vault = CredentialVault(database)
-        val configRepository = FakeConfigRepository(LuminaConfig())
+        val config = LuminaConfig()
+        val configRepository = FakeConfigRepository(if (native) config.copy(security = config.security.copy(e2ee = false)) else config)
         val sessionRepository = InMemorySessionRepository()
         val coordinator =
             SessionConnectCoordinator(
@@ -286,7 +286,7 @@ class SessionLiteralDispatchTest {
                 ConnectToHostUseCase(
                     configRepository,
                     NegotiateCapabilitiesUseCase(configRepository),
-                    StaticVncEndpointResolver,
+                    StaticEndpointResolver(if (native) "127.0.0.1:4434" else vncProfile.hostId),
                 ),
                 sessionRepository = sessionRepository,
                 vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
@@ -309,7 +309,7 @@ class SessionLiteralDispatchTest {
                     connectivity = RecordingConnectivityManager(),
                     engineFactory = StaticEngineFactory(engine),
                     pluginCoordinator = SessionPluginCoordinator(eventBus),
-                    // Real bridge instance; the e2ee=false VNC fixture never reaches its FFI methods.
+                    // The fixture engines do not need native encryption or network access.
                     rustBridge = RustEngineBridge(),
                 ),
                 persistence = SessionPersistence(
@@ -333,8 +333,22 @@ class SessionLiteralDispatchTest {
     }
 
     private suspend fun Harness.connectAndAwait() {
-        vm.connect(vncHost, vncProfile)
+        val profile = if (engine.transport == TransportType.QUIC) nativeProfile else vncProfile
+        vm.connect(profile.hostId, profile)
         awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
+        if (engine.companionSnapshot != null) {
+            // Only native sessions request a companion snapshot when the connection opens.
+            assertTrue(vm.container.stateFlow.value.connection.supportsCompanionDeck)
+            awaitFinalState { it.companion.companionSnapshot?.supported == true && !it.companion.companionLoading }
+        }
+    }
+
+    private suspend fun Harness.disableCompanionPaste() {
+        // Refresh is intentionally skipped while a paste owns the companion request gate.
+        vm.container.joinIntents()
+        engine.companionSnapshot = companionFixture(pasteText = false)
+        vm.refreshDesktopCompanion().join()
+        assertEquals(false, vm.container.stateFlow.value.companion.companionSnapshot?.capabilities?.contains("paste_text"))
     }
 
     private fun companionFixture(focused: String = "0xabc", unfocused: String? = null, pasteText: Boolean = true) =
@@ -369,7 +383,7 @@ class SessionLiteralDispatchTest {
         )
 
     @Test fun adjacentWorkspaceUsesDeclaredEmptySlotsInsteadOfOnlyLiveWorkspaces() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture().copy(
                 workspaces = listOf(
@@ -379,8 +393,7 @@ class SessionLiteralDispatchTest {
                 ),
             )
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.workspaces?.size == 3 }
+            assertEquals(3, harness.vm.container.stateFlow.value.companion.companionSnapshot?.workspaces?.size)
             harness.vm.invokeDesktopAction(DesktopCompanionAction("shortcut", "semantic:workspace_next"))
             harness.awaitFinalState { harness.engine.desktopActions.isNotEmpty() && !it.companion.companionLoading }
             assertEquals("workspace", harness.engine.desktopActions.last().type)
@@ -391,12 +404,10 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun finishedDesktopActionFeedbackDismissesAutomatically() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture()
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             harness.vm.invokeDesktopAction(DesktopCompanionAction("focus_window", "0xabc"))
             harness.awaitFinalState { harness.engine.desktopActions.isNotEmpty() && !it.companion.companionLoading }
             assertNotNull(harness.vm.container.stateFlow.value.companion.companionFeedback)
@@ -407,13 +418,11 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun failedDesktopActionCanBeDismissedAndDoesNotBlockFurtherInput() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture()
             harness.engine.desktopActionResult = Result.failure(UnsupportedProtocolOperation("no adjacent workspace"))
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             harness.vm.invokeDesktopAction(DesktopCompanionAction("workspace", "2"))
             harness.awaitFinalState { it.companion.companionFeedback?.failed == true && !it.companion.companionLoading }
             harness.vm.dismissDesktopActionFeedback()
@@ -454,12 +463,10 @@ class SessionLiteralDispatchTest {
     }
 
     private suspend fun TestScope.assertLeafFailureKeepsControlsUsable(error: Throwable) {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture(pasteText = false)
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             harness.engine.desktopActionResult = Result.failure(error)
             harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
             val failed = harness.awaitFinalState {
@@ -495,12 +502,10 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun unavailableCompanionActionStillDisablesControlsUntilRecovery() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture()
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             harness.engine.desktopActionResult = Result.failure(UnavailableProtocolOperation("Desktop controls are unavailable."))
             harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
             val unavailable = harness.awaitFinalState { it.companion.companionErrorMessage != null && !it.companion.companionLoading }
@@ -918,12 +923,10 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun companionRouteRejectsOversizedTextWithTheCompanionLimit() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture()
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             val rejection = harness.submitText("0xabc", "x".repeat(COMPANION_MAX_TEXT_BYTES + 1))
 
@@ -940,7 +943,7 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun staleDestinationFailuresRecordTheCurrentTargetForExplicitRetargeting() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture()
             harness.engine.correlatedResult = Result.failure(
@@ -951,8 +954,6 @@ class SessionLiteralDispatchTest {
                 ),
             )
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             assertEquals(null, harness.submitText("0xabc", "hello"))
 
@@ -977,13 +978,11 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun staleTargetSubmissionIsRefusedWithTheDraftKeptAndNothingRecorded() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             // The composer keyed its draft by 0xabc, but 0xdef is focused now.
             harness.engine.companionSnapshot = companionFixture(focused = "0xdef", unfocused = "0xabc")
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             val rejection = harness.submitText("0xabc", "hello")
 
@@ -1000,14 +999,12 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun boundCompanionRetryRefusesWhenTheRouteIsUnavailableAndKeepsTheRecord() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             // A companion-bound record whose delivery failed.
             harness.engine.companionSnapshot = companionFixture()
             harness.engine.correlatedResult = Result.failure(IllegalStateException("host busy"))
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             assertEquals(null, harness.submitText("0xabc", "hello"))
             val failed = harness.awaitFinalState {
                 it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
@@ -1016,9 +1013,7 @@ class SessionLiteralDispatchTest {
             assertEquals("0xabc", record.expectedTarget, "the record keeps its captured destination")
 
             // The companion route goes away (capabilities changed).
-            harness.engine.companionSnapshot = companionFixture(pasteText = false)
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.capabilities?.contains("paste_text") != true }
+            harness.disableCompanionPaste()
             val correlatedBefore = harness.engine.correlatedCalls.get()
 
             val refusal = harness.retryText("0xabc", record.opId)
@@ -1037,23 +1032,19 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun explicitSendToTheFocusedWindowRecordsANewUnboundSubmission() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             // From the same strait as the refused retry: a companion-bound
             // failed record with the companion route unavailable.
             harness.engine.companionSnapshot = companionFixture()
             harness.engine.correlatedResult = Result.failure(IllegalStateException("host busy"))
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             assertEquals(null, harness.submitText("0xabc", "hello"))
             val failed = harness.awaitFinalState {
                 it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
             val oldOpId = failed.companion.companionTextSubmissions["0xabc"]!!.single().opId
-            harness.engine.companionSnapshot = companionFixture(pasteText = false)
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.capabilities?.contains("paste_text") != true }
+            harness.disableCompanionPaste()
 
             val decision = harness.sendToCurrent("0xabc", oldOpId)
 
@@ -1102,7 +1093,7 @@ class SessionLiteralDispatchTest {
     }
 
     @Test fun aSessionChangeUnderAReservedPasteSettlesItInsteadOfStickingAsSending() = runTest {
-        val harness = newHarness()
+        val harness = newHarness(native = true)
         try {
             harness.engine.companionSnapshot = companionFixture()
             harness.engine.correlatedResult = Result.success(
@@ -1112,8 +1103,6 @@ class SessionLiteralDispatchTest {
                 ),
             )
             harness.connectAndAwait()
-            harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             // The paste parks inside the host call; the connection drops while
             // the reserved record is in flight.
@@ -1228,7 +1217,7 @@ class SessionLiteralDispatchTest {
 
     private class StaticEngineFactory(private val engine: ProtocolEngine) : ProtocolEngineFactory {
         override fun create(transport: TransportType, capabilities: com.lumina.domain.model.Capability): ProtocolEngine = engine
-        override fun supportedTransports(): List<TransportType> = listOf(TransportType.VNC)
+        override fun supportedTransports(): List<TransportType> = listOf(engine.transport)
     }
 
     private class RecordingConnectivityManager : ConnectivityManager {
@@ -1243,10 +1232,9 @@ class SessionLiteralDispatchTest {
         override suspend fun enableWireGuard(config: String): Result<Unit> = Result.success(Unit)
     }
 
-    /** Always resolves the fixture VNC host directly, never touching the network. */
-    private object StaticVncEndpointResolver : HostEndpointResolver {
+    private class StaticEndpointResolver(private val address: String) : HostEndpointResolver {
         override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
-            Result.success(ResolvedEndpoint(hostAddress = "vnc://box.local:5900", path = ConnectivityPath.MANUAL))
+            Result.success(ResolvedEndpoint(hostAddress = address, path = ConnectivityPath.MANUAL))
     }
 
     private class InMemorySessionRepository :

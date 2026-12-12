@@ -1,7 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateContentSize
@@ -37,13 +35,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.ModalSheetStyle
 import com.lumina.ui.platform.modalSheetStyle
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 

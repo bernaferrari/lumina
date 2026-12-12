@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +30,7 @@ import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 

@@ -6,21 +6,21 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionViewport
 import com.lumina.engine.protocol.DesktopCompanionWindow
-import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
 import com.lumina.ui.res.msg_input_outcome_uncertain
 import com.lumina.ui.res.msg_sunshine_could_not_be_reached
-import com.lumina.ui.res.session_fit_focused_window
 import com.lumina.ui.res.session_details
-import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.session_exit_session
+import com.lumina.ui.res.session_fit_focused_window
 import com.lumina.ui.res.session_go_live
 import com.lumina.ui.res.session_pair_with_sunshine
+import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.sui_video_off_body_sunshine
 import com.lumina.ui.res.ui_dismiss_input_interruption_notice_928648
 import com.lumina.ui.res.ui_preview_324b13
@@ -43,10 +43,16 @@ class CompanionLiveRemoteTest {
 
     @Test fun keyboardCanFitTheFocusedWindowOnTheNativePicture() {
         val snapshot = DesktopCompanionSnapshot(
-            schema = 1, supported = true, videoEnabled = true,
+            schema = 1,
+            supported = true,
+            videoEnabled = true,
             workspaceViewport = DesktopCompanionViewport(0, 0, 1920, 1080),
-            windows = listOf(DesktopCompanionWindow("editor", "Editor", "nvim", 1, focused = true,
-                x = 960, y = 0, width = 960, height = 1080)),
+            windows = listOf(
+                DesktopCompanionWindow(
+                    "editor", "Editor", "nvim", 1, focused = true,
+                    x = 960, y = 0, width = 960, height = 1080,
+                ),
+            ),
         )
         val keyboardRequest = androidx.compose.runtime.mutableIntStateOf(0)
         var zoom = 0f

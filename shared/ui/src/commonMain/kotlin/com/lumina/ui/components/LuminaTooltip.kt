@@ -1,6 +1,6 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaCorners
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
@@ -11,9 +11,8 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.lumina.ui.theme.LuminaCorners
 
 /** Names an icon-only control on hover or long-press: a small square label in the inverse colors. */
 @OptIn(ExperimentalMaterial3Api::class)

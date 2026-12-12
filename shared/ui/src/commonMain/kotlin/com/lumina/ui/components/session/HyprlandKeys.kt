@@ -4,14 +4,14 @@ import androidx.compose.runtime.Composable
 import com.lumina.engine.protocol.DesktopCompanionKeybind
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.sui_hypr_key_enter
-import com.lumina.ui.res.sui_key_mute
-import com.lumina.ui.res.sui_hypr_key_next_track
 import com.lumina.ui.res.session_play
+import com.lumina.ui.res.sui_hypr_key_enter
+import com.lumina.ui.res.sui_hypr_key_next_track
 import com.lumina.ui.res.sui_hypr_key_previous_track
 import com.lumina.ui.res.sui_hypr_key_print_screen
 import com.lumina.ui.res.sui_hypr_key_volume_down
 import com.lumina.ui.res.sui_hypr_key_volume_up
+import com.lumina.ui.res.sui_key_mute
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 

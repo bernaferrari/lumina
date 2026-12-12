@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -47,6 +45,8 @@ import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
 import com.lumina.ui.text.UiText
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** A touch-sized companion to Omarchy's framed windows and command menu. */

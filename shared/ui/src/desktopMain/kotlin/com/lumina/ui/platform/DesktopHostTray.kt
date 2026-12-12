@@ -18,12 +18,12 @@ import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.rememberTrayState
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.home_lumina
+import com.lumina.ui.res.host_stop_sharing
 import com.lumina.ui.res.platform_lumina_sharing_screen
 import com.lumina.ui.res.platform_open_lumina
 import com.lumina.ui.res.platform_quit
 import com.lumina.ui.res.platform_sharing_screen
 import com.lumina.ui.res.platform_start_sharing
-import com.lumina.ui.res.host_stop_sharing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Image
 

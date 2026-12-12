@@ -167,7 +167,12 @@ internal class SessionTransferController(
     }
 
     fun syncClipboardToHost(text: String) = host.intent {
-        if (state.connection.browserScreenViewOnly || !state.input.permissions.allowsClipboard() || runtime.foregroundLease() == null) return@intent
+        if (state.connection.browserScreenViewOnly ||
+            !state.input.permissions.allowsClipboard() ||
+            runtime.foregroundLease() == null
+        ) {
+            return@intent
+        }
         runtime.engine
             ?.sendClipboard(ClipboardPayload(text = text))
             ?.onSuccess {

@@ -1,7 +1,5 @@
 package com.lumina.ui.screens
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,7 +48,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.SavedHost
 import com.lumina.domain.repository.SavedProfileFailure
@@ -77,6 +74,8 @@ import com.lumina.ui.platform.savedComputersAddPlacement
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource

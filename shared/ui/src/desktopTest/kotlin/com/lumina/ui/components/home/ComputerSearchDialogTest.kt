@@ -106,10 +106,13 @@ class ComputerSearchDialogTest {
         Search().use { search ->
             val descriptions = search.nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             assertFalse(l10n(Res.string.back) in descriptions)
-            assertEquals(1, search.nodes().count { node ->
-                node.config.getOrNull(SemanticsActions.OnClick) != null &&
-                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.close) } == true
-            })
+            assertEquals(
+                1,
+                search.nodes().count { node ->
+                    node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.close) } == true
+                },
+            )
         }
         var opened = false
         val scene = ImageComposeScene(800, 400, Density(1f)) {

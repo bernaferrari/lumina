@@ -1,7 +1,5 @@
 package com.lumina.ui.screens
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -34,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.theme.OmarchyWebsiteTheme
 import com.lumina.ui.theme.defaultOmarchyWebsiteTheme
 import com.lumina.ui.theme.isAutomaticAppearance

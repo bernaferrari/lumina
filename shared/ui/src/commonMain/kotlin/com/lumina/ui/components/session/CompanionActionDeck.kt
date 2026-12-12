@@ -1,22 +1,18 @@
 package com.lumina.ui.components.session
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
-import com.lumina.ui.components.modalAction
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -45,9 +41,12 @@ import com.lumina.ui.components.LuminaChip
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.components.modalAction
 import com.lumina.ui.platform.LuminaHapticType
 import com.lumina.ui.platform.rememberLuminaHaptics
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** Catalog contains references to advertised actions, never client-provided commands. */
@@ -440,15 +439,17 @@ internal fun DeckEditorContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Inside a modal frame the frame draws the title and close button.
-        if (!framed) item(key = "heading") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(Res.string.companion_deck_editor_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.weight(1f),
-                )
-                OmarchyTextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(Res.string.done))
+        if (!framed) {
+            item(key = "heading") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(Res.string.companion_deck_editor_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OmarchyTextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(Res.string.done))
+                    }
                 }
             }
         }
@@ -513,7 +514,12 @@ internal fun DeckEditorContent(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(deckIcon(favorite), null, Modifier.padding(end = 14.dp).size(LuminaIconSize.Large), tint = MaterialTheme.colorScheme.primary)
+                    Icon(
+                        deckIcon(favorite),
+                        null,
+                        Modifier.padding(end = 14.dp).size(LuminaIconSize.Large),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                     Column(Modifier.weight(1f)) {
                         Text(favorite.label, style = MaterialTheme.typography.bodyLarge)
                         Text(

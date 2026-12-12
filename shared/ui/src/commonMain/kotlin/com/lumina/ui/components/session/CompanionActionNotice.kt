@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -23,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_dismiss_message
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** A readable action result. The session owns its lifetime; this surface only offers dismissal. */

@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.common_couldn_t_open_folder
-import com.lumina.ui.res.dismiss
 import com.lumina.ui.res.common_remote_files
+import com.lumina.ui.res.dismiss
 import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme

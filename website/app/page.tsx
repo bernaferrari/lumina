@@ -43,7 +43,7 @@ const thumbs = [
 ]
 
 const privacy = [
-  ["No account", "Nothing to sign up for. No vendor cloud in the middle."],
+  ["No account", "Connect directly on your network without a Lumina account."],
   ["Encrypted end to end", "QUIC, with each computer's identity pinned the first time you pair."],
   ["Tailscale just works", "Away from it, a 9-digit Lumina ID goes through a connection server you run."],
   ["Open source", "Rust and Kotlin, MIT licensed. Read every line."],
@@ -64,7 +64,7 @@ const platforms = [
   ["Windows", true, true, "DXGI \u00b7 Media Foundation"],
   ["Android", true, true, "MediaProjection \u00b7 MediaCodec"],
   ["iOS", false, true, "VideoToolbox \u00b7 dav1d"],
-  ["Web", false, true, "WebCodecs, as an installable app"],
+  ["Browser", "View only", true, "Screen capture and WebCodecs where supported"],
 ] as const
 
 const faq = [
@@ -82,7 +82,7 @@ const faq = [
   },
   {
     q: "Is it private? Do I need an account?",
-    a: "No account and no vendor cloud. Connections are encrypted end to end over QUIC, and each computer's identity is pinned the first time you pair. Away from your network, a Lumina ID goes through a connection server you run yourself.",
+    a: "Direct connections need no Lumina account. A Lumina ID uses your own connection server. By default, it suggests Google STUN for address discovery. That service sees your public IP address but carries no screen content. Set STUN_URLS to an empty string to disable it, or specify your own server.",
   },
   {
     q: "Is it faster than the others?",
@@ -383,7 +383,7 @@ export default function Home() {
         <section id="private" className="scroll-mt-16 border-t border-border bg-card/40">
           <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
             <Kicker>Private by default</Kicker>
-            <Heading>No account. No cloud. Yours.</Heading>
+            <Heading>Connect directly or run your own server.</Heading>
             <dl className="mt-12 grid gap-px border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
               {privacy.map(([title, body]) => (
                 <div key={title} className="bg-background p-6">
@@ -449,7 +449,7 @@ export default function Home() {
                     {platforms.map(([name, share, connect, path]) => (
                       <tr key={name} className="border-t border-border">
                         <th scope="row" className="px-4 py-3 font-mono font-semibold">{name}</th>
-                        <td className="px-4 py-3 text-center text-primary">{share ? "✓" : <span className="text-muted-foreground">—</span>}</td>
+                        <td className="px-4 py-3 text-center text-primary">{typeof share === "string" ? share : share ? "✓" : <span className="text-muted-foreground">—</span>}</td>
                         <td className="px-4 py-3 text-center text-primary">{connect ? "✓" : <span className="text-muted-foreground">—</span>}</td>
                         <td className="px-4 py-3 text-muted-foreground">{path}</td>
                       </tr>
@@ -458,7 +458,7 @@ export default function Home() {
                 </table>
               </div>
               <p className="mt-3 font-mono text-xs text-muted-foreground">
-                What&apos;s implemented in the repository, not store availability.
+                Browser sharing requires capture and encoding support. Viewers can watch the shared screen without controlling it. See the platform guide for release availability.
               </p>
             </div>
           </div>

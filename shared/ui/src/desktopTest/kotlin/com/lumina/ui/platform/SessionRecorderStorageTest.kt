@@ -20,7 +20,11 @@ class SessionRecorderStorageTest {
         val width = 1920
         val height = 1080
         val jpeg = java.io.ByteArrayOutputStream().use { bytes ->
-            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB), "jpeg", bytes)
+            javax.imageio.ImageIO.write(
+                java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB),
+                "jpeg",
+                bytes,
+            )
             bytes.toByteArray()
         }
         val storage = SessionRecorderStorage(Files.createTempDirectory("lumina-jpeg").toString(), encodeJpeg = { _, _, _ -> jpeg })
@@ -39,10 +43,12 @@ class SessionRecorderStorageTest {
         storage.start("short")
         storage.recordVideoFrame(VideoFrame(width, height, 42, pixels, width * 4))
         var streamed = 0
-        assertTrue(SessionRecordingLrecReader.forEachVideoFrame(assertNotNull(storage.stop())) {
-            assertEquals(42L, it.timestampUs)
-            streamed++
-        })
+        assertTrue(
+            SessionRecordingLrecReader.forEachVideoFrame(assertNotNull(storage.stop())) {
+                assertEquals(42L, it.timestampUs)
+                streamed++
+            },
+        )
         assertEquals(1, streamed)
     }
 

@@ -6,9 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.lumina.domain.model.LuminaConfig
-import com.lumina.ui.components.home.settingsLabel
-import com.lumina.domain.model.availableIn
 import com.lumina.domain.model.TransportPreference
+import com.lumina.domain.model.availableIn
+import com.lumina.ui.components.home.settingsLabel
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource

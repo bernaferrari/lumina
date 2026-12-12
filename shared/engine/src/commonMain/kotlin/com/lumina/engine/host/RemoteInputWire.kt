@@ -46,3 +46,15 @@ internal fun parseRemoteInput(root: JsonObject): RemoteInputCommand? {
         else -> null
     }
 }
+
+internal enum class AndroidNavigation { BACK, HOME, RECENTS }
+
+// MSG_INPUT carries Windows virtual keys. Android's KEYCODE_APP_SWITCH (187)
+// is VK_OEM_PLUS on the wire, so platform key constants must never be used here.
+internal fun RemoteInputCommand.Key.androidNavigation(): AndroidNavigation? = when {
+    !pressed -> null
+    code == 0x1B -> AndroidNavigation.BACK // Escape
+    code == 0x24 -> AndroidNavigation.HOME // Home
+    code == 0x5D -> AndroidNavigation.RECENTS // Context menu
+    else -> null
+}

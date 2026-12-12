@@ -2,14 +2,13 @@
 
 package com.lumina.engine.decode
 
-import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.quality.QualityLock
 import com.lumina.engine.rust.RustVideoFrame
 import com.lumina.engine.rust.toNSData
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeSource
 import lumina_ffi.LuminaGliffVideoDecoder
 import lumina_ffi.LuminaGpuVideoView
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 internal class IosGliffVideoDecoder(
     nativeSessionGeneration: Long,
@@ -37,13 +36,15 @@ internal class IosGliffVideoDecoder(
     )
 
     override fun decode(packet: EncodedVideoPacket): RustVideoFrame? {
-        val accepted = packet.width in 1..7680 && packet.height in 1..4320 && native.submit(
-            packet.payload.toNSData(),
-            width = packet.width.toUInt(),
-            height = packet.height.toUInt(),
-            timestampUs = packet.timestampUs.toULong(),
-            keyframe = packet.keyframe,
-        )
+        val accepted = packet.width in 1..7680 &&
+            packet.height in 1..4320 &&
+            native.submit(
+                packet.payload.toNSData(),
+                width = packet.width.toUInt(),
+                height = packet.height.toUInt(),
+                timestampUs = packet.timestampUs.toULong(),
+                keyframe = packet.keyframe,
+            )
         if (!accepted) {
             val notify = recoveryLock.withLock {
                 val last = lastRecovery

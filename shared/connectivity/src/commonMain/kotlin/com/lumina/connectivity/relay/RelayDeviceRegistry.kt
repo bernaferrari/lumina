@@ -72,7 +72,8 @@ data class RelayDeviceConnection(
     val token: String,
     val relayEndpoint: String,
     val hostCertB64: String? = null,
-    val iceServers: List<IceServerConfig> = emptyList(),
+    /** Missing allows local configuration. An explicit empty list requires host-only ICE. */
+    val iceServers: List<IceServerConfig>? = null,
     val agreedTransport: String? = null,
     /** Set only when the connect request passed `?rotate_password=true`. */
     val newPassword: String? = null,
@@ -83,7 +84,8 @@ data class RelayPendingSession(
     val sessionId: String,
     val sessionToken: String,
     val relayEndpoint: String,
-    val iceServers: List<IceServerConfig> = emptyList(),
+    /** Missing allows local configuration. An explicit empty list requires host-only ICE. */
+    val iceServers: List<IceServerConfig>? = null,
     val agreedTransport: String? = null,
     val e2eeSecret: String? = null,
 )
@@ -108,7 +110,8 @@ data class RelaySupportConnection(
     val token: String,
     val relayEndpoint: String,
     val hostCertB64: String? = null,
-    val iceServers: List<IceServerConfig> = emptyList(),
+    /** Missing allows local configuration. An explicit empty list requires host-only ICE. */
+    val iceServers: List<IceServerConfig>? = null,
     val sessionSecret: String? = null,
     val agreedTransport: String? = null,
 )

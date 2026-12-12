@@ -106,6 +106,21 @@ try {
     }
   }
 
+  const homepage = await get("/")
+  expect(homepage.response.ok, "Missing homepage")
+  for (const [name, page] of [
+    ["homepage", homepage.text],
+    ["platform guide", html.get("/docs/platforms")],
+  ]) {
+    const rows = [...page.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)]
+    const browser = rows
+      .map(([, row]) => [...row.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/g)]
+        .map(([, cell]) => cell.replace(/<[^>]*>/g, "").trim()))
+      .find(([label]) => label === "Browser")
+    expect(browser?.[1] === "View only" && ["✓", "Yes"].includes(browser[2]),
+      `${name} must show view-only browser sharing and viewer support`)
+  }
+
   for (const query of [
     "keyboard",
     "pairing",

@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +23,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import org.jetbrains.compose.resources.stringResource
 

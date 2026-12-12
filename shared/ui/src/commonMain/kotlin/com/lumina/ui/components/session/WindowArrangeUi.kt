@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,6 +64,7 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_tile
 import com.lumina.ui.res.session_window
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 

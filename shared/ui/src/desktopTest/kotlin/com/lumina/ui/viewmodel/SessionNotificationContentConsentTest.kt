@@ -18,7 +18,6 @@ import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
-import com.lumina.domain.model.VncAuthMode
 import com.lumina.domain.repository.MachineLifecycleRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
@@ -75,13 +74,8 @@ import kotlin.test.assertTrue
  * scripted per test.
  */
 class SessionNotificationContentConsentTest {
-    private val vncHost = "vnc://box.local:5900"
-    private val vncProfile = ConnectionProfile(
-        id = "vnc_box",
-        name = "Box",
-        hostId = "vnc://box.local:5900",
-        vncAuthMode = VncAuthMode.NONE,
-    )
+    private val nativeHost = "native-notification-fixture"
+    private val nativeProfile = ConnectionProfile(id = nativeHost, name = "Box", hostId = nativeHost)
 
     private fun hostSnapshot() = DesktopCompanionSnapshot(
         schema = 1,
@@ -126,7 +120,7 @@ class SessionNotificationContentConsentTest {
         LuminaDatabase.Schema.create(driver)
         val database = LuminaDatabase(driver)
         val vault = CredentialVault(database)
-        val configRepository = FakeConfigRepository(LuminaConfig())
+        val configRepository = FakeConfigRepository(LuminaConfig().let { it.copy(security = it.security.copy(e2ee = false)) })
         val sessionRepository = InMemorySessionRepository()
         val coordinator =
             SessionConnectCoordinator(
@@ -134,7 +128,7 @@ class SessionNotificationContentConsentTest {
                 ConnectToHostUseCase(
                     configRepository,
                     NegotiateCapabilitiesUseCase(configRepository),
-                    StaticVncEndpointResolver,
+                    StaticNativeEndpointResolver,
                 ),
                 sessionRepository = sessionRepository,
                 vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
@@ -157,7 +151,7 @@ class SessionNotificationContentConsentTest {
                     connectivity = RecordingConnectivityManager(),
                     engineFactory = ScriptedEngineFactory(engine),
                     pluginCoordinator = SessionPluginCoordinator(eventBus),
-                    // Real bridge instance; the e2ee=false VNC fixture never reaches its FFI methods.
+                    // Real bridge instance; the e2ee=false native fixture never reaches its FFI methods.
                     rustBridge = RustEngineBridge(),
                 ),
                 persistence = SessionPersistence(
@@ -181,7 +175,7 @@ class SessionNotificationContentConsentTest {
         val harness = newHarness()
         try {
             harness.engine.companionSnapshot = hostSnapshot()
-            harness.vm.connect(vncHost, vncProfile)
+            harness.vm.connect(nativeHost, nativeProfile)
             val state = harness.awaitState {
                 it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
                     it.companion.companionSnapshot != null
@@ -201,7 +195,7 @@ class SessionNotificationContentConsentTest {
         val harness = newHarness()
         try {
             harness.engine.companionSnapshot = hostSnapshot()
-            harness.vm.connect(vncHost, vncProfile)
+            harness.vm.connect(nativeHost, nativeProfile)
             harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.companion.companionSnapshot != null }
 
             harness.vm.setNotificationContent(true)
@@ -229,7 +223,7 @@ class SessionNotificationContentConsentTest {
     private class ScriptedCompanionEngine : ProtocolEngine {
         var companionSnapshot: DesktopCompanionSnapshot? = null
 
-        override val transport: TransportType = TransportType.VNC
+        override val transport: TransportType = TransportType.QUIC
         override val isConnected: Boolean get() = true
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
@@ -249,7 +243,7 @@ class SessionNotificationContentConsentTest {
 
     private class ScriptedEngineFactory(private val engine: ProtocolEngine) : ProtocolEngineFactory {
         override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine = engine
-        override fun supportedTransports(): List<TransportType> = listOf(TransportType.VNC)
+        override fun supportedTransports(): List<TransportType> = listOf(TransportType.QUIC)
     }
 
     private class RecordingConnectivityManager : ConnectivityManager {
@@ -263,10 +257,10 @@ class SessionNotificationContentConsentTest {
         override suspend fun enableWireGuard(config: String): Result<Unit> = Result.success(Unit)
     }
 
-    /** Always resolves the fixture VNC host directly, never touching the network. */
-    private object StaticVncEndpointResolver : HostEndpointResolver {
+    /** Always resolves the fixture native host directly, never touching the network. */
+    private object StaticNativeEndpointResolver : HostEndpointResolver {
         override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
-            Result.success(ResolvedEndpoint(hostAddress = "vnc://box.local:5900", path = ConnectivityPath.MANUAL))
+            Result.success(ResolvedEndpoint(hostAddress = "127.0.0.1:4434", path = ConnectivityPath.MANUAL))
     }
 
     private class InMemorySessionRepository :

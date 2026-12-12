@@ -60,6 +60,23 @@ class RelayBootstrapTest {
     }
 
     @Test
+    fun emptyAndPrivateIceAdvertisementsReplaceStaleBootstrapServers() {
+        val old = ConnectivitySettings(
+            stunUrls = listOf("stun:old.example"),
+            turnUrl = "turn:old.example",
+            iceServers = listOf(IceServerConfig(urls = listOf("stun:old.example"))),
+        )
+        assertTrue(ConnectivitySettings().iceServersFromConfig().isEmpty())
+        assertEquals(old, RelayBootstrapResponse().applyTo(old))
+        assertTrue(RelayBootstrapResponse(iceServers = emptyList()).applyTo(old).iceServersFromConfig().isEmpty())
+        assertTrue(RelayBootstrapResponse(stunUrls = emptyList()).applyTo(old).iceServersFromConfig().isEmpty())
+        val privateServer = IceServerConfig(urls = listOf("stun:192.168.1.2:3478"))
+        val privateOnly = RelayBootstrapResponse(iceServers = listOf(privateServer)).applyTo(old)
+        assertEquals(listOf(privateServer), privateOnly.iceServersFromConfig())
+        assertTrue(privateOnly.stunUrls.isEmpty())
+    }
+
+    @Test
     fun iceServersFromConfig_fallsBackToSingleTurnUrl() {
         val cfg =
             ConnectivitySettings(

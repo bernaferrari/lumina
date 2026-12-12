@@ -1,6 +1,5 @@
 package com.lumina.ui.components
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -33,6 +32,7 @@ import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.session.finderErrorText
 import org.jetbrains.compose.resources.stringResource
 
@@ -103,7 +103,11 @@ fun LuminaRemoteFinderSheet(
                     enabled = !loading && listing.error == null && listing.currentPath.isNotBlank(),
                     modifier = Modifier.size(48.dp),
                 ) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Folder, localizedUploadFolderHere, Modifier.size(LuminaIconSize.Medium))
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Folder,
+                        localizedUploadFolderHere,
+                        Modifier.size(LuminaIconSize.Medium),
+                    )
                 }
             }
         }

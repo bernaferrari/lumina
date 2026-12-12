@@ -335,7 +335,13 @@ class SessionFeatureController(
     }
 
     fun toggleReverseScroll() = host.intent {
-        if (state.connection.browserScreenViewOnly || state.input.watchOnlyMode || !state.input.permissions.allowsInput() || state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        if (state.connection.browserScreenViewOnly ||
+            state.input.watchOnlyMode ||
+            !state.input.permissions.allowsInput() ||
+            state.connection.connectionStatus != ConnectionStatus.CONNECTED
+        ) {
+            return@intent
+        }
         val enabled = !state.input.reverseScroll
         val engine = engineProvider()
         val owner = engine?.let { SessionEngineOwner(it, state.connection.hostId) }

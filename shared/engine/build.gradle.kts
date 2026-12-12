@@ -50,21 +50,8 @@ val generateRuntimeIdentity = tasks.register<Sync>("generateRuntimeIdentity") {
     inputs.property("abiId", runtimeIdentityAbiIdLiteral)
 }
 
-/**
- * UniFFI Kotlin bindings generated from [target]'s own native library. A
- * checkout that still has only the old shared `generated/uniffi/uniffi` output
- * keeps building (with a warning) until the build scripts are re-run.
- */
-fun uniffiBindingsFor(target: String): File {
-    val perTarget = file("generated/uniffi/$target/uniffi/lumina_ffi")
-    val legacy = file("generated/uniffi/uniffi/lumina_ffi")
-    if (perTarget.isDirectory || !legacy.isDirectory) return perTarget
-    logger.warn(
-        "w: using legacy shared UniFFI bindings for $target; regenerate per-target bindings " +
-            "(scripts/bindgen-kotlin.sh or scripts/build-rust-mobile.sh) to avoid checksum mismatches",
-    )
-    return legacy
-}
+// Bindings must match the library built for this target.
+fun uniffiBindingsFor(target: String): File = file("generated/uniffi/$target/uniffi/lumina_ffi")
 
 kotlin {
     applyDefaultHierarchyTemplate()
@@ -207,12 +194,14 @@ koinCompiler {
 
 val desktopTestNativeProfile = providers.gradleProperty("lumina.nativeProfile")
     .orElse(providers.environmentVariable("LUMINA_NATIVE_PROFILE"))
-    .orElse("release")
+    .orElse("debug")
 tasks.named<Test>("desktopTest") {
     val profile = desktopTestNativeProfile.get()
     require(profile in listOf("debug", "release")) { "Invalid native build profile" }
     environment("LUMINA_NATIVE_PROFILE", profile)
-    systemProperty("jna.library.path", rootProject.file("rust/target/$profile").absolutePath)
+    val nativeDir = rootProject.file("rust/target/$profile")
+    inputs.file(nativeDir.resolve(System.mapLibraryName("lumina_ffi")))
+    systemProperty("jna.library.path", nativeDir.absolutePath)
 }
 
 // CocoaPods otherwise misses newly added Swift files until a manual pod install.

@@ -1,16 +1,14 @@
 package com.lumina.ui.components.home
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.*
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,6 +49,8 @@ import com.lumina.ui.res.*
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.home_value_pair
 import com.lumina.ui.text.asString
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import com.lumina.ui.viewmodel.isTailnetCandidate
 import kotlinx.coroutines.launch
@@ -138,12 +138,22 @@ private fun DrawScope.drawComputerGroupChrome(position: ComputerGroupRowPosition
  * ⌘K / Ctrl+K opens search from anywhere on the home screen. Clicking empty space or
  * non-focusable content (like the logo) restores focus, so the shortcut keeps working.
  */
-internal fun Modifier.homeSearchShortcut(onSearch: (() -> Unit)?, onTypeToSearch: ((String) -> Unit)? = null): Modifier = composed {
-    if (onSearch == null) return@composed this
+internal fun Modifier.homeSearchShortcut(
+    searchVisible: Boolean,
+    onSearch: () -> Unit,
+    onTypeToSearch: ((String) -> Unit)? = null,
+): Modifier = composed {
+    // The palette owns keyboard focus until it closes. Disposing this scope also
+    // cancels pending pointer recovery and requests fresh home focus on return.
+    if (searchVisible) return@composed this
     val focus = remember { FocusRequester() }
     var hasFocus by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(focus) {
+        // Let the dialog layer release its focus before reclaiming keyboard input.
+        withFrameNanos { }
+        focus.requestFocus()
+    }
     focusRequester(focus).onFocusChanged { hasFocus = it.hasFocus }.pointerInput(focus) {
         awaitPointerEventScope {
             while (true) {
@@ -254,7 +264,10 @@ internal fun OmarchyHome(
                 ) {
                     Text(
                         stringResource(Res.string.ux_computers),
-                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = if (desktopLayout) (-0.9).sp else (-0.6).sp),
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = if (desktopLayout) (-0.9).sp else (-0.6).sp,
+                        ),
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                     )

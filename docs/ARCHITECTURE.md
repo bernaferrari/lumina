@@ -123,7 +123,7 @@ transport-specific edge. Integration fixtures live in `main_tests.rs`.
 | Module | Role |
 | --- | --- |
 | `lib.rs` | Module index and UniFFI re-exports |
-| `engine.rs` | Internal registry owning native viewer sessions; legacy free-function `ENGINE` exports were retired in favor of explicit `NativeViewerSession` handles |
+| `engine/` (`mod.rs`, `state.rs`, `registry.rs`, `control_dispatch.rs`) | Internal registry owning native viewer sessions; legacy free-function `ENGINE` exports were retired in favor of explicit `NativeViewerSession` handles |
 | `types.rs`, `errors.rs` | UniFFI records, callbacks and error type |
 | `session_api.rs` | Session lifecycle (`connect.rs`, `viewer_session.rs`): explicit `NativeViewerSession` handles, direct QUIC connect/disconnect, display enumeration |
 | `webrtc_transport.rs` | WebRTC viewer connection and receive pumps (`webrtc` feature) |
@@ -132,7 +132,7 @@ transport-specific edge. Integration fixtures live in `main_tests.rs`.
 | `access_api.rs` | "Ask to connect" requests to computers that are not paired |
 | `control_api.rs` | Control-plane sends: input, clipboard, collaboration, audio, viewer video |
 | `companion_api.rs` | Omarchy companion requests correlated with their responses |
-| `pumps.rs`, `viewer_pump.rs` | Frame, encoded-packet, metrics and control receive loops; decrypt and decode admission |
+| `pumps/` (`mod.rs`, `encoded.rs`, `frame.rs`, `control.rs`), `viewer_pump.rs` | Frame, encoded-packet, metrics and control receive loops; decrypt and decode admission |
 | `pump_guard.rs` | Panic containment for pump threads: a panicking callback retires its transport |
 | `video_recovery.rs`, `reference_chain.rs` | Per-viewer decoder recovery and reference-chain tracking |
 | `vpx_decode.rs` | Instance-owned decode for mobile and software paths |

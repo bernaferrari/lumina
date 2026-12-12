@@ -328,3 +328,14 @@ async fn closed_state_source_releases_sampler_peer_while_guard_remains_alive() {
     .expect("a closed state source must release the sampler's peer");
     drop(sampler);
 }
+
+#[test]
+fn client_uses_only_the_advertised_ice_servers() {
+    use super::config::parse_ice_servers;
+    for setting in [None, Some(""), Some("[]"), Some(r#"[{"urls":[]}]"#)] {
+        assert!(parse_ice_servers(setting).is_empty());
+    }
+    let servers = parse_ice_servers(Some(r#"[{"urls":["stun:192.168.1.2:3478"]}]"#));
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].urls, ["stun:192.168.1.2:3478"]);
+}

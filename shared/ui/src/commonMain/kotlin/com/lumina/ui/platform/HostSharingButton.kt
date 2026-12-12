@@ -23,12 +23,7 @@ import org.jetbrains.compose.resources.stringResource
  * label, icon and emphasis match on desktop, Android and iOS.
  */
 @Composable
-internal fun HostSharingButton(
-    running: Boolean,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun HostSharingButton(running: Boolean, onStart: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
     if (running) {
         OmarchyFilledTonalButton(onClick = onStop, modifier = modifier.fillMaxWidth()) {
             Icon(OmarchyHomeIcons.Stop, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Small))

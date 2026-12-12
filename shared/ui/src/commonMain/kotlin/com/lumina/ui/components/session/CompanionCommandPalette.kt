@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +31,7 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -112,7 +111,8 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     val defaultAgentItem = stringResource(Res.string.menu_default_agent_item)
     return remember(
         windowCounts, screenOffTitle, screenOffDetail, screenOnTitle, screenOnDetail, displaySize,
-        workspace, workspaceNamed, workspaceLayout, defaultLayout, modeLabels, valuePair, emptyWorkspace, keyNames, installItem, defaultAgentItem,
+        workspace, workspaceNamed, workspaceLayout, defaultLayout, modeLabels, valuePair, emptyWorkspace,
+        keyNames, installItem, defaultAgentItem,
     ) {
         PaletteCopy(
             screenOffTitle = screenOffTitle,
@@ -218,7 +218,13 @@ internal fun companionPaletteEntries(
                     title = copy.modeLabels.getValue(mode),
                     detail = copy.workspaceLayout.fill(activeWorkspace.id),
                     action = DesktopCompanionAction("workspace_layout", target),
-                    keywords = if (mode == WorkspaceMode.Floating) "mouse mode traditional desktop floating windows" else "layout ${mode.id}",
+                    keywords = if (mode ==
+                        WorkspaceMode.Floating
+                    ) {
+                        "mouse mode traditional desktop floating windows"
+                    } else {
+                        "layout ${mode.id}"
+                    },
                     current = mode.id == activeWorkspace.layout,
                 ),
             )
@@ -343,7 +349,8 @@ internal fun CompanionCommandPalette(
     val selected = results.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
     val list = rememberLazyListState()
     LaunchedEffect(query, selected) { if (results.isNotEmpty()) list.scrollToItem(selected) }
-    fun runnable(entry: PaletteEntry) = enabled && !(entry.current && entry.action?.type == "workspace_layout") &&
+    fun runnable(entry: PaletteEntry) = enabled &&
+        !(entry.current && entry.action?.type == "workspace_layout") &&
         (
             entry.action?.let { !companionOperationBlocksAction(it, snapshot.operation) } ?: (entry.chord != null && onChord != null)
             )

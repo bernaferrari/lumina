@@ -25,7 +25,7 @@ pub(super) fn signal_token(config: &WebRtcConfig) -> Option<String> {
 
 pub(super) fn parse_ice_servers(stun_url: Option<&str>) -> Vec<IceServer> {
     let Some(raw) = stun_url.map(str::trim).filter(|value| !value.is_empty()) else {
-        return default_ice_servers();
+        return Vec::new();
     };
     if raw.starts_with('[') {
         #[derive(Deserialize)]
@@ -37,7 +37,7 @@ pub(super) fn parse_ice_servers(stun_url: Option<&str>) -> Vec<IceServer> {
             credential: Option<String>,
         }
         if let Ok(parsed) = serde_json::from_str::<Vec<IceServerJson>>(raw) {
-            let servers: Vec<IceServer> = parsed
+            return parsed
                 .into_iter()
                 .filter(|entry| !entry.urls.is_empty())
                 .map(|entry| IceServer {
@@ -46,21 +46,11 @@ pub(super) fn parse_ice_servers(stun_url: Option<&str>) -> Vec<IceServer> {
                     credential: entry.credential,
                 })
                 .collect();
-            if !servers.is_empty() {
-                return servers;
-            }
         }
+        return Vec::new();
     }
     vec![IceServer {
         urls: vec![raw.to_string()],
-        username: None,
-        credential: None,
-    }]
-}
-
-pub(super) fn default_ice_servers() -> Vec<IceServer> {
-    vec![IceServer {
-        urls: vec!["stun:stun.l.google.com:19302".to_string()],
         username: None,
         credential: None,
     }]

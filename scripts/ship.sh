@@ -37,14 +37,14 @@ echo "==> Rust clippy + test"
 cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
 cargo deny --manifest-path rust/Cargo.toml check
-cargo test --workspace --manifest-path rust/Cargo.toml
+LUMINA_TEST_SCRYPT_LOG_N=8 cargo test --locked --workspace --manifest-path rust/Cargo.toml
 
 echo "==> Kotlin style"
 ./gradlew ktlintCheck --no-daemon
 
 echo "==> Kotlin desktop tests + compile"
 ./scripts/check-android-jni.sh
-./gradlew :host-agent:test \
+./gradlew -Plumina.nativeProfile=release :host-agent:test \
   :shared:domain:desktopTest \
   :app:desktop:desktopTest \
   :shared:connectivity:desktopTest \

@@ -20,12 +20,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.session_back_to_session_menu
-import com.lumina.ui.res.common_unavailable
 import com.lumina.ui.res.common_disconnect
-import com.lumina.ui.res.ui_pointer_bc5de0
+import com.lumina.ui.res.common_unavailable
+import com.lumina.ui.res.session_back_to_session_menu
 import com.lumina.ui.res.session_reconnect
 import com.lumina.ui.res.settings_title
+import com.lumina.ui.res.ui_pointer_bc5de0
 import com.lumina.ui.res.ui_undo_39fc72
 import com.lumina.ui.res.ui_view_69bd4e
 import com.lumina.ui.testing.l10n

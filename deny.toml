@@ -20,6 +20,7 @@ unsound = "workspace"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing side-channel; transitive via ironrdp/picky (third-party RDP client); no fixed release upstream; not observable in our synchronous client connect path" },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls-native-certs/quinn/moq-native-ietf; not used directly by workspace code; functionality absorbed into rustls-pki-types upstream" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend bug; affects nightly/unstable_avx512 builds only, x25519-dalek is unaffected, and Lumina builds on stable Rust without AVX-512 backend flags; transitive ed25519-dalek/sspi still require ^4 / 5.0.0-rc.1" },
 ]
 
 # --- Licenses: allow-list common OSS licenses (everything else is denied) -----

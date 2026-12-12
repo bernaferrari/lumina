@@ -397,28 +397,30 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 AddComputerFlow(rememberAddComputerFlowState(), homeViewModel, AddComputerOutcome.Open)
                 PendingRelayInvitation(homeState, homeViewModel)
             }
-            if (!pictureInPictureActive) launchGate.pending?.let { pending ->
-                when (pending.kind) {
-                    SessionCredentialKind.VNC -> LuminaVncPasswordDialog(
-                        visible = true,
-                        displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
-                        authMode = pending.profile.vncAuthMode,
-                        initialUsername = pending.profile.vncUsername,
-                        onDismiss = ::cancelLaunch,
-                        onSubmit = { password, username ->
-                            submitLaunch(pending, pending.profile.copy(vncUsername = username ?: pending.profile.vncUsername), password)
-                        },
-                    )
-                    SessionCredentialKind.RDP -> LuminaRdpPasswordDialog(
-                        visible = true,
-                        displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
-                        initialUsername = pending.profile.rdpUsername,
-                        initialDomain = pending.profile.rdpDomain,
-                        onDismiss = ::cancelLaunch,
-                        onSubmit = { password, username, domain ->
-                            submitLaunch(pending, pending.profile.copy(rdpUsername = username, rdpDomain = domain), password)
-                        },
-                    )
+            if (!pictureInPictureActive) {
+                launchGate.pending?.let { pending ->
+                    when (pending.kind) {
+                        SessionCredentialKind.VNC -> LuminaVncPasswordDialog(
+                            visible = true,
+                            displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
+                            authMode = pending.profile.vncAuthMode,
+                            initialUsername = pending.profile.vncUsername,
+                            onDismiss = ::cancelLaunch,
+                            onSubmit = { password, username ->
+                                submitLaunch(pending, pending.profile.copy(vncUsername = username ?: pending.profile.vncUsername), password)
+                            },
+                        )
+                        SessionCredentialKind.RDP -> LuminaRdpPasswordDialog(
+                            visible = true,
+                            displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
+                            initialUsername = pending.profile.rdpUsername,
+                            initialDomain = pending.profile.rdpDomain,
+                            onDismiss = ::cancelLaunch,
+                            onSubmit = { password, username, domain ->
+                                submitLaunch(pending, pending.profile.copy(rdpUsername = username, rdpDomain = domain), password)
+                            },
+                        )
+                    }
                 }
             }
         }

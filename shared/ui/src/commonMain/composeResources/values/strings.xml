@@ -238,7 +238,6 @@ lumina-host-agent share start
 lumina-host-agent share pair</string>
     <string name="ux_copy_command">Copy commands</string>
     <string name="ux_copied">Copied</string>
-    <string name="ux_manual_address">Use a computer address</string>
     <string name="ux_home_empty_title">No computers yet.</string>
     <string name="ux_home_empty_subtitle">Nearby, by address, or set one up.</string>
     <string name="ux_try_again">Try again</string>
@@ -268,8 +267,6 @@ lumina-host-agent share pair</string>
     <string name="ux_vnc">VNC</string>
     <string name="ux_vnc_body">Connect to an existing VNC server</string>
     <string name="ux_support_code_body">Enter a temporary 6-digit support code</string>
-    <string name="ux_setup_connection_codes">Set up Lumina IDs</string>
-    <string name="ux_setup_connection_codes_body">Add a connection server in Settings › Connections to use Lumina IDs. You can also connect with an address or a pairing link.</string>
     <string name="ux_edit_connection">Edit connection</string>
     <string name="ux_wake_computer">Wake computer</string>
     <string name="ux_remove_computer">Remove computer</string>

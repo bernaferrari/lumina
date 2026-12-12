@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -53,6 +52,7 @@ import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.asString
+import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import org.jetbrains.compose.resources.stringResource
 
@@ -560,16 +560,25 @@ internal fun CompanionLiveRemote(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 video(Modifier.fillMaxSize())
                 Box(Modifier.align(Alignment.BottomCenter)) { panel() }
-                if (phoneBar && keyboard && live && !videoStalled && !pictureOnly && !modalToolsOpen &&
-                    (nativeVideo == null || nativeVideo.onFitWindow != null)) {
+                if (phoneBar &&
+                    keyboard &&
+                    live &&
+                    !videoStalled &&
+                    !pictureOnly &&
+                    !modalToolsOpen &&
+                    (nativeVideo == null || nativeVideo.onFitWindow != null)
+                ) {
                     val focus = focusedWindowFraction(snapshot)
                     if (focus != null && viewport.width > 0f && viewport.height > 0f) {
                         FilledTonalButton(
                             modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
                             onClick = {
                                 val fitted = fitWindowTransform(viewport, videoSize, focus)
-                                if (nativeVideo == null) transform = fitted
-                                else nativeVideo.onFitWindow?.invoke(fitted.zoom, fitted.pan.x, fitted.pan.y)
+                                if (nativeVideo == null) {
+                                    transform = fitted
+                                } else {
+                                    nativeVideo.onFitWindow?.invoke(fitted.zoom, fitted.pan.x, fitted.pan.y)
+                                }
                             },
                         ) { Text(stringResource(Res.string.session_fit_focused_window)) }
                     }

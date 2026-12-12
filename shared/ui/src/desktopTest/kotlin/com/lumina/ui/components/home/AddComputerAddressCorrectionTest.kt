@@ -17,8 +17,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.connect
-import com.lumina.ui.res.msg_invalid_pairing_link
 import com.lumina.ui.res.gliff_checking
+import com.lumina.ui.res.msg_invalid_pairing_link
 import com.lumina.ui.res.ux_review_computer
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme

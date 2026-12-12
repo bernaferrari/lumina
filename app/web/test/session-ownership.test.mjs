@@ -11,6 +11,7 @@ import { parseControlEnvelope } from "../src/control.js";
 import { videoSessionRequest, acceptedVideoSession, acknowledgeVideoSession, readVideoSessionRequest, DEFAULT_VIDEO_PROFILE, MSG_SESSION_OPEN_ACK } from "../src/session-intent.js";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
 import { screenshotCanvas } from "../src/viewer-shortcuts.js";
+import { ProtocolVersionError } from "../src/errors.js";
 import { createViewerSession } from "../src/viewer-session.js";
 
 function deferred() {
@@ -526,6 +527,28 @@ test("the real app teardown immediately retires microphone capture and pending u
   read.resolve(Uint8Array.of(1).buffer);
   await upload;
   assert.equal(f.sent.length, 0);
+});
+
+test("an incompatible relay handshake ends retries and leaves a way back to computers", async t => {
+  const f = fixture(t);
+  const overlays = [];
+  const session = appLifecycle(f, null, {
+    WebRtcViewerClass: class {
+      async connect() { throw new ProtocolVersionError(); }
+    },
+    probeDecoderSupportFn: async () => ["H264"],
+    view: { setStatus() {}, setPathChip() {}, showOverlay(...args) { overlays.push(args); } },
+  });
+  const stopped = t.mock.method(session.reconnectScheduler, "stopAutoReconnect");
+  await assert.rejects(session.connectRelaySession(
+    { relayEndpoint: "https://relay.example", sessionId: "s1", token: "t1", iceServers: [] },
+    { credential: "cred", deviceId: "123456789" },
+  ), ProtocolVersionError);
+  assert.equal(stopped.mock.callCount(), 1);
+  const [message, visible, actions] = overlays.at(-1);
+  assert.match(message, /Update Lumina on both devices/);
+  assert.equal(visible, true);
+  assert.deepEqual(actions, { showReconnect: false, showBack: true });
 });
 
 test("the real relay terminal callback retires an already closed current transport", async t => {

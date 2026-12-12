@@ -20,7 +20,8 @@ data class ResolvedEndpoint(
     val relaySessionId: String? = null,
     val relayToken: String? = null,
     val hostCertB64: String? = null,
-    val iceServers: List<IceServerConfig> = emptyList(),
+    /** Missing allows local configuration. An explicit empty list requires host-only ICE. */
+    val iceServers: List<IceServerConfig>? = null,
     val path: ConnectivityPath = ConnectivityPath.MANUAL,
     val latencyMs: Double? = null,
     val encrypted: Boolean = true,

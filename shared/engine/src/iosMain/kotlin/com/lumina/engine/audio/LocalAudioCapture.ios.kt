@@ -5,9 +5,10 @@ package com.lumina.engine.audio
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import lumina_ffi.*
 import lumina_ffi.LuminaFfiBridge
 import lumina_ffi.LuminaMicCaptureDelegateProtocol
+import lumina_ffi.startLocalMicCaptureWithSampleRate
+import lumina_ffi.stopLocalMicCapture
 import platform.Foundation.NSData
 import platform.darwin.NSObject
 import platform.posix.memcpy

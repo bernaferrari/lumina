@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.TransportPreference
 import com.lumina.ui.components.settings.SettingsAdvancedPage
 import com.lumina.ui.components.settings.SettingsAppPage
 import com.lumina.ui.components.settings.SettingsNetworkPage
@@ -32,16 +34,14 @@ import com.lumina.ui.components.settings.SettingsSecurityPage
 import com.lumina.ui.components.settings.SettingsStreamingPage
 import com.lumina.ui.components.settings.SettingsTrustedDevicesPage
 import com.lumina.ui.res.Res
-import com.lumina.domain.model.TransportPreference
-import com.lumina.domain.model.LuminaConfig
-import com.lumina.ui.res.lumina_theme
+import com.lumina.ui.res.aui_picture_quality_summary
 import com.lumina.ui.res.aui_transport_auto_summary
 import com.lumina.ui.res.aui_transport_moq_summary
-import com.lumina.ui.res.ux_advanced_transport
-import com.lumina.ui.res.aui_picture_quality_summary
+import com.lumina.ui.res.lumina_theme
 import com.lumina.ui.res.settings_resolution_cap
 import com.lumina.ui.res.ui_optional_ceiling_for_slower_connections__3d618d
 import com.lumina.ui.res.ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c
+import com.lumina.ui.res.ux_advanced_transport
 import com.lumina.ui.res.ux_advanced_video
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
@@ -95,14 +95,20 @@ class SettingsPagesLayoutTest {
             val scene = ImageComposeScene(390, 1400, Density(1f)) {
                 LuminaTheme {
                     Column {
-                        settingsPage(SettingsPage.Network, HomeSettingsState(developerMode = developerMode, transportPreference = TransportPreference.MOQ))
+                        settingsPage(
+                            SettingsPage.Network,
+                            HomeSettingsState(developerMode = developerMode, transportPreference = TransportPreference.MOQ),
+                        )
                     }
                 }
             }
             try {
                 scene.render().close()
                 val disclosure = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
-                    it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == l10n(Res.string.ux_advanced_transport) } &&
+                    it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text ->
+                        text.text ==
+                            l10n(Res.string.ux_advanced_transport)
+                    } &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 disclosure.config[SemanticsActions.OnClick].action!!.invoke()
@@ -110,7 +116,9 @@ class SettingsPagesLayoutTest {
                 scene.render().close()
                 val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                     .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-                assertTrue(l10n(if (developerMode) Res.string.aui_transport_moq_summary else Res.string.aui_transport_auto_summary) in texts)
+                assertTrue(
+                    l10n(if (developerMode) Res.string.aui_transport_moq_summary else Res.string.aui_transport_auto_summary) in texts,
+                )
             } finally {
                 scene.close()
             }
@@ -125,7 +133,10 @@ class SettingsPagesLayoutTest {
                 Column {
                     SettingsAppPage(
                         settings = HomeSettingsState(accent = config.value.app.accent, theme = config.value.app.theme),
-                        updateSetting = { change -> config.value = change(config.value); writes++ },
+                        updateSetting = { change ->
+                            config.value = change(config.value)
+                            writes++
+                        },
                     )
                 }
             }

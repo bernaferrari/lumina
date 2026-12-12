@@ -173,7 +173,7 @@ data class ConnectivitySettings(
     val defaultVncPort: Int = 5900,
     val preferTailscaleOverLan: Boolean = true,
     val relayFallback: Boolean = true,
-    val stunUrls: List<String> = listOf("stun:stun.l.google.com:19302"),
+    val stunUrls: List<String> = emptyList(),
     val turnUrl: String? = null,
     val turnUsername: String? = null,
     val turnCredential: String? = null,

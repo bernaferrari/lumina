@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { execFileSync } from 'node:child_process';
-import { validateDeviceEvidence } from './quality-evidence.mjs';
+import { validateDeviceEvidence, validLatency, validReconnect, validCodecs } from './quality-evidence.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const qualityDir = path.join(root, 'build', 'quality');
@@ -27,7 +27,7 @@ function boundedScore(value) {
 }
 
 function budgetScore(ratio) {
-  if (!Number.isFinite(ratio)) return 0;
+  if (!Number.isFinite(ratio) || ratio < 0) return 0;
   if (ratio <= 0.5) return 10;
   if (ratio <= 0.75) return 9.5;
   if (ratio <= 1) return 9;
@@ -39,23 +39,24 @@ function area(id, label, score, status, evidence, note) {
 }
 
 const areas = [];
+const cleanTree = !execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim();
 const engineering = readJson('engineering-gates.json');
-areas.push(engineering?.passed === true && engineering?.tree_state === 'clean' && engineering?.commit === currentCommit
+areas.push(cleanTree && engineering?.passed === true && engineering?.tree_state === 'clean' && engineering?.commit === currentCommit
   ? area('engineering', 'Correctness, security, and test gates', 10, 'verified', 'engineering-gates.json', 'Full repository gate passed for the recorded commit.')
   : area('engineering', 'Correctness, security, and test gates', null, 'unverified', null, 'Run scripts/quality-9.sh from a clean committed tree to record the full gate.'));
 
 const latency = readJson('latency.json');
-if (latency && !latency._invalid) {
+if (validLatency(latency)) {
   const handshakeRatio = latency.handshake_ms?.p95 / latency.budgets_ms?.handshake_p95;
   const rttRatio = latency.rtt_ms?.p95 / latency.budgets_ms?.rtt_p95;
   const score = budgetScore(Math.max(handshakeRatio, rttRatio));
-  areas.push(area('latency', 'Transport latency', score, score >= 9 ? 'verified' : 'failed', 'latency.json', 'Release-mode authenticated QUIC loopback p95 budgets.'));
+  areas.push(area('latency', 'Transport latency', score, Math.max(handshakeRatio, rttRatio) <= 1 ? 'verified' : 'failed', 'latency.json', 'Release-mode authenticated QUIC loopback p95 budgets.'));
 } else {
   areas.push(area('latency', 'Transport latency', null, 'unverified', null, 'Run scripts/latency-bakeoff.sh.'));
 }
 
 const reconnect = readJson('reconnect.json');
-if (reconnect && !reconnect._invalid) {
+if (validReconnect(reconnect)) {
   const enoughCycles = reconnect.cycles >= 30;
   const impaired = reconnect.network_impairment?.dropped > 0 && reconnect.network_impairment?.delayed > 0;
   const boundedResources = reconnect.resources?.rss_growth_bytes <= reconnect.resource_budgets?.rss_growth_bytes
@@ -72,13 +73,13 @@ if (reconnect && !reconnect._invalid) {
       : !boundedResources
         ? 'Process growth exceeded the reconnect-soak resource budget.'
         : 'Fresh authenticated sessions under deterministic loss/reordering, encrypted bidirectional flow, and measured bounded teardown.';
-  areas.push(area('resilience', 'Reconnect and bidirectional-flow resilience', score, score >= 9 ? 'verified' : 'unverified', 'reconnect.json', note));
+  areas.push(area('resilience', 'Reconnect and bidirectional-flow resilience', score, score === null ? 'unverified' : Math.max(firstFrameRatio, fullFlowRatio) <= 1 ? 'verified' : 'failed', 'reconnect.json', note));
 } else {
   areas.push(area('resilience', 'Reconnect and bidirectional-flow resilience', null, 'unverified', null, 'Run scripts/reconnect-soak.sh with at least 30 cycles.'));
 }
 
 const codecs = readJson('codecs.json');
-if (codecs && !codecs._invalid) {
+if (validCodecs(codecs)) {
   const allReady = codecs.ready_codecs === codecs.results?.length;
   const score = allReady && codecs.hardware_codecs >= 2 ? 9.5
     : codecs.ready_codecs >= 3 && codecs.hardware_codecs >= 1 ? 9

@@ -214,7 +214,6 @@
 ļûɱîñå-ĥöšţ-åĝéñţ šĥåŕé þåîŕ öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="ux_copy_command">[Çöþý çöɱɱåñđš öñé ţŵö]</string>
     <string name="ux_copied">[Çöþîéđ öñé]</string>
-    <string name="ux_manual_address">[Ûšé å çöɱþûţéŕ åđđŕéšš öñé ţŵö]</string>
     <string name="ux_home_empty_title">[Ñö çöɱþûţéŕš ýéţ. öñé ţŵö]</string>
     <string name="ux_home_empty_subtitle">[Ñéåŕƀý, ƀý åđđŕéšš, öŕ šéţ öñé ûþ. öñé ţŵö ţĥŕéé]</string>
     <string name="ux_try_again">[Ţŕý åĝåîñ öñé]</string>
@@ -244,8 +243,6 @@
     <string name="ux_vnc">[ṼÑÇ öñé]</string>
     <string name="ux_vnc_body">[Çöññéçţ ţö åñ éẋîšţîñĝ ṼÑÇ šéŕṽéŕ öñé ţŵö ţĥŕéé]</string>
     <string name="ux_support_code_body">[Éñţéŕ å ţéɱþöŕåŕý 6-đîĝîţ šûþþöŕţ çöđé öñé ţŵö ţĥŕéé]</string>
-    <string name="ux_setup_connection_codes">[Šéţ ûþ Ļûɱîñå ÎĐš öñé ţŵö]</string>
-    <string name="ux_setup_connection_codes_body">[Åđđ å çöññéçţîöñ šéŕṽéŕ îñ Šéţţîñĝš › Çöññéçţîöñš ţö ûšé Ļûɱîñå ÎĐš. Ýöû çåñ åļšö çöññéçţ ŵîţĥ åñ åđđŕéšš öŕ å þåîŕîñĝ ļîñķ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="ux_edit_connection">[Éđîţ çöññéçţîöñ öñé ţŵö]</string>
     <string name="ux_wake_computer">[Ŵåķé çöɱþûţéŕ öñé ţŵö]</string>
     <string name="ux_remove_computer">[Ŕéɱöṽé çöɱþûţéŕ öñé ţŵö]</string>

@@ -144,7 +144,9 @@ class SessionRemoteIoTest {
             assertEquals("image/png", sent.single().imageMimeType)
             assertEquals(bytes.toList(), sent.single().imageBytes?.toList())
 
-            val interrupted = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { false }) { image }
+            val interrupted = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), {
+                false
+            }) { image }
             assertIs<SessionRemoteIo.ClipboardSendOutcome.Interrupted>(interrupted)
 
             val denied = SessionRemoteIo().sendClipboardToHost(
@@ -184,5 +186,4 @@ class SessionRemoteIoTest {
         assertEquals("clipboard-only text", sent.single().text)
         assertEquals(0, pasteCalls)
     }
-
 }

@@ -27,13 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.availableIn
 import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.LuminaInvitationSheet
 import com.lumina.ui.components.LuminaLoadingIndicator
 import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaRenameHostDialog
 import com.lumina.ui.components.home.ComputerDetailsPane
-import com.lumina.domain.model.availableIn
 import com.lumina.ui.components.home.ComputerSearchDialog
 import com.lumina.ui.components.home.ComputerSearchEntry
 import com.lumina.ui.components.home.FloatingAddComputerButton
@@ -353,7 +353,8 @@ fun HomeScreen(
 
     Box(
         Modifier.fillMaxSize().homeSearchShortcut(
-            { showComputerSearch = true },
+            searchVisible = showComputerSearch,
+            onSearch = { showComputerSearch = true },
             onTypeToSearch = { typed ->
                 searchSeed = typed
                 showComputerSearch = true
@@ -568,7 +569,9 @@ fun HomeScreen(
                                     recent = computers.filter { it.id in state.settings.lastConnectedAt }
                                         .sortedByDescending { state.settings.lastConnectedAt[it.id] }
                                         .take(4),
-                                    transport = (state.transportOverrides[selected.id] ?: state.settings.transportPreference).availableIn(state.settings.developerMode),
+                                    transport = (state.transportOverrides[selected.id] ?: state.settings.transportPreference).availableIn(
+                                        state.settings.developerMode,
+                                    ),
                                     onConnect = { connectFromHome(selected) },
                                     onOpenCompanion = if (selected.capabilities.transport ==
                                         com.lumina.domain.model.TransportType.GLIFF

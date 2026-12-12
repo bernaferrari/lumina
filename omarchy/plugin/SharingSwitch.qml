@@ -19,6 +19,11 @@ Item {
   readonly property int knobInset: Math.max(1, Math.round((trackHeight - knobSize) / 2))
   readonly property int pad: Style.space(6)
 
+  Accessible.role: Accessible.CheckBox
+  Accessible.name: "Share this computer"
+  Accessible.checked: checked
+  Accessible.onPressAction: if (!busy) toggled()
+
   signal toggled()
   signal hovered(bool isHovered)
 
@@ -34,7 +39,7 @@ Item {
     color: root.checked
       ? Style.selectedFillFor(root.foreground, root.accent)
       : root.hot ? Style.hoverFillFor(root.foreground, root.accent) : Style.normalFillFor(root.foreground, root.accent)
-    Behavior on color { ColorAnimation { duration: 120 } }
+    Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
     Rectangle {
       width: root.knobSize
@@ -43,8 +48,8 @@ Item {
       x: root.checked ? track.width - width - root.knobInset : root.knobInset
       anchors.verticalCenter: parent.verticalCenter
       color: root.checked ? Style.selectedStateColor(root.foreground, root.accent) : Qt.darker(root.foreground, 1.25)
-      Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-      Behavior on color { ColorAnimation { duration: 120 } }
+      Behavior on x { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+      Behavior on color { ColorAnimation { duration: Style.duration(120) } }
     }
   }
 

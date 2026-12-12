@@ -239,14 +239,14 @@ export function createViewerView({ els, doc = document, win = window }) {
   /**
    * @param {string} message
    * @param {boolean} [visible=true]
-   * @param {{ showReconnect?: boolean }} [opts]
+   * @param {{ showReconnect?: boolean, showBack?: boolean }} [opts]
    */
-  function showOverlay(message, visible = true, { showReconnect = false } = {}) {
+  function showOverlay(message, visible = true, { showReconnect = false, showBack = showReconnect } = {}) {
     els.overlay.hidden = !visible;
     els.overlayMessage.textContent = message;
     els.btnReconnect.hidden = !showReconnect;
     const back = byId("btn-back-to-computers");
-    if (back) back.hidden = !showReconnect;
+    if (back) back.hidden = !showBack;
   }
 
   /** @param {string} label */

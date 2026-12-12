@@ -204,13 +204,15 @@ extension LuminaFfiBridge {
         stunUrl: String?
     ) throws {
         let owner = try requireViewer()
-        try owner.webrtcConnectViewer(
-            signalingUrl: signalingUrl,
-            sessionId: sessionId,
-            sessionToken: sessionToken,
-            certPath: certPath,
-            stunUrl: stunUrl
-        )
+        try connectNativeViewer {
+            try owner.webrtcConnectViewer(
+                signalingUrl: signalingUrl,
+                sessionId: sessionId,
+                sessionToken: sessionToken,
+                certPath: certPath,
+                stunUrl: stunUrl
+            )
+        }
         guard isCurrentViewer(owner) else { return }
         do {
             try decoder.configure(owner: owner)

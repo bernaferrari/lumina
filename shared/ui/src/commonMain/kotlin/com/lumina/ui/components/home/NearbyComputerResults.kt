@@ -1,7 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +18,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.components.LuminaChoiceDivider
 import com.lumina.ui.components.LuminaChoiceGroup
@@ -28,6 +25,8 @@ import com.lumina.ui.components.LuminaChoiceRow
 import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** Discovery stays in context; an empty scan never looks like a dismissed action. */

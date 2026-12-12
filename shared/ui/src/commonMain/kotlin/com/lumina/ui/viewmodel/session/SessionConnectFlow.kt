@@ -483,9 +483,11 @@ internal class SessionConnectFlow(
         answer: suspend SessionSyntax.(SessionConnectionAttempts.ConnectionAttemptOwner) -> Unit,
     ): Job {
         val owner = attempts.claimPrompt(prompt) ?: return Job().apply { complete() }
-        return attempts.trackConnectJob(host.intent {
-            if (attempts.owns(owner, null)) answer(owner)
-        })
+        return attempts.trackConnectJob(
+            host.intent {
+                if (attempts.owns(owner, null)) answer(owner)
+            },
+        )
     }
 
     fun submitVncPassword(password: String, username: String?) = answerPrompt(SessionConnectionAttempts.Prompt.VNC) { owner ->
@@ -561,67 +563,64 @@ internal class SessionConnectFlow(
         postSideEffect(SessionSideEffect.Disconnected)
     }
 
-    fun submitRdpPassword(
-        password: String,
-        username: String,
-        domain: String?,
-    ) = answerPrompt(SessionConnectionAttempts.Prompt.RDP) { owner ->
-        val pending = state.connection.pendingRdpAuth ?: return@answerPrompt
-        val profile = runtime.lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
-        val config = configRepository.getConfig()
-        val streaming = config.streaming
-        val qualityProfile = StreamQualityProfiles.resolve(streaming)
-        reduce {
-            if (!attempts.owns(owner, null)) return@reduce state
-            state.copy(
-                connection = state.connection.copy(
-                    pendingRdpAuth = null,
-                    connectionStatus = ConnectionStatus.CONNECTING,
-                    errorMessage = null,
-                ),
+    fun submitRdpPassword(password: String, username: String, domain: String?) =
+        answerPrompt(SessionConnectionAttempts.Prompt.RDP) { owner ->
+            val pending = state.connection.pendingRdpAuth ?: return@answerPrompt
+            val profile = runtime.lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
+            val config = configRepository.getConfig()
+            val streaming = config.streaming
+            val qualityProfile = StreamQualityProfiles.resolve(streaming)
+            reduce {
+                if (!attempts.owns(owner, null)) return@reduce state
+                state.copy(
+                    connection = state.connection.copy(
+                        pendingRdpAuth = null,
+                        connectionStatus = ConnectionStatus.CONNECTING,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            val negotiated =
+                try {
+                    sessionConnect.negotiateConnect(
+                        profile =
+                        profile.copy(
+                            rdpUsername = username,
+                            rdpDomain = domain,
+                        ),
+                        config = config,
+                        rdpPassword = password,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val message = classifyConnectionError(error)
+                    if (!attempts.offerPrompt(owner, SessionConnectionAttempts.Prompt.RDP)) return@answerPrompt
+                    reduce {
+                        if (!attempts.owns(owner, null)) return@reduce state
+                        state.copy(
+                            connection = state.connection.copy(
+                                connectionStatus = ConnectionStatus.ERROR,
+                                errorMessage = connectionErrorText(message),
+                                pendingRdpAuth = pending,
+                            ),
+                        )
+                    }
+                    if (!attempts.owns(owner, null)) return@answerPrompt
+                    postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
+                    return@answerPrompt
+                }
+            currentCoroutineContext().ensureActive()
+            if (!attempts.owns(owner, null)) return@answerPrompt
+            opener.open(
+                hostId = pending.hostId,
+                profile = profile,
+                negotiated = negotiated,
+                streaming = streaming,
+                qualityProfile = qualityProfile,
+                attemptOwner = owner,
             )
         }
-        val negotiated =
-            try {
-                sessionConnect.negotiateConnect(
-                    profile =
-                    profile.copy(
-                        rdpUsername = username,
-                        rdpDomain = domain,
-                    ),
-                    config = config,
-                    rdpPassword = password,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                val message = classifyConnectionError(error)
-                if (!attempts.offerPrompt(owner, SessionConnectionAttempts.Prompt.RDP)) return@answerPrompt
-                reduce {
-                    if (!attempts.owns(owner, null)) return@reduce state
-                    state.copy(
-                        connection = state.connection.copy(
-                            connectionStatus = ConnectionStatus.ERROR,
-                            errorMessage = connectionErrorText(message),
-                            pendingRdpAuth = pending,
-                        ),
-                    )
-                }
-                if (!attempts.owns(owner, null)) return@answerPrompt
-                postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
-                return@answerPrompt
-            }
-        currentCoroutineContext().ensureActive()
-        if (!attempts.owns(owner, null)) return@answerPrompt
-        opener.open(
-            hostId = pending.hostId,
-            profile = profile,
-            negotiated = negotiated,
-            streaming = streaming,
-            qualityProfile = qualityProfile,
-            attemptOwner = owner,
-        )
-    }
 
     fun dismissRdpAuth() = answerPrompt(SessionConnectionAttempts.Prompt.RDP) { owner ->
         reduce {

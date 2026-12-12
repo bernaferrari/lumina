@@ -31,8 +31,9 @@ services:
       # compose.prod.yml turn TLS on (and this flag off).
       RELAY_BIND_IP: 0.0.0.0
       RELAY_INSECURE_HTTP: "1"
-      STUN_URLS: "stun:127.0.0.1:3478,stun:stun.l.google.com:19302"
-      TURN_URLS: "turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp"
+      # The single hyphen keeps explicitly empty values for host-only ICE.
+      STUN_URLS: "${STUN_URLS-stun:127.0.0.1:3478,stun:stun.l.google.com:19302}"
+      TURN_URLS: "${TURN_URLS-turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp}"
       TURN_USERNAME: lumina
       # Shared with coturn static-auth-secret (TURN REST).
       TURN_SECRET: devturnsecret

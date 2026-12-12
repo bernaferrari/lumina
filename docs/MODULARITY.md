@@ -68,7 +68,7 @@ controllers they delegate to live in `viewmodel/session/`.
 | `session-collab.js` | Collaborator cursors |
 | `session-files.js` | File transfer |
 | `session-displays.js` | Display picker |
-| `protocol.js` / `crypto.js` / `relay.js` / `webrtc.js` | Wire formats & transports |
+| `protocol.js` / `crypto.js` / `ml-kem-768.js` / `native-handshake.js` / `relay.js` / `webrtc.js` | Wire formats, FIPS 203 ML-KEM-768 + X25519 hybrid handshake, & transports |
 
 ## Rust performance core (`rust/`)
 
@@ -91,13 +91,13 @@ Crates are split by concern (`lumina-capture`, `encode`, `transport`, `vnc`, `rd
 | Module | Responsibility |
 |--------|----------------|
 | `errors.rs` / `types.rs` | FFI errors + records/callbacks |
-| `engine.rs` | Internal session registry backing `NativeViewerSession` leases |
+| `engine/` (`state.rs`, `registry.rs`, `control_dispatch.rs`) | Internal session registry backing `NativeViewerSession` leases |
 | `session_api.rs` (`connect.rs`, `viewer_session.rs`) | `NativeViewerSession` handles, QUIC connect/disconnect, display enumeration |
 | `control_api.rs` | input/clipboard/collab/audio |
 | `file_api.rs` | remote FS + transfers |
-| `pumps.rs` | frame/metrics/control receive loops |
+| `pumps/` (`encoded.rs`, `frame.rs`, `control.rs`) | frame/encoded-packet/metrics/control receive loops |
 | `webrtc_transport.rs` / `vpx_decode.rs` / `presentation.rs` | feature-gated paths (`webrtc`, `mobile-vpx-decode`/`software-decode`) |
-| `host.rs`, `vnc.rs`, `rdp.rs`, `gliff.rs`, `moq_transport.rs`, … | protocol backends |
+| `host.rs` (`input_queue.rs`, `control_loop.rs`, `listener.rs`, `grants.rs`), `vnc.rs`, `rdp.rs`, `gliff.rs`, `moq_transport.rs`, … | protocol backends |
 
 ### `lumina-relay`
 

@@ -127,13 +127,9 @@ pub(super) async fn refresh_host_ice(
         .json()
         .await
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    if let Some(servers) = value.get("iceServers").filter(|servers| {
-        servers
-            .as_array()
-            .is_some_and(|servers| !servers.is_empty())
-    }) {
+    if let Some(servers) = value.get("iceServers").filter(|servers| servers.is_array()) {
         let config = peer.get_configuration().await;
-        let servers = parse_ice_servers(Some(&servers.to_string()))
+        let servers: Vec<_> = parse_ice_servers(Some(&servers.to_string()))
             .into_iter()
             .map(|server| RTCIceServer {
                 urls: server.urls,
@@ -141,6 +137,13 @@ pub(super) async fn refresh_host_ice(
                 credential: server.credential.unwrap_or_default(),
             })
             .collect();
+        // rtc 0.21 treats set_configuration([]) as "keep the previous servers".
+        // Retire the old peer before it can gather again against a removed service.
+        if servers.is_empty() && !config.ice_servers().is_empty() {
+            return Err(LuminaError::NegotiationFailed(
+                "ICE servers removed. Reconnect to use host-only discovery.".into(),
+            ));
+        }
         peer.set_configuration(
             RTCConfigurationBuilder::new()
                 .with_ice_transport_policy(config.ice_transport_policy())
@@ -148,7 +151,7 @@ pub(super) async fn refresh_host_ice(
                 .build(),
         )
         .await
-        .map_err(transport_err)?;
+        .map_err(|error| LuminaError::NegotiationFailed(error.to_string()))?;
     }
     Ok(())
 }

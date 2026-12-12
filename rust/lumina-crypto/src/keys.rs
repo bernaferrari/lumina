@@ -50,6 +50,10 @@ pub const LABEL_AUTH: &[u8] = b"lumina-v1/auth";
 //   migration (desktop `~/.luminaflex` → `~/.lumina`, which moves the random
 //   key file together with the vault DB), not via legacy label acceptance.
 
+/// Domain separation prefix for the hybrid (`X25519` + `ML-KEM-768`)
+/// HKDF-Extract salt combiner.
+pub const HYBRID_COMBINER_CONTEXT: &[u8] = b"lumina-v1/hybrid-x25519-mlkem768\0";
+
 /// Length of the proof label appended to the transcript when computing auth.
 pub const ROLE_CLIENT: &[u8] = b"client";
 pub const ROLE_SERVER: &[u8] = b"server";
@@ -107,9 +111,7 @@ impl KeyPair {
     }
 }
 
-/// The ECDHE half of a session secret. A host computes it once and then
-/// tries each stored credential with [`EcdhSecret::session_secret`]. Wiped on
-/// drop.
+/// The X25519 ECDHE half of a [`HybridSecret`]. Wiped on drop.
 pub struct EcdhSecret(x25519_dalek::SharedSecret);
 
 impl EcdhSecret {
@@ -138,16 +140,41 @@ impl EcdhSecret {
         }
         Ok(Self(shared))
     }
+}
 
-    /// Mix in `credential` and bind `transcript` (see [`SessionSecret::derive`]).
+/// Hybrid classical + post-quantum key agreement (`X25519` + `ML-KEM-768`).
+///
+/// Combines both shared secrets with [`HYBRID_COMBINER_CONTEXT`] in
+/// HKDF-Extract alongside the private endpoint credential, so session
+/// confidentiality holds as long as *either* X25519 or ML-KEM-768 remains
+/// unbroken. Both underlying secrets are zeroized on drop.
+pub struct HybridSecret {
+    ecdh: EcdhSecret,
+    pq: crate::pq::PqSharedSecret,
+}
+
+impl HybridSecret {
+    /// Pair an X25519 agreement with an ML-KEM-768 shared secret.
+    pub fn new(ecdh: EcdhSecret, pq: crate::pq::PqSharedSecret) -> Self {
+        Self { ecdh, pq }
+    }
+
+    /// Mix `credential` and bind `transcript` into a [`SessionSecret`].
+    ///
+    /// Host-side callers compute [`HybridSecret`] once and call this for each
+    /// candidate device credential without redoing X25519 or ML-KEM.
     pub fn session_secret(&self, credential: &[u8], transcript: &[u8]) -> SessionSecret {
-        // HKDF-Extract: salt = ECDHE shared secret, IKM = credential.
-        // An attacker without the credential cannot reproduce the PRK even if
-        // they observe the entire handshake (e.g. a relaying MITM).
-        let salt = Salt::new(HKDF_SHA256, self.0.as_bytes());
+        let mut combined_salt =
+            Vec::with_capacity(HYBRID_COMBINER_CONTEXT.len() + 32 + crate::pq::ML_KEM_768_SS_LEN);
+        combined_salt.extend_from_slice(HYBRID_COMBINER_CONTEXT);
+        combined_salt.extend_from_slice(self.ecdh.0.as_bytes());
+        combined_salt.extend_from_slice(self.pq.as_bytes());
+        let salt = Salt::new(HKDF_SHA256, &combined_salt);
+        let prk = salt.extract(credential);
+        combined_salt.zeroize();
         SessionSecret {
-            prk: salt.extract(credential),
-            transcript: transcript.to_vec(),
+            prk,
+            transcript_hash: crate::session::sha256(transcript),
         }
     }
 }
@@ -156,30 +183,14 @@ impl EcdhSecret {
 /// derives an independent key from this via [`SessionSecret::key`].
 pub struct SessionSecret {
     prk: Prk,
-    transcript: Vec<u8>,
+    transcript_hash: [u8; 32],
 }
 
 impl SessionSecret {
-    /// Derive a session secret from an ECDHE shared secret.
-    ///
-    /// `local` is this side's keypair; `remote_public` is the peer's 32-byte
-    /// X25519 public key; `credential` is the private endpoint credential the
-    /// relay never sees (empty only in loopback anonymous development);
-    /// `transcript` is the canonical concatenation of both
-    /// hellos (see [`crate::handshake::transcript`]).
-    pub fn derive(
-        local: &KeyPair,
-        remote_public: &[u8],
-        credential: &[u8],
-        transcript: &[u8],
-    ) -> Result<Self> {
-        Ok(EcdhSecret::agree(local, remote_public)?.session_secret(credential, transcript))
-    }
-
     /// Derive a 32-byte key for a labeled stream/channel.
     pub fn key(&self, label: &[u8]) -> [u8; 32] {
         let mut key = [0u8; 32];
-        let info = [label, self.transcript.as_slice()];
+        let info = [label, self.transcript_hash.as_slice()];
         let okm = self
             .prk
             .expand(&info, KeyMaterial(32))
@@ -198,7 +209,8 @@ impl SessionSecret {
     /// Compute a transcript-bound authentication proof for the given role.
     pub fn auth_proof(&self, role: &[u8]) -> Vec<u8> {
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &self.auth_key());
-        let mut data = self.transcript.clone();
+        let mut data = Vec::with_capacity(self.transcript_hash.len() + role.len());
+        data.extend_from_slice(&self.transcript_hash);
         data.extend_from_slice(role);
         ring::hmac::sign(&key, &data).as_ref().to_vec()
     }
@@ -206,7 +218,8 @@ impl SessionSecret {
     /// Constant-time verification of a peer's auth proof.
     pub fn verify_auth_proof(&self, role: &[u8], proof: &[u8]) -> bool {
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &self.auth_key());
-        let mut data = self.transcript.clone();
+        let mut data = Vec::with_capacity(self.transcript_hash.len() + role.len());
+        data.extend_from_slice(&self.transcript_hash);
         data.extend_from_slice(role);
         ring::hmac::verify(&key, &data, proof).is_ok()
     }
@@ -351,19 +364,31 @@ mod tests {
         points
     }
 
+    fn hybrid_pair(client: &KeyPair, host: &KeyPair) -> (HybridSecret, HybridSecret) {
+        let pq = crate::pq::PqKeyPair::generate().unwrap();
+        let (ct, host_pq) = crate::pq::pq_encapsulate(&pq.encapsulation_key_bytes()).unwrap();
+        let client_pq = pq.decapsulate(&ct).unwrap();
+        let client_ecdh = EcdhSecret::agree(client, &host.public_key).unwrap();
+        let host_ecdh = EcdhSecret::agree(host, &client.public_key).unwrap();
+        (
+            HybridSecret::new(client_ecdh, client_pq),
+            HybridSecret::new(host_ecdh, host_pq),
+        )
+    }
+
     #[test]
     fn low_order_remote_keys_are_rejected() {
         let local = KeyPair::generate().unwrap();
         for point in low_order_points() {
-            let result = SessionSecret::derive(&local, &point, b"credential", b"transcript");
+            let result = EcdhSecret::agree(&local, &point);
             assert!(
                 matches!(result, Err(LuminaError::Crypto(ref message)) if message.contains("low-order")),
                 "low-order point {point:02x?} must be rejected"
             );
         }
-        // A genuine peer key still derives.
+        // A genuine peer key still agrees.
         let peer = KeyPair::generate().unwrap();
-        assert!(SessionSecret::derive(&local, &peer.public_key, b"c", b"t").is_ok());
+        assert!(EcdhSecret::agree(&local, &peer.public_key).is_ok());
     }
 
     #[test]
@@ -372,11 +397,10 @@ mod tests {
         let host = KeyPair::generate().unwrap();
         let transcript = transcript_of(&client, &host);
         let password = b"correct horse battery staple";
+        let (client_hybrid, host_hybrid) = hybrid_pair(&client, &host);
 
-        let client_secret =
-            SessionSecret::derive(&client, &host.public_key, password, &transcript).unwrap();
-        let host_secret =
-            SessionSecret::derive(&host, &client.public_key, password, &transcript).unwrap();
+        let client_secret = client_hybrid.session_secret(password, &transcript);
+        let host_secret = host_hybrid.session_secret(password, &transcript);
 
         assert_eq!(
             client_secret.key(LABEL_CTRL_C2S),
@@ -393,11 +417,10 @@ mod tests {
         let client = KeyPair::generate().unwrap();
         let host = KeyPair::generate().unwrap();
         let transcript = transcript_of(&client, &host);
+        let (client_hybrid, _) = hybrid_pair(&client, &host);
 
-        let with_password =
-            SessionSecret::derive(&client, &host.public_key, b"secret", &transcript).unwrap();
-        let without_password =
-            SessionSecret::derive(&client, &host.public_key, b"", &transcript).unwrap();
+        let with_password = client_hybrid.session_secret(b"secret", &transcript);
+        let without_password = client_hybrid.session_secret(b"", &transcript);
 
         assert_ne!(
             with_password.key(LABEL_CTRL_C2S),
@@ -410,7 +433,8 @@ mod tests {
         let client = KeyPair::generate().unwrap();
         let host = KeyPair::generate().unwrap();
         let transcript = transcript_of(&client, &host);
-        let secret = SessionSecret::derive(&client, &host.public_key, b"k", &transcript).unwrap();
+        let (client_hybrid, _) = hybrid_pair(&client, &host);
+        let secret = client_hybrid.session_secret(b"k", &transcript);
 
         let a = secret.key(LABEL_CTRL_C2S);
         let b = secret.key(LABEL_CTRL_S2C);
@@ -426,18 +450,16 @@ mod tests {
         let host = KeyPair::generate().unwrap();
         let transcript = transcript_of(&client, &host);
         let password = b"p4ssw0rd";
+        let (client_hybrid, host_hybrid) = hybrid_pair(&client, &host);
 
-        let client_secret =
-            SessionSecret::derive(&client, &host.public_key, password, &transcript).unwrap();
-        let host_secret =
-            SessionSecret::derive(&host, &client.public_key, password, &transcript).unwrap();
+        let client_secret = client_hybrid.session_secret(password, &transcript);
+        let host_secret = host_hybrid.session_secret(password, &transcript);
 
         let client_proof = client_secret.auth_proof(ROLE_CLIENT);
         assert!(host_secret.verify_auth_proof(ROLE_CLIENT, &client_proof));
 
         // Wrong credential -> proof does not verify.
-        let attacker =
-            SessionSecret::derive(&host, &client.public_key, b"wrong", &transcript).unwrap();
+        let attacker = host_hybrid.session_secret(b"wrong", &transcript);
         assert!(!attacker.verify_auth_proof(ROLE_CLIENT, &client_proof));
     }
 

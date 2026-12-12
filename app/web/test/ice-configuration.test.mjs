@@ -65,10 +65,11 @@ test("both roles discard unusable entries without dropping valid credentials", a
   ]);
 });
 
-test("both roles use the same default only when no servers were provided", async () => {
-  const expected = [{ urls: "stun:stun.l.google.com:19302" }];
-  await assertBothRoles([], expected);
-  await assertBothRoles(undefined, expected);
+test("neither role adds external STUN to private or host-only configurations", async () => {
+  const privateServer = { urls: ["stun:192.168.1.2:3478"] };
+  await assertBothRoles([privateServer], [privateServer]);
+  await assertBothRoles([], []);
+  await assertBothRoles(undefined, []);
   await assertBothRoles([null, {}], []);
 });
 
@@ -87,6 +88,8 @@ test("the host retries the same ICE offer after gathering finds no candidate", a
   let appliedAnswer = 0;
   const pc = {
     iceGatheringState: "complete",
+    getConfiguration() { return { iceServers: [{ urls: "stun:old.example" }] }; },
+    setConfiguration(config) { this.configuration = config; },
     async setRemoteDescription() { appliedOffer++; },
     async createAnswer() { return { type: "answer", sdp }; },
     async setLocalDescription(description) { appliedAnswer++; this.localDescription = description; },
@@ -100,6 +103,7 @@ test("the host retries the same ICE offer after gathering finds no candidate", a
   t.mock.method(globalThis, "fetch", async () => Response.json({ iceServers: [] }));
   t.mock.method(console, "warn", () => {});
   await host.pollRestartOffer("session", "token", pc, signal);
+  assert.deepEqual(pc.configuration.iceServers, []);
   assert.equal(signal.generation, 0);
   assert.equal(sent.length, 0);
 

@@ -8,8 +8,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.platform_pair_a_device
 import com.lumina.ui.res.onb_start_sharing
+import com.lumina.ui.res.platform_pair_a_device
 import com.lumina.ui.res.platform_visible_nearby
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme

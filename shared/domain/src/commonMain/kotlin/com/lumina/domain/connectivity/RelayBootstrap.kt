@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class RelayBootstrapResponse(
     val relayUrl: String? = null,
-    val stunUrls: List<String> = emptyList(),
+    val stunUrls: List<String>? = null,
     val turnUrl: String? = null,
     /** Full TURN URL list (udp/tcp/tls). Preferred over single [turnUrl]. */
     val turnUrls: List<String> = emptyList(),
@@ -18,29 +18,28 @@ data class RelayBootstrapResponse(
     val turnCredentialExpiry: Long? = null,
     /** `"rest"` for time-limited HMAC credentials, `"static"` for legacy. */
     val turnCredentialMode: String? = null,
-    val iceServers: List<IceServerConfig> = emptyList(),
+    /** Missing allows local configuration. An explicit empty list requires host-only ICE. */
+    val iceServers: List<IceServerConfig>? = null,
     val turnConfigured: Boolean? = null,
 )
 
 fun RelayBootstrapResponse.applyTo(connectivity: ConnectivitySettings): ConnectivitySettings {
-    val stun = stunUrls.filter { it.isNotBlank() }.ifEmpty { connectivity.stunUrls }
-    val turnList = turnUrls.map { it.trim() }.filter { it.isNotEmpty() }
-    val primaryTurn =
-        turnUrl?.trim()?.takeIf { it.isNotEmpty() }
-            ?: turnList.firstOrNull()
-            ?: connectivity.turnUrl
-    val bootstrapIce =
-        iceServers
-            .map { server ->
-                server.copy(urls = server.urls.map { it.trim() }.filter { it.isNotEmpty() })
-            }.filter { it.urls.isNotEmpty() }
-    return connectivity.copy(
-        relayUrl = relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: connectivity.relayUrl,
-        stunUrls = stun,
-        turnUrl = primaryTurn,
-        turnUsername = turnUsername?.trim()?.takeIf { it.isNotEmpty() } ?: connectivity.turnUsername,
-        turnCredential = turnCredential?.trim()?.takeIf { it.isNotEmpty() } ?: connectivity.turnCredential,
-        // Prefer the full ICE list from the relay so UDP+TCP+TURNS survive restart.
-        iceServers = bootstrapIce.ifEmpty { connectivity.iceServers },
+    // A fresh ICE advertisement replaces all previously saved servers, including
+    // legacy fields that would otherwise bring back a removed STUN or TURN URL.
+    val advertised = iceServers != null || stunUrls != null || turnUrls.isNotEmpty() || turnUrl != null
+    val next = connectivity.copy(relayUrl = relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: connectivity.relayUrl)
+    if (!advertised) return next
+    val servers = iceServers.orEmpty()
+        .map { server -> server.copy(urls = server.urls.map { it.trim() }.filter { it.isNotEmpty() }) }
+        .filter { it.urls.isNotEmpty() }
+    val hostOnly = iceServers != null && servers.isEmpty()
+    val primaryTurn = turnUrl?.trim()?.takeIf { it.isNotEmpty() }
+        ?: turnUrls.firstOrNull { it.isNotBlank() }?.trim()
+    return next.copy(
+        stunUrls = if (hostOnly) emptyList() else stunUrls.orEmpty().filter { it.isNotBlank() },
+        turnUrl = primaryTurn.takeUnless { hostOnly },
+        turnUsername = turnUsername?.trim()?.takeIf { !hostOnly && it.isNotEmpty() },
+        turnCredential = turnCredential?.trim()?.takeIf { !hostOnly && it.isNotEmpty() },
+        iceServers = servers,
     )
 }

@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -63,6 +62,7 @@ import com.lumina.ui.screens.connectingMessage
 import com.lumina.ui.screens.followCameraPan
 import com.lumina.ui.screens.luminaSpringViewportGestures
 import com.lumina.ui.theme.LocalLuminaExpressiveTokens
+import com.lumina.ui.theme.LuminaCorners
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.session.FittedViewportTransform
 import com.lumina.ui.viewmodel.session.SessionViewportTransform
@@ -374,26 +374,28 @@ internal fun RemoteDesktopCanvas(
                 )
             }
         } else {
-            if (!pictureOnly) Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NotSharingIllustration(size = 96.dp)
-                LuminaLoadingIndicator(
-                    size = 48.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = connectingMessage(connectionStatus, hasFrame.value),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = l10nControlsFloatOverThe,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    textAlign = TextAlign.Center,
-                )
+            if (!pictureOnly) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NotSharingIllustration(size = 96.dp)
+                    LuminaLoadingIndicator(
+                        size = 48.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = connectingMessage(connectionStatus, hasFrame.value),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = l10nControlsFloatOverThe,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -509,7 +511,12 @@ private fun SessionVideoLayer(
  * from [state] and forwards every pointer/viewport callback to [viewModel].
  */
 @Composable
-internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier = Modifier, onPhysicalKeyDown: (() -> Unit)? = null, pictureOnly: Boolean = false) {
+internal fun SessionVideoRegion(
+    viewModel: SessionViewModel,
+    modifier: Modifier = Modifier,
+    onPhysicalKeyDown: (() -> Unit)? = null,
+    pictureOnly: Boolean = false,
+) {
     val connection by viewModel.connectionState.collectAsState()
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
@@ -537,7 +544,8 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
         trackpadCursorX = trackpadCursor.x,
         trackpadCursorY = trackpadCursor.y,
         collaborationPointerEnabled =
-        !pictureOnly && media.collaborationEnabled &&
+        !pictureOnly &&
+            media.collaborationEnabled &&
             connection.connectionStatus == ConnectionStatus.CONNECTED,
         onPointerMove = { x, y, active -> viewModel.reportCursor(x, y, active) },
         onAbsoluteTap = { x, y -> viewModel.sendAbsoluteTap(x, y) },

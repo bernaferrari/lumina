@@ -1,6 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -14,13 +13,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.availableIn
+import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
-import com.lumina.ui.components.OmarchyDropdownMenuItem
 
 internal val TransportPreference.settingsLabel: StringResource
     get() = when (this) {

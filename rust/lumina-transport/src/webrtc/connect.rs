@@ -262,7 +262,13 @@ async fn maintain_host_ice(
         }
 
         let result = tokio::time::timeout(Duration::from_secs(9), async {
-            let _ = refresh_host_ice(&peer, &events).await;
+            // A transient fetch failure can reuse the known configuration. A
+            // rejected replacement must never silently reuse retired ICE URLs.
+            if let Err(error @ LuminaError::NegotiationFailed(_)) =
+                refresh_host_ice(&peer, &events).await
+            {
+                return Err(error);
+            }
             events.restart_in_use.store(true, Ordering::Release);
             peer.set_remote_description(
                 RTCSessionDescription::offer(sdp.clone()).map_err(transport_err)?,

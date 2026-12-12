@@ -100,11 +100,10 @@ class MainActivity :
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun pictureParams(aspect: PictureInPictureAspect): PictureInPictureParams =
-        PictureInPictureParams
-            .Builder()
-            .setAspectRatio(Rational(aspect.width, aspect.height))
-            .build()
+    private fun pictureParams(aspect: PictureInPictureAspect): PictureInPictureParams = PictureInPictureParams
+        .Builder()
+        .setAspectRatio(Rational(aspect.width, aspect.height))
+        .build()
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)

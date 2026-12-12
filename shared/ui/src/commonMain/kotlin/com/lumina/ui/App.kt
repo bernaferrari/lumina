@@ -23,8 +23,8 @@ import com.lumina.ui.platform.NoOpSessionWindowHost
 import com.lumina.ui.platform.PlatformChrome
 import com.lumina.ui.platform.SessionWindowHost
 import com.lumina.ui.platform.interactionLogPlatformId
-import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.res.settings_load_failed
+import com.lumina.ui.res.ux_try_again
 import com.lumina.ui.security.AppLockGate
 import com.lumina.ui.security.loadedConfiguration
 import com.lumina.ui.theme.LuminaTheme

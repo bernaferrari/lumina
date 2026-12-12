@@ -1,7 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.theme.LuminaIconSize
-
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /** How ready a computer is, shown as a small dot before its details. */

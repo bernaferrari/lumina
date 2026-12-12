@@ -1,10 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.res.session_backspace
-import com.lumina.ui.res.session_arrow_right
-import com.lumina.ui.res.session_arrow_left
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -13,13 +8,18 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.fine_send_text
+import com.lumina.ui.res.session_arrow_left
+import com.lumina.ui.res.session_arrow_right
+import com.lumina.ui.res.session_backspace
 import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.sui_key_shift
 import com.lumina.ui.res.sui_key_super

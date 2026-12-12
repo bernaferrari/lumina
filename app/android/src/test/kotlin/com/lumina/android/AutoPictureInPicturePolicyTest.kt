@@ -55,7 +55,6 @@ class PictureInPictureAdmissionTest {
         assertFalse(pictureInPictureEligible(true, false, androidx.compose.ui.unit.IntSize(0, 720)))
     }
 
-
     @Test
     fun deniedAdmissionRestoresThePlatformPictureState() {
         assertFalse(pictureInPictureActiveAfterAdmission(entered = false, platformActive = false))

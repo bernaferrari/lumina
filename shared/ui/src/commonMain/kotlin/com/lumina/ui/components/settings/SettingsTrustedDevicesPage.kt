@@ -1,6 +1,5 @@
 package com.lumina.ui.components.settings
 
-import com.lumina.ui.theme.LuminaIconSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +23,7 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.security.TrustedDeviceRemovalPolicy
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaIconSize
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 

@@ -34,14 +34,14 @@ Two independent layers protect a native direct session:
 
 1. **TLS 1.3 over QUIC** with a pinned self-signed host certificate. TLS
    authenticates the host to the viewer. There is no TLS client authentication.
-2. **An inner authenticated key exchange** on the control stream that proves both
-   sides know the per-device credential and, for a viewer that holds a pin, binds
-   the outer TLS channel and proves the host holds its pinned certificate's key
-   (handshake version 3), followed by an inner ChaCha20-Poly1305 record layer for
-   control and video.
+2. **An inner post-quantum hybrid authenticated key exchange** (`X25519 + ML-KEM-768`,
+   protocol version 1) on the control stream that proves both sides know the
+   per-device credential and, for a viewer that holds a pin (`bound: true`), binds
+   the outer TLS channel and proves the host holds its pinned certificate's key,
+   followed by an inner ChaCha20-Poly1305 record layer for control and video.
 
 Relay WebRTC sessions run over DTLS instead of the pinned TLS layer. Their DTLS
-fingerprints travel through the relay, so the version 3 handshake binds both of
+fingerprints travel through the relay, so the bound handshake binds both of
 them and the host signs it with its pinned certificate's key: a viewer that holds
 a pin authenticates the host on relay sessions as on direct ones (see
 [section 5](#5-authenticated-session-handshake) and [section 10](#10-relay)).
@@ -72,7 +72,7 @@ a pin authenticates the host on relay sessions as on direct ones (see
 - Kotlin keeps the pin from the invitation: the DER (v1 invitation) or the 32-byte
   fingerprint (v2) (`ParsedPairing.pin`,
   `shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/pairing/PairingImportCoordinator.kt`).
-- The version 3 handshake checks the host against the same pin with the same rule
+- The bound handshake checks the host against the same pin with the same rule
   (`HostPin`, `rust/lumina-transport/src/host_identity.rs`), on QUIC and on relay
   WebRTC. The host signs with the private key of the certificate its QUIC listener
   serves (`HostIdentity`).
@@ -292,10 +292,11 @@ the parent of the trust store's directory.
 
 ## 5. Authenticated session handshake
 
-Implemented in `rust/lumina-crypto/src/handshake.rs`, `keys.rs` and the driver
+Implemented in `rust/lumina-crypto/src/handshake.rs`, `pq.rs`, `keys.rs` and the driver
 `rust/lumina-transport/src/handshake.rs`. The same driver runs over QUIC control
-streams and WebRTC control data channels (`HandshakeIo`). The browser implements it
-in `app/web/src/native-handshake.js`.
+streams and WebRTC control data channels (`HandshakeIo`). The browser implements the
+same version 1 `X25519 + ML-KEM-768` handshake in `app/web/src/native-handshake.js`
+and `app/web/src/ml-kem-768.js`.
 
 ### Messages
 
@@ -307,49 +308,58 @@ pre-authentication phase (at most 16 KiB) and parsed under the shared JSON budge
 
 | Order | Sender | JSON |
 | --- | --- | --- |
-| 1 | viewer | `ClientHello {version: 2 or 3, pubkey: b64(32), random: b64(32)}` |
-| 2 | host | `ServerHello {version: the viewer's, pubkey: b64(32), random: b64(32)}` |
+| 1 | viewer | `ClientHello {version: 1, pubkey: b64(32), random: b64(32), kem_pubkey: b64(1184), bound?: true}` |
+| 2 | host | `ServerHello {version: 1, pubkey: b64(32), random: b64(32), kem_ciphertext: b64(1088), bound?: true}` (echoes `client.bound`) |
 | 3 | viewer | `AuthProof {proof: b64(32)}` (client proof) |
-| 4 | host | version 2: `AuthProof {proof}`; version 3: `AuthProof {proof, certificate: b64(DER), signature_scheme: u16, signature: b64}`. Sent only after the client proof verifies |
+| 4 | host | unbound: `AuthProof {proof}`; bound: `AuthProof {proof, certificate: b64(DER), signature_scheme: u16, signature: b64}`. Sent only after the client proof verifies |
 
-`HANDSHAKE_VERSION = 2` (unbound) and `HANDSHAKE_VERSION_BOUND = 3` (bound),
-`HANDSHAKE_RANDOM_LEN = 32`. Both sides use fresh ephemeral X25519 key pairs
-(`KeyPair::generate`, x25519-dalek `StaticSecret`).
+`HANDSHAKE_VERSION = 1`, `HANDSHAKE_RANDOM_LEN = 32`. Both sides use fresh
+ephemeral X25519 key pairs (`KeyPair::generate`, x25519-dalek `StaticSecret`),
+and every handshake also performs a fresh ephemeral FIPS 203 ML-KEM-768 key
+encapsulation (`MlKem768KeyPair::generate`, `encapsulate`, `decapsulate`): the
+viewer sends its 1,184-byte encapsulation key (`kem_pubkey`) and the host replies
+with a 1,088-byte ciphertext (`kem_ciphertext`). Both peers reject any version
+other than `1` with `NegotiationFailed`.
 
-Version selection (`client_handshake_inner`, `server_handshake_inner`,
+Channel binding selection (`client_handshake_inner`, `server_handshake_inner`,
 `rust/lumina-transport/src/handshake.rs`):
 
-- A viewer that holds a host pin always sends version 3 and requires a version 3
+- A viewer that holds a host pin always sets `bound: true` and requires a bound
   reply carrying the pinned certificate and a valid signature. It never falls back
-  to version 2. The native viewer pins on direct QUIC
+  to unbound. The native viewer pins on direct QUIC
   (`client_handshake_pinned`), relay WebRTC (`client_handshake_webrtc_pinned`) and
   the MoQ control stream.
-- A viewer without a pin sends version 2: a browser-screen pairing (its host is a
-  web page) and the browser viewer (`app/web/src/native-handshake.js`).
-- Hosts answer both versions in kind. The dedicated host, the embedded host and
-  their relay paths always have an identity; a host without one refuses version 3
-  with `NegotiationFailed`. Any other version fails with an update-required error.
-- A host that predates version 3 drops a version 3 hello. The viewer reports a
-  retryable transport error that names the likely cause. Hosts must be updated
-  before viewers.
+- A viewer without a pin leaves `bound` false (omitted on the wire): a
+  browser-screen pairing (its host is a web page) and the browser viewer
+  (`app/web/src/native-handshake.js`). Both still run the full post-quantum hybrid
+  `X25519 + ML-KEM-768` exchange.
+- Hosts answer `bound` in kind. The dedicated host, the embedded host and their
+  relay paths always have an identity; a host without one refuses `bound: true`
+  with `NegotiationFailed`.
 
 ### Key schedule
 
 ```text
-transcript_v2 = 0x02 || client_pub(32) || client_random(32) || 0x02 || server_pub(32) || server_random(32)   (130 bytes)
-transcript_v3 = 0x03 || client_pub(32) || client_random(32) || 0x03 || server_pub(32) || server_random(32)
-                || channel(32) || SHA-256(host certificate DER)(32)                                          (194 bytes)
-dh         = X25519(own_secret, peer_pub); rejected unless was_contributory()
-PRK        = HKDF-Extract(salt = dh, IKM = credential)                      // HMAC-SHA256(dh, credential)
-K(label)   = HKDF-Expand(PRK, info = label || transcript, L = 32)
-K_auth     = K("lumina-v1/auth")
-proof_role = HMAC-SHA256(K_auth, transcript || role)    role = "client" | "server"
+transcript_unbound = 0x01 || 0x00 || client_pub(32) || client_random(32) || kem_pubkey(1184)
+                  || 0x01 || 0x00 || server_pub(32) || server_random(32) || kem_ciphertext(1088)          (2,404 bytes)
+transcript_bound   = 0x01 || 0x01 || client_pub(32) || client_random(32) || kem_pubkey(1184)
+                  || 0x01 || 0x01 || server_pub(32) || server_random(32) || kem_ciphertext(1088)
+                  || channel(32) || SHA-256(host certificate DER)(32)                                     (2,468 bytes)
 
-channel (QUIC)   = TLS-Exporter(label "EXPORTER-Lumina-handshake-v3", context "" (empty), 32 bytes)
+dh              = X25519(own_secret, peer_pub); rejected unless was_contributory()
+pq_ss           = ML-KEM-768.Decaps(client_dk, kem_ciphertext)  // FIPS 203; host runs Encaps(kem_pubkey)
+salt            = "lumina-v1/hybrid-x25519-mlkem768\0" || dh(32) || pq_ss(32)
+PRK             = HKDF-Extract(salt, IKM = credential)          // HMAC-SHA256(salt, credential)
+transcript_hash = SHA-256(transcript)                           // 32 bytes
+K(label)        = HKDF-Expand(PRK, info = label || transcript_hash, L = 32)
+K_auth          = K("lumina-v1/auth")
+proof_role      = HMAC-SHA256(K_auth, transcript_hash || role)  role = "client" | "server"
+
+channel (QUIC)   = TLS-Exporter(label "EXPORTER-Lumina-handshake-v1", context "" (empty), 32 bytes)
 channel (WebRTC) = SHA-256(field("Lumina DTLS binding v1") || field(F(offer SDP)) || field(F(answer SDP)))
 F(sdp)           = the a=fingerprint: values of that description, trimmed, lowercased,
                    sorted, deduplicated and joined with "\n"
-host_signature   = Sign(host certificate key, "Lumina handshake v3 host signature\0" || transcript_v3)
+host_signature   = Sign(host certificate key, "Lumina handshake v1 host signature\0" || transcript_bound)
 ```
 
 Each side computes the channel binding and the certificate hash from its own
@@ -359,15 +369,22 @@ pinned DER). On WebRTC the viewer's offer and the host's answer are the
 descriptions each side sent and received; the DTLS stack checks each peer's
 certificate against the fingerprint in the remote description, so the binding
 covers the real DTLS endpoints (`dtls_channel_binding`,
-`rust/lumina-transport/src/webrtc.rs`). The viewer checks that the certificate in
+`rust/lumina-transport/src/webrtc/mod.rs`). The viewer checks that the certificate in
 message 4 matches its pin and verifies the signature with the certificate's
 public key, restricted to ECDSA P-256 SHA-256, ECDSA P-384 SHA-384 and Ed25519
 (`HostPin::verify`, `rust/lumina-transport/src/host_identity.rs`). The host signs
 only after the client proof verified, so an unauthenticated peer never obtains a
 signature.
 
-`SessionSecret::derive` (`keys.rs`) rejects a low-order peer key (all-zero shared
-secret).
+`SessionSecret::derive_hybrid` (`keys.rs`) rejects a low-order X25519 peer key
+(all-zero shared secret), and ML-KEM-768 encapsulation validates the peer's
+1,184-byte encapsulation key per FIPS 203 §7.2 before encapsulating. Because both
+`dh` and `pq_ss` are hashed together with the domain-separated combiner context
+`"lumina-v1/hybrid-x25519-mlkem768\0"` into the HKDF salt, session keys remain
+confidential against harvest-now-decrypt-later adversaries as long as either
+X25519 or ML-KEM-768 holds. Hashing the canonical transcript with SHA-256 before
+`HKDF-Expand` keeps the HKDF `info` parameter compact (under 64 bytes), ensuring
+compatibility with WebCrypto/OpenSSL HKDF implementations as well as `ring`.
 
 | Label (exact bytes) | Constant | Use |
 | --- | --- | --- |
@@ -391,18 +408,21 @@ Message 4 itself is plaintext. WebRTC installs control keys once only.
 
 ### What the transcript binds
 
-Version 3 binds the outer channel (the TLS exporter, which covers the TLS session
-and its ALPN, or both DTLS fingerprints), the host certificate the viewer pinned,
-and through the credential in HKDF-Extract the viewer's pairing. A relay that
-splices two channels gives the sides different transcripts and no proof verifies;
-a credential holder without the pinned key cannot produce the host signature. The
-transcript does not include the `device_id` (the host identifies the device by
-the credential that verifies) or the session intent, which follows under the
-derived control keys.
+Every handshake binds both ephemeral X25519 keys, both nonces, the ML-KEM-768
+encapsulation key and ciphertext, the `bound` flag, and through the credential in
+HKDF-Extract the viewer's pairing. A bound handshake (`bound: true`) additionally
+binds the outer channel (the TLS exporter, which covers the TLS session and its
+ALPN, or both DTLS fingerprints) and the host certificate the viewer pinned. A
+relay that splices two channels gives the sides different transcripts and no proof
+verifies; a credential holder without the pinned key cannot produce the host
+signature. The transcript does not include the `device_id` (the host identifies
+the device by the credential that verifies) or the session intent, which follows
+under the derived control keys.
 
-Version 2 binds none of these. On direct QUIC the TLS pin still authenticates the
-host; on relay WebRTC a version 2 peer authenticates the host by the credential
-alone (see [Known gaps](#known-gaps-and-open-questions)).
+An unbound handshake (`bound: false`) omits the outer channel and host-certificate
+bindings. On direct QUIC the TLS pin still authenticates the host; on relay WebRTC
+an unbound peer authenticates the host by the credential alone (see
+[Known gaps](#known-gaps-and-open-questions)).
 
 ### Timeouts
 
@@ -767,7 +787,7 @@ are in [PAIRED_RELAY_PROTOCOL.md](PAIRED_RELAY_PROTOCOL.md). Verified properties
   under `RELAY_STATE_KEY` or a `0600` sidecar key (`store.rs`). Support codes are
   stored in plaintext.
 - The relay sees the routing password, all tokens, SDP (including DTLS fingerprints),
-  ICE candidates and addresses. A native viewer that holds a pin runs the version 3
+  ICE candidates and addresses. A native viewer that holds a pin runs the bound
   handshake ([section 5](#5-authenticated-session-handshake)): it binds both DTLS
   fingerprints as signalled and checks the host's signature against its pinned
   certificate (`webrtc_connect_viewer_for`, `rust/lumina-ffi/src/webrtc_transport.rs`;
@@ -775,7 +795,7 @@ are in [PAIRED_RELAY_PROTOCOL.md](PAIRED_RELAY_PROTOCOL.md). Verified properties
   in the middle breaks every proof, and a holder of the pairing credential without
   the host's key cannot impersonate the host. A pin file that cannot be read fails
   closed; only a pairing without a host identity (a browser screen, empty path) runs
-  version 2.
+  the unbound mode (`bound: false`).
 - Confidentiality and integrity rest on the inner handshake with the local pairing
   credential. The viewer refuses an empty credential (`AuthFailed`).
 - Every session has two bearer tokens: a viewer token, returned to whoever opened
@@ -981,10 +1001,10 @@ authenticated control messages, input or keyframe requests.
 
 | Adversary | Defence |
 | --- | --- |
-| Passive network observer | TLS 1.3 (direct) or DTLS (relay), plus inner ChaCha20-Poly1305 with ephemeral X25519 keys |
+| Passive network observer | TLS 1.3 (direct) or DTLS (relay), plus inner ChaCha20-Poly1305 with ephemeral post-quantum hybrid `X25519 + ML-KEM-768` keys |
 | Active LAN attacker on a paired direct connection | TLS pin on the host certificate, then the credential-bound mutual proof |
 | Unpaired device on the LAN | Pairing is required off loopback. Ask-to-connect is opt-in and rate-limited, and needs a person to compare a six-digit commit-then-reveal code (10^-6 per attempt) |
-| Relay operator or relay compromise | Never receives the endpoint credential. Without it, it cannot complete the inner handshake or read or forge control and video records. Even with a leaked credential it cannot impersonate a pinned host: version 3 binds both DTLS fingerprints and requires the host's signature with its pinned certificate key. Signaling roles are enforced per token |
+| Relay operator or relay compromise | Never receives the endpoint credential. Without it, it cannot complete the inner handshake or read or forge control and video records. Even with a leaked credential it cannot impersonate a pinned host: bound handshakes bind both DTLS fingerprints and require the host's signature with its pinned certificate key. Signaling roles are enforced per token |
 | Revoked or rotated device | Rejected at admission; live sessions close within the check interval (1 s) |
 | Replay or reordering of records | Strict monotonic counter on every channel except MoQ |
 | Header tampering on video | 25-byte header is AEAD associated data |
@@ -1032,11 +1052,13 @@ authenticated control messages, input or keyframe requests.
    commitment memory, grants). The credential is still delivered under first-contact
    TLS only, and the comparison is done by a person.
 2. **The key schedule and transcript.** `rust/lumina-crypto/src/keys.rs`
-   (`SessionSecret::derive`, `key`), `handshake.rs` (`transcript_for`). Unusual HKDF
-   use (DH output as salt, credential as IKM). Version 3 channel binding and host
+   (`SessionSecret::derive_hybrid`, `key`), `pq.rs` (ML-KEM-768 FIPS 203),
+   `handshake.rs` (`transcript_for`). Hybrid combiner (domain-separated
+   `X25519 || ML-KEM-768` shared secrets as HKDF salt, credential as IKM;
+   `SHA-256(transcript)` in HKDF-Expand and HMAC proofs). Channel binding and host
    signature: `rust/lumina-transport/src/handshake.rs`, `host_identity.rs`,
-   `dtls_channel_binding` in `webrtc.rs`; version selection and the absence of a
-   fallback for pinned viewers.
+   `dtls_channel_binding` in `webrtc/mod.rs`; strict `bound: true` enforcement for
+   pinned viewers.
 3. **Multi-credential verification.** `server_handshake_inner` in
    `rust/lumina-transport/src/handshake.rs`, with `authenticate_direct_control` in
    `rust/lumina-host-agent/src/direct_session.rs`.
@@ -1045,8 +1067,9 @@ authenticated control messages, input or keyframe requests.
    `Encryptor` lifetimes in `stream_to_client` and `host/listener.rs`.
 5. **Relay sessions.** The pinned relay handshake in `webrtc_connect_viewer_for`
    (`rust/lumina-ffi/src/webrtc_transport.rs`) and its host side in
-   `rust/lumina-host-agent/src/relay_host.rs`; the unpinned version 2 path that
-   browser peers still use; relay signaling roles in `rust/lumina-relay/src/routes/`.
+   `rust/lumina-host-agent/src/relay_host.rs`; the unbound path that browser peers
+   use (`app/web/src/native-handshake.js`, `app/web/src/ml-kem-768.js`); relay
+   signaling roles in `rust/lumina-relay/src/routes/`.
 6. **Trust store.** `trust_store.rs` and `trust_key.rs`: v3 header as AAD, key
    source selection and fallback, migration from v2 and plaintext, recovery
    promotion, live freshness policy.
@@ -1056,21 +1079,19 @@ authenticated control messages, input or keyframe requests.
 8. **Admin surfaces.** Tunnels (`run_tunnel_acceptor`, `tunnel_policy.rs`, TLS-only),
    power actions and VPN (`rust/lumina-host-agent/src/control.rs`).
 9. **Control phases.** `ControlPhase` in `rust/lumina-core/src/control.rs` and where
-   the transports apply it (`quic/control.rs`, `webrtc.rs`).
+   the transports apply it (`quic/control.rs`, `webrtc/mod.rs`).
 
 ## Known gaps and open questions
 
 ### Protocol and code
 
 1. **Browser peers run the unbound handshake.** The browser viewer and browser
-   host (`app/web/src/native-handshake.js`) implement version 2 only, and
-   browser-screen pairings carry no host identity. Those sessions have no channel
-   binding, and on relay WebRTC they authenticate the host by the credential alone,
-   so a holder of the credential can impersonate the host to that viewer.
-2. **Hosts must be updated before viewers.** A viewer that holds a pin requires
-   version 3. A host that predates it drops the hello, and the viewer can only
-   report a retryable transport error that names the likely cause.
-3. **Owner invitations are bearer credentials.** An invitation gives its single
+   host (`app/web/src/native-handshake.js`) run the post-quantum hybrid version 1
+   handshake without `bound: true`, and browser-screen pairings carry no host
+   identity. Those sessions have no outer channel binding, and on relay WebRTC
+   they authenticate the host by the credential alone, so a holder of the
+   credential can impersonate the host to that viewer.
+2. **Owner invitations are bearer credentials.** An invitation gives its single
    viewer place to any holder while the owner's viewer is not connected
    ([section 3.3](#33-embedded-owner-invitation)).
 4. **File system.** Windows downloads check only the final path component for

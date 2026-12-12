@@ -398,10 +398,37 @@ Item {
     else clearPairing()
   }
 
+  property string copied: ""
   function copy(value) {
-    var text = String(value || "")
-    if (text === "") return
-    Quickshell.execDetached(["bash", "-c", "printf %s " + Util.shellQuote(text) + " | wl-copy"])
+    if (!value || clipboard.running || !pairingVisible || !active || asking) return
+    copied = ""
+    clipboard.kind = value === pairLink ? "link" : "address"
+    clipboard.pending = value
+    clipboard.stdinEnabled = true
+    clipboard.running = true
+  }
+
+  Timer { id: copyFeedback; interval: 1800; onTriggered: root.copied = "" }
+
+  // Keep the invitation out of command-line arguments.
+  Process {
+    id: clipboard
+    property string pending: ""
+    property string kind: ""
+    command: ["bash", "-c", "exec wl-copy"]
+    onStarted: {
+      write(pending)
+      pending = ""
+      stdinEnabled = false
+    }
+    onExited: function(exitCode) {
+      pending = ""
+      if (exitCode !== 0) root.lastError = "Couldn’t copy. Check that wl-copy is installed."
+      else {
+        root.copied = kind
+        copyFeedback.restart()
+      }
+    }
   }
 
   function openApp() {

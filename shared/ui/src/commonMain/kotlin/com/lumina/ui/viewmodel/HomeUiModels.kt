@@ -30,7 +30,6 @@ import com.lumina.ui.res.msg_find_your_computers_and_phones_on
 import com.lumina.ui.res.msg_iphone
 import com.lumina.ui.res.msg_linux_pc
 import com.lumina.ui.res.msg_mac
-import com.lumina.ui.res.ux_path_nearby
 import com.lumina.ui.res.msg_on_your_tailnet
 import com.lumina.ui.res.msg_over_tailscale
 import com.lumina.ui.res.msg_over_the_internet
@@ -41,6 +40,7 @@ import com.lumina.ui.res.msg_start_sharing_this_device_to_get
 import com.lumina.ui.res.msg_tailscale_device
 import com.lumina.ui.res.msg_web
 import com.lumina.ui.res.msg_windows_pc
+import com.lumina.ui.res.ux_path_nearby
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim

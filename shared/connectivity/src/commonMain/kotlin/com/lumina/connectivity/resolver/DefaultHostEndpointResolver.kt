@@ -35,7 +35,6 @@ import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.HostRouteKind
 import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.TransportType
-import com.lumina.domain.model.iceServersFromConfig
 import com.lumina.domain.model.relayRoutingPasswordFor
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.CredentialVault
@@ -107,7 +106,7 @@ class DefaultHostEndpointResolver(
                 hostCertB64 = null,
                 sessionCredential = null,
                 relayTransport = com.lumina.domain.model.TransportType.WEBRTC,
-                iceServers = connection.iceServers.ifEmpty { connectivity.iceServersFromConfig() },
+                iceServers = connection.iceServers,
                 path = ConnectivityPath.RELAY,
             )
         }
@@ -129,7 +128,7 @@ class DefaultHostEndpointResolver(
                     sessionCredential = null,
                     relayTransport = com.lumina.domain.model.TransportType.WEBRTC,
                     hostCertB64 = pairingCertificate,
-                    iceServers = connection.iceServers.ifEmpty { connectivity.iceServersFromConfig() },
+                    iceServers = connection.iceServers,
                     path = ConnectivityPath.RELAY,
                 )
             }
@@ -155,17 +154,13 @@ class DefaultHostEndpointResolver(
                     transport = SessionTransportPolicy.relayTransportWireName(config, profile),
                 )
             requireRelayOrigin(relayUrl, connection.relayEndpoint)
-            val iceServers =
-                connection.iceServers.ifEmpty {
-                    connectivity.iceServersFromConfig()
-                }
             return ResolvedEndpoint(
                 hostAddress = null,
                 relayEndpoint = connection.relayEndpoint,
                 relaySessionId = connection.sessionId,
                 relayToken = connection.token,
                 hostCertB64 = pairingCertificate,
-                iceServers = iceServers,
+                iceServers = connection.iceServers,
                 path = ConnectivityPath.RELAY,
             )
         }
@@ -554,7 +549,7 @@ class DefaultHostEndpointResolver(
                     relaySessionId = connection.sessionId,
                     relayToken = connection.token,
                     hostCertB64 = config.security.pairingCertificates[hostId],
-                    iceServers = connection.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() },
+                    iceServers = connection.iceServers,
                     path = ConnectivityPath.RELAY,
                 )
             }

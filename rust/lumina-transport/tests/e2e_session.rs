@@ -7,7 +7,7 @@
 //!
 //! 1. **Positive round-trip:** a synthetic video keyframe, sealed on the host
 //!    with the per-session host→viewer video key derived from the authenticated
-//!    ECDHE handshake, is recovered bit-for-bit on the viewer.
+//!    hybrid handshake, is recovered bit-for-bit on the viewer.
 //! 2. **Authentication is enforced:** a viewer that presents the *wrong*
 //!    credential is rejected — no `SessionSecret`, and therefore no video key,
 //!    is ever granted.
@@ -72,10 +72,21 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
     .unwrap();
     let address = server.local_addr().unwrap();
     let cert = server.identity().cert();
+    let identity = lumina_transport::HostIdentity::new(server.identity()).unwrap();
+    let pin = lumina_transport::HostPin::new(cert.to_vec()).unwrap();
     let host = tokio::spawn(async move {
         let connection = server.accept().await.unwrap();
         let mut control = connection.accept_control_stream().await.unwrap();
-        let secret = server_handshake(&mut control, CREDENTIAL).await.unwrap();
+        let authenticated = lumina_transport::server_handshake_quic(
+            &mut control,
+            &connection,
+            &[("viewer-1".to_owned(), CREDENTIAL.to_vec())],
+            &identity,
+        )
+        .await
+        .unwrap();
+        assert!(authenticated.bound);
+        let secret = authenticated.secret;
         session_intent::server_with_media_codec(&mut control, true, VideoCodec::H264)
             .await
             .unwrap();
@@ -91,14 +102,16 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
             payload: original,
         };
         lumina_crypto::encrypt_video_packet(&mut seal, &mut packet, &[]).unwrap();
-        let media = tokio::spawn(async move {
-            assert!(video.send_packet(&packet).await.unwrap());
-            video
-        });
-        control
-            .send_message(&ControlMessage::chat("control while media sends", true))
-            .await
-            .unwrap();
+        // Start the 100 kB keyframe before polling control. It exceeds the
+        // 16 KiB datagram queue, so QUIC must pace it alongside reliable data.
+        let chat = ControlMessage::chat("control while media sends", true);
+        let (sent, control_sent) = tokio::join!(
+            biased;
+            video.send_packet(&packet),
+            control.send_message(&chat),
+        );
+        assert!(sent.unwrap(), "first keyframe missed its send deadline");
+        control_sent.unwrap();
         assert_eq!(
             control
                 .recv_message()
@@ -109,12 +122,14 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
                 .text,
             "media authenticated"
         );
-        let _video = media.await.unwrap();
     });
     let client = QuicClient::with_trusted_cert(loopback_config(), &cert).unwrap();
     let connection = client.connect(address).await.unwrap();
     let mut control = connection.open_control_stream().await.unwrap();
-    let secret = client_handshake(&mut control, CREDENTIAL).await.unwrap();
+    let secret =
+        lumina_transport::client_handshake_pinned(&mut control, &connection, CREDENTIAL, &pin)
+            .await
+            .unwrap();
     let mut payload = lumina_core::control::SessionOpenPayload::versioned(true);
     payload
         .features

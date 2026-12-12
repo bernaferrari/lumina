@@ -2,9 +2,6 @@
 
 package com.lumina.ui.components.session
 
-import androidx.compose.material3.ButtonDefaults
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -35,17 +33,16 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.PixelFormat
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.components.LuminaChip
@@ -63,6 +60,8 @@ import com.lumina.ui.platform.rememberLuminaSafePadding
 import com.lumina.ui.render.VideoFrameRenderer
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.pluralStringResource
@@ -340,7 +339,11 @@ private fun Controls(
 fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val count = recordings.size
     com.lumina.ui.components.OmarchyTextButton(onClick = onOpen, modifier = modifier.heightIn(min = 48.dp)) {
-        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(LuminaIconSize.Small))
+        Icon(
+            com.lumina.ui.components.home.OmarchyHomeIcons.Record,
+            contentDescription = null,
+            modifier = Modifier.size(LuminaIconSize.Small),
+        )
         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
         Text(
             text = pluralStringResource(Res.plurals.sui_recordings_count, count, count),

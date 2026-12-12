@@ -141,7 +141,8 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
     assert 'sudo pacman' not in calls, 'nothing missing means no administrator prompt'
     assert (home / '.local/bin/lumina-host-agent').exists()
 
-    for failure, detail in (('omarchy bar put lumina --before omarchy.tailscale', 'could not place Lumina on the bar'),
+    for failure, detail in (('omarchy-shell shell rescanPlugins', 'could not refresh Omarchy plugins'),
+                            ('omarchy bar put lumina --before omarchy.tailscale', 'could not place Lumina on the bar'),
                             ('ufw reload', 'UFW setup is incomplete')):
         result, _ = install(expect=1, TAGS=tags, TEST_FAIL=failure)
         assert detail in result.stderr and 'The sharing host is installed.' in result.stderr

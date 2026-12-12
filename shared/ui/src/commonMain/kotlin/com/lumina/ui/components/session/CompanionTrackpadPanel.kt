@@ -1,7 +1,5 @@
 package com.lumina.ui.components.session
 
-import com.lumina.ui.theme.LuminaIconSize
-import com.lumina.ui.theme.LuminaCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -29,10 +27,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.theme.LuminaCorners
+import com.lumina.ui.theme.LuminaIconSize
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -78,9 +77,13 @@ internal fun CompanionTrackpadPanel(
                 color = colors.onSurfaceVariant,
             )
             if (onKeyboard != null) {
-                IconButton(onClick = onKeyboard) { Icon(OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(LuminaIconSize.Medium)) }
+                IconButton(onClick = onKeyboard) {
+                    Icon(OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(LuminaIconSize.Medium))
+                }
             }
-            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.ChevronDown, localizedHideTrackpad, Modifier.size(LuminaIconSize.Medium)) }
+            IconButton(onClick = onDismiss) {
+                Icon(OmarchyHomeIcons.ChevronDown, localizedHideTrackpad, Modifier.size(LuminaIconSize.Medium))
+            }
         }
         Box(
             Modifier

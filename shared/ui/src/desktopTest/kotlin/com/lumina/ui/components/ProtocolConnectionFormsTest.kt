@@ -20,9 +20,9 @@ import com.lumina.ui.res.protocol_discard_title
 import com.lumina.ui.res.protocol_invalid_address
 import com.lumina.ui.res.protocol_options
 import com.lumina.ui.res.protocol_ssh_fingerprint
-import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_save
 import com.lumina.ui.res.rdp_sftp_title
+import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_update
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme

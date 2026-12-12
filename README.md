@@ -6,7 +6,7 @@
 
 <p align="center">
   Your Hyprland desktop on your phone, tablet, another computer, or a browser.<br>
-  No account. No cloud.
+  No Lumina account required. Connect directly on your network.
 </p>
 
 <p align="center">
@@ -70,7 +70,8 @@ Connect on the same network or Tailscale — the installer only opens the firewa
 
 ## Private by default
 
-- **No account, no cloud.** Nothing goes through a Lumina server.
+- **Direct connections** work without a Lumina account or a relay.
+- **Optional relay sessions** use a connection server you run. By default it advertises Google STUN for address discovery. Google can see the public IP address of clients that use it. STUN does not carry the screen stream. Set `STUN_URLS` to an empty string to disable the default or supply your own STUN server. Configure TURN separately if needed.
 - **Paired, then encrypted.** You confirm the computer's security code once; every session after that is end-to-end encrypted to that computer.
 - **Actions, never commands.** The phone asks for things like "focus this window", and the computer checks each one against the live desktop. It never runs shell commands from the phone.
 

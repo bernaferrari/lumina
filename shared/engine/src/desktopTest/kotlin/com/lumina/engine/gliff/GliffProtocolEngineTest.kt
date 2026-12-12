@@ -98,10 +98,7 @@ class GliffProtocolEngineTest {
         assertEquals(0.5, normalizedGliffScale(500))
     }
 
-    private class OwnedFakeDecoder(
-        val id: Long,
-        private val asyncFrameCallback: (RustVideoFrame) -> Unit,
-    ) : PlatformVideoDecoder {
+    private class OwnedFakeDecoder(val id: Long, private val asyncFrameCallback: (RustVideoFrame) -> Unit) : PlatformVideoDecoder {
         val attachments = java.util.Collections.synchronizedList(mutableListOf<Any>())
         var detachCount = 0
         var releaseCount = 0
@@ -113,15 +110,14 @@ class GliffProtocolEngineTest {
 
         fun emitAsync(frame: RustVideoFrame) = asyncFrameCallback(frame)
 
-        override fun decode(packet: EncodedVideoPacket): RustVideoFrame? =
-            RustVideoFrame(
-                width = packet.width,
-                height = packet.height,
-                timestampUs = packet.timestampUs,
-                data = byteArrayOf(),
-                stride = 0,
-                kind = VideoFrameKind.SurfaceConfiguration,
-            )
+        override fun decode(packet: EncodedVideoPacket): RustVideoFrame? = RustVideoFrame(
+            width = packet.width,
+            height = packet.height,
+            timestampUs = packet.timestampUs,
+            data = byteArrayOf(),
+            stride = 0,
+            kind = VideoFrameKind.SurfaceConfiguration,
+        )
 
         override fun release() {
             releaseCount++
@@ -154,8 +150,12 @@ class GliffProtocolEngineTest {
         val decoderFactory: SurfaceDecoderFactory = { _, id, _, callback ->
             OwnedFakeDecoder(id, callback).also { decoders += it }
         }
-        val eventsA = java.util.Collections.synchronizedList(mutableListOf(gliffEvent("config"), gliffEvent("frame", frameId = 1, keyframe = true)))
-        val eventsB = java.util.Collections.synchronizedList(mutableListOf(gliffEvent("config"), gliffEvent("frame", frameId = 1, keyframe = true)))
+        val eventsA = java.util.Collections.synchronizedList(
+            mutableListOf(gliffEvent("config"), gliffEvent("frame", frameId = 1, keyframe = true)),
+        )
+        val eventsB = java.util.Collections.synchronizedList(
+            mutableListOf(gliffEvent("config"), gliffEvent("frame", frameId = 1, keyframe = true)),
+        )
         val connectionA = FakeConnection()
         val connectionB = FakeConnection()
         connectionA.onPoll = {

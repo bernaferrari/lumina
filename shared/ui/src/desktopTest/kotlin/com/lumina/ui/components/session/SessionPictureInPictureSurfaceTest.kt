@@ -25,14 +25,12 @@ import kotlin.test.assertTrue
 class SessionPictureInPictureSurfaceTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
-    private fun tags(scene: ImageComposeScene): Set<String> =
-        scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
-            .toSet()
+    private fun tags(scene: ImageComposeScene): Set<String> = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+        .toSet()
 
-    private fun clickables(scene: ImageComposeScene): Int =
-        scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-            .count { it.config.getOrNull(SemanticsActions.OnClick) != null }
+    private fun clickables(scene: ImageComposeScene): Int = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        .count { it.config.getOrNull(SemanticsActions.OnClick) != null }
 
     private fun settle(scene: ImageComposeScene) {
         repeat(3) {

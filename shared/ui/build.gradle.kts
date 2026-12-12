@@ -112,12 +112,14 @@ koinCompiler {
 // cannot recover if an earlier test tried to load an unavailable library.
 val desktopTestNativeProfile = providers.gradleProperty("lumina.nativeProfile")
     .orElse(providers.environmentVariable("LUMINA_NATIVE_PROFILE"))
-    .orElse("release")
+    .orElse("debug")
 tasks.named<Test>("desktopTest") {
     val profile = desktopTestNativeProfile.get()
     require(profile in listOf("debug", "release")) { "Invalid native build profile" }
     environment("LUMINA_NATIVE_PROFILE", profile)
-    systemProperty("jna.library.path", rootProject.file("rust/target/$profile").absolutePath)
+    val nativeDir = rootProject.file("rust/target/$profile")
+    inputs.file(nativeDir.resolve(System.mapLibraryName("lumina_ffi")))
+    systemProperty("jna.library.path", nativeDir.absolutePath)
 }
 
 // Lightweight interactive dogfooding of the production shared UI, without an emulator or live host.

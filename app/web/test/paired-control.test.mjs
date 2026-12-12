@@ -4,10 +4,12 @@ import { LuminaWebRtcViewer } from "../src/webrtc.js";
 import { encodeControlMessage } from "../src/protocol.js";
 import { MSG_CLIPBOARD } from "../src/control.js";
 import {
+  HANDSHAKE_VERSION,
   LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C, ROLE_CLIENT, ROLE_SERVER,
-  base64ToBytes, buildTranscript, bytesToBase64, computeAuthProof,
+  base64ToBytes, buildTranscript, bytesToBase64, combineHybridSalt, computeAuthProof,
   deriveSessionChannelKey, encodeHandshakeFrame, parseControlEnvelope,
 } from "../src/native-handshake.js";
+import { mlKem768Encaps } from "../src/ml-kem-768.js";
 import { decryptVideoRecordJs, encryptVideoRecordJs } from "../src/chacha20-poly1305.js";
 import { ControlRecords } from "../src/control-records.js";
 import { acknowledgeVideoSession, readVideoSessionRequest, DEFAULT_VIDEO_PROFILE } from "../src/session-intent.js";
@@ -27,11 +29,7 @@ test("real browser handshake seals control and rejects a relay's plaintext, tamp
   let authKey, serverSendKey, serverReceiveKey;
   let serverRecords;
   const serverKeyPair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
-  const serverHello = {
-    version: 2,
-    pubkey: bytesToBase64(await crypto.subtle.exportKey("raw", serverKeyPair.publicKey)),
-    random: bytesToBase64(new Uint8Array(32).fill(0x73)),
-  };
+  const serverPubB64 = bytesToBase64(await crypto.subtle.exportKey("raw", serverKeyPair.publicKey));
   let transcript;
   let step = 0;
   let serverWork = Promise.resolve();
@@ -52,12 +50,20 @@ test("real browser handshake seals control and rejects a relay's plaintext, tamp
         if (thisStep === 0) {
           const clientPublic = await crypto.subtle.importKey("raw", base64ToBytes(message.pubkey), { name: "X25519" }, false, []);
           const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: clientPublic }, serverKeyPair.privateKey, 256));
+          const { ciphertext, sharedSecret: pqShared } = mlKem768Encaps(base64ToBytes(message.kem_pubkey));
+          const serverHello = {
+            version: HANDSHAKE_VERSION,
+            pubkey: serverPubB64,
+            random: bytesToBase64(new Uint8Array(32).fill(0x73)),
+            kem_ciphertext: bytesToBase64(ciphertext),
+          };
+          const hybridSalt = combineHybridSalt(shared, pqShared);
           transcript = buildTranscript(message, serverHello);
           const secret = new TextEncoder().encode(credential);
           [authKey, serverSendKey, serverReceiveKey] = await Promise.all([
-            deriveSessionChannelKey(shared, secret, LABEL_AUTH, transcript),
-            deriveSessionChannelKey(shared, secret, LABEL_CTRL_S2C, transcript),
-            deriveSessionChannelKey(shared, secret, LABEL_CTRL_C2S, transcript),
+            deriveSessionChannelKey(hybridSalt, secret, LABEL_AUTH, transcript),
+            deriveSessionChannelKey(hybridSalt, secret, LABEL_CTRL_S2C, transcript),
+            deriveSessionChannelKey(hybridSalt, secret, LABEL_CTRL_C2S, transcript),
           ]);
           viewer.handleControlBinary(encodeHandshakeFrame(serverHello));
         } else {

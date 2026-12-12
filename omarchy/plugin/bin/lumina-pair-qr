@@ -11,7 +11,7 @@ printf 'link\t%s\n' "$link"
 
 command -v qrencode >/dev/null 2>&1 || exit 0
 # Low error correction keeps a long invitation scannable on a laptop screen.
-ascii=$(printf '%s' "$link" | qrencode --level L --type ASCII --margin 2 --output -) || exit 0
+ascii=$(printf '%s' "$link" | qrencode --level L --type ASCII --margin 4 --output -) || exit 0
 while IFS= read -r line; do
   row=
   for ((column = 0; column < ${#line}; column += 2)); do
