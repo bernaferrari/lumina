@@ -1,0 +1,29 @@
+[workspace]
+exclude = ["target/omarchy-ui"]
+resolver = "3"
+
+[package]
+name = "lumina-omarchy-desktop"
+version = "0.1.1"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[features]
+snap = ["omarchy-gpui/snap", "dep:gpui-wgpu"]
+
+[dependencies]
+# The headless renderer is gated separately from GPUI's test platform.
+gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.10", optional = true, features = ["test-support"] }
+omarchy-gpui = { path = "target/omarchy-ui/gpui/omarchy-gpui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The SDK re-exports this exact platform crate. Enable its Wayland backend
+# explicitly, since the platform's defaults alone only select headless Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.10", features = ["wayland"] }
+
+# Allow contributors on macOS to type-check the shared SDK's file watcher.
+[target.'cfg(target_os = "macos")'.dependencies]
+notify = { version = "8", features = ["macos_fsevent"] }

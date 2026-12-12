@@ -284,6 +284,9 @@ cmd_remove() {
   say "    (including the update timer, so nothing reinstalls Lumina afterwards)"
   say "  - the bar widget and Lumina's Omarchy menu entries"
   say "  - lumina-host-agent, lumina-update and lumina-omarchy in $bin"
+  if [[ -e $bin/lumina-omarchy-desktop ]]; then
+    say "  - Lumina Sharing, its desktop launcher and icon"
+  fi
   say "  - $data/lumina-updater, $data/lumina-omarchy, $data/lumina/src and $cache/lumina"
   if [[ $keep == 1 ]]; then
     say "  - Lumina settings in $config/lumina, except this computer's identity and paired devices"
@@ -321,6 +324,11 @@ cmd_remove() {
   say "Stopping and removing Lumina's services…"
   remove_user_units "$config"
   say "Removing Lumina's programs and data…"
+  local desktop_data
+  desktop_data="$(xdg_dir "${XDG_DATA_HOME:-}" "$HOME/.local/share")"
+  rm -f "$bin/lumina-omarchy-desktop" "$bin/.lumina-omarchy-desktop-next" \
+    "$desktop_data/applications/lumina-omarchy-desktop.desktop" \
+    "$desktop_data/icons/hicolor/scalable/apps/lumina-omarchy-desktop.svg"
   rm -f "$bin/lumina-host-agent" "$bin/lumina-host-agent.previous" "$bin/lumina-update" \
     "$bin/.lumina-omarchy-next" "$SELF"
   rm -rf "$data/lumina-omarchy" "$data/lumina-updater" "$data/lumina/src" "$cache/lumina"

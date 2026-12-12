@@ -59,7 +59,7 @@ have access to the repository, you can build the host from a checkout now.
    bash omarchy/install-source.sh --from-checkout
    ```
 
-   The installer builds the local source tree, checks capture and input prerequisites, and adds Lumina to your Omarchy bar and menu.
+   The installer builds the host and **Lumina Sharing**, checks capture and input prerequisites, and adds Lumina to your Omarchy bar and menu. Open Lumina Sharing from the launcher to see who’s watching and manage paired devices.
 
 2. Click the Lumina icon in the bar to start sharing. It shows a pairing QR code.
 3. In the app, choose **Add computer** and scan the code.

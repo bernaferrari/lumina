@@ -7,8 +7,37 @@ Omarchy menu, and firewall rules that open only to your own networks.
 bash omarchy/install-source.sh --from-checkout
 ```
 
-Run this from your Lumina checkout on the host. The public signed host
-release is pending.
+Run this from your Lumina checkout on the host. The public signed host release is pending.
+
+The source installer adds **Lumina Sharing** to the Omarchy launcher. This Rust app
+uses [Omarchy UI for GPUI](https://github.com/omacom/omarchy-ui/blob/main/docs/using-gpui.md)
+and follows your desktop theme. Start or stop sharing, see how many devices are
+watching, and forget a paired device. **Pair a device** and **Review request** open
+the bar panel, where you can compare the six digits and choose permissions.
+The panel uses the shell’s own Quickshell controls.
+
+**Open viewer** appears when the separate `lumina` viewer is on your PATH.
+The source installer doesn’t install the viewer. Set `LUMINA_HOST_ONLY=1` to
+skip building the GPUI app and keep the host and bar integration.
+
+### Preview the interface
+
+From the repository root, run the following commands to fetch the pinned SDK
+and render sample devices without reading host data. The GPUI renderer needs a
+Vulkan or GL driver. Mesa software rendering works.
+
+```bash
+bash app/omarchy/sdk.sh
+OMARCHY_UI_THEME_DIR="$PWD/app/omarchy/target/omarchy-ui/fixtures/themes/tokyo-night" \
+  cargo run --locked --manifest-path app/omarchy/Cargo.toml --features snap -- --snap /tmp/lumina.png
+```
+
+For the connection request, install the SDK’s [Qt modules](https://github.com/omacom/omarchy-ui/blob/main/docs/using-qt.md)
+and run `scripts/preview-omarchy-request.sh tokyo-night` or
+`scripts/preview-omarchy-request.sh catppuccin-latte`. The script renders the
+panel’s QML with the SDK imports and saves the PNG under `build/omarchy/`.
+
+### Installation options
 
 [`install.sh`](install.sh) verifies the signed stable release and installs `lumina-host-agent` into
 `~/.local/bin`, adds the bar with `lumina-omarchy install`, and checks prerequisites with `doctor --json`.
@@ -95,9 +124,10 @@ That adds:
   - while sharing, a large QR code to scan with Lumina on a phone, drawn natively
     in the theme's text colour; it appears as soon as the panel opens
   - one address to type instead (Tailscale if you have it), with a Copy button
-  - with `--ask-to-connect`, a device that asks: the name it gave (marked unverified),
-    its address, a six-digit code to match on the device, and Decline, View only
-    Full control (keyboard, mouse and clipboard), or Full control + files. The cursor starts on Decline.
+  - with `--ask-to-connect`, a dedicated request showing the unverified device name,
+    address and six-digit code. Match the code on both devices. Choose **Allow viewing**
+    for view-only pairing, or enable **Remote control** and optionally **File transfer**
+    before choosing **Pair device**. Each request starts on **Decline**.
   - Keys: arrow keys or `h`/`j`/`k`/`l` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
     copies the address, `y` copies the pairing link, `n` toggles nearby, `r`
     refreshes, Esc closes.
@@ -165,6 +195,8 @@ lumina-omarchy pair                  # pairing QR and link right in the terminal
 |---|---|
 | `plugin/manifest.json` | Omarchy plugin manifest (`id: lumina`, a `bar-widget`) |
 | `plugin/Panel.qml` | Bar button and keyboard panel |
+| `plugin/ConnectionRequest.qml` | Verification code and permission controls |
+| `../app/omarchy/` | Lumina Sharing desktop app and pinned SDK setup |
 | `plugin/Service.qml` | State, from `lumina-host-agent share status` |
 | `plugin/LuminaIcon.qml` | The pixel monitor, drawn natively |
 | `plugin/bin/lumina-pair-qr` | Pairing link plus its QR matrix, for the panel |

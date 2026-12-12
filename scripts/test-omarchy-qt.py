@@ -35,6 +35,15 @@ def check_shell(tag):
     assert "function rescanPlugins(" in (tag / "shell/shell.qml").read_text()
     assert "--before" in (tag / "bin/omarchy-bar").read_text()
 
+    # The widget must use shell controls, including their cursor rings,
+    # mirroring and theme settings, on every supported tag.
+    panel = (ROOT / "plugin/Panel.qml").read_text()
+    for name in ["ToggleSwitch", "Button", "PanelHero", "PanelKeyCatcher"]:
+        assert (tag / "shell/Ui" / f"{name}.qml").is_file(), name
+        assert f"{name} {{" in panel or f": Ui.{name} {{" in panel, name
+    assert "iconSize: button.iconSize" in panel
+    assert "focusTarget: panel.loadedContent" in panel
+
     view = QQuickView()
     view.setSource(QUrl.fromLocalFile(str(tag / "shell/Ui/PanelKeyCatcher.qml")))
     assert view.status() == QQuickView.Ready, view.errors()

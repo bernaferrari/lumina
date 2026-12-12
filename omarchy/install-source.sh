@@ -12,6 +12,7 @@
 #                  newest vX.Y.Z release tag, or main when there is no release yet.
 #                  (LUMINA_BRANCH is still accepted as an older name for it.)
 #   LUMINA_REPO    Git URL to build from.
+#   LUMINA_HOST_ONLY=1 skips the Omarchy GPUI desktop application.
 #   LUMINA_SRC     where the shallow source checkout lives.
 #
 # Everything runs inside main(), called on the last line, so a truncated download
@@ -102,11 +103,16 @@ main() {
   command -v pacman >/dev/null 2>&1 || fail "pacman wasn't found; this installer expects Arch Linux"
 
   # rustup users keep their toolchain; everyone else gets Arch's Rust.
-  local -a rust=()
+  local -a rust=() desktop_deps=()
+  local desktop=0
+  if command -v omarchy >/dev/null && [[ ${LUMINA_HOST_ONLY:-0} != 1 ]]; then
+    desktop=1
+    desktop_deps=(fontconfig libxkbcommon vulkan-icd-loader)
+  fi
   command -v cargo >/dev/null 2>&1 || rust=(rust)
   install_packages ${rust[@]+"${rust[@]}"} \
     git base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire \
-    libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode wl-clipboard python
+    libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode wl-clipboard python ${desktop_deps[@]+"${desktop_deps[@]}"}
 
   local ref
   if [[ ${1:-} == --from-checkout ]]; then
@@ -133,9 +139,26 @@ main() {
     --manifest-path "$src/rust/Cargo.toml" \
     -p lumina-host-agent --features "$features"
 
+  if (( desktop )); then
+    say "Building Lumina Sharing with Omarchy UI"
+    bash "$src/app/omarchy/sdk.sh"
+    cargo build --release --locked --jobs 2 --target-dir "$src/app/omarchy/target" \
+      --manifest-path "$src/app/omarchy/Cargo.toml"
+  fi
+
   mkdir -p "$bin"
   say "Installing the host and signed update integration"
   python3 "$src/omarchy/install-updater.py" --install-binary "$src/rust/target/release/lumina-host-agent" --source "$src/omarchy"
+  if (( desktop )); then
+    local data="${XDG_DATA_HOME:-$HOME/.local/share}"
+    [[ $data == /* ]] || data="$HOME/.local/share"
+    local app=lumina-omarchy-desktop
+    install -m 0755 "$src/app/omarchy/target/release/$app" "$bin/.$app-next"
+    mv -f "$bin/.$app-next" "$bin/$app"
+    mkdir -p "$data/icons/hicolor/scalable/apps" "$data/applications"
+    install -m 0644 "$src/assets/icon.svg" "$data/icons/hicolor/scalable/apps/$app.svg"
+    install -m 0644 "$src/app/omarchy/$app.desktop" "$data/applications/$app.desktop"
+  fi
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) export PATH="$bin:$PATH" ;;

@@ -13,6 +13,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  omarchy-desktop:
+    name: Omarchy desktop and theme preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: app/omarchy
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Wayland and software rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers fonts-dejavu-core
+      - name: Build and test Lumina Sharing
+        run: |
+          bash sdk.sh
+          cargo fmt -- --check
+          cargo check --locked
+          cargo test --locked --features snap
+      - name: Render a synthetic session without a display
+        run: |
+          export OMARCHY_UI_THEME_DIR="$PWD/target/omarchy-ui/fixtures/themes/tokyo-night"
+          cargo run --locked --features snap -- --snap "$RUNNER_TEMP/lumina.png"
+          test -s "$RUNNER_TEMP/lumina.png"
+
   website:
     name: Product website and user documentation
     runs-on: ubuntu-latest

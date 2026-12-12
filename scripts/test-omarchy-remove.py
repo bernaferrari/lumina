@@ -87,6 +87,9 @@ esac
     Path(env['UNIT_STATE']).write_text(json.dumps(state))
     Path(env['SHARING_STATE']).touch()
     Path(env['GROUP_STATE']).touch()
+    write(home / '.local/bin/lumina-omarchy-desktop', 'manager')
+    write(home / '.local/share/applications/lumina-omarchy-desktop.desktop', 'launcher')
+    write(home / '.local/share/icons/hicolor/scalable/apps/lumina-omarchy-desktop.svg', 'icon')
     write(home / '.local/bin/lumina-host-agent.previous', 'old host')
     write(home / '.local/share/lumina/src/.git/HEAD', 'ref: main\n', 0o644)
     write(home / '.cache/lumina/updates/state.json', '{}', 0o600)
@@ -101,6 +104,9 @@ def lumina_paths(home):
     config = home / '.config'
     return [home / '.local/bin' / name for name in
             ('lumina-host-agent', 'lumina-host-agent.previous', 'lumina-update', 'lumina-omarchy')] + [
+        home / '.local/bin/lumina-omarchy-desktop',
+        home / '.local/share/applications/lumina-omarchy-desktop.desktop',
+        home / '.local/share/icons/hicolor/scalable/apps/lumina-omarchy-desktop.svg',
         home / '.local/share/lumina-updater', home / '.local/share/lumina-omarchy', home / '.local/share/lumina',
         home / '.cache/lumina', config / 'omarchy/plugins/lumina', config / 'systemd/user/timers.target.wants/lumina-update.timer',
     ] + [config / 'systemd/user' / unit for unit in UNITS]
@@ -133,6 +139,7 @@ with tempfile.TemporaryDirectory(prefix='lumina-remove-test-') as directory:
                    PATH=f'{commands}:{os.environ["PATH"]}', FAKE_BIN=str(commands), TEST_LOG=str(log),
                    UNIT_STATE=str(root / name / 'units.json'), SHARING_STATE=str(root / name / 'sharing'),
                    GROUP_STATE=str(root / name / 'group'), PYTHONDONTWRITEBYTECODE='1')
+        env['XDG_DATA_HOME'] = str(home / '.local/share')
         env.pop('LUMINA_AGENT', None)
         env.pop('LUMINA_ASSUME_YES', None)
         install(home, env)

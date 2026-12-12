@@ -13,6 +13,7 @@ Item {
 
   property bool installed: false
   property bool running: false
+  property bool serviceActive: false
   property bool nearbyEnabled: true
   property int viewers: 0
   property string videoState: ""
@@ -26,8 +27,7 @@ Item {
   property bool _updateActionBusy: false
   property bool _updateRequested: false
   readonly property bool updateBusy: updateProcess.running && _updateActionBusy
-  // The Omarchy installer shares this computer; the Lumina app that connects to
-  // others is a separate install, so "Open Lumina" only shows when it is there.
+  // Prefer Lumina Sharing and fall back to the standalone viewer.
   property bool appInstalled: false
 
   // Pairing is on demand and forgotten on close: the link is a credential.
@@ -62,7 +62,7 @@ Item {
   // Optimistic switch, like Tailscale's: -1 follows the service, 0/1 while a
   // start or stop is still catching up.
   property int _desired: -1
-  readonly property bool active: _desired === -1 ? running : (_desired === 1)
+  readonly property bool active: _desired === -1 ? (running || serviceActive) : (_desired === 1)
   readonly property bool busy: whichProcess.running || actionProcess.running
 
   readonly property string agent: String(setting("agent", "lumina-host-agent") || "lumina-host-agent")
@@ -79,6 +79,7 @@ Item {
   readonly property string summary: {
     if (!installed) return "Not installed"
     if (!active) return "Sharing is off"
+    if (!running) return "Starting sharing…"
     if (viewers === 1) return "1 device is watching"
     if (viewers > 1) return viewers + " devices are watching"
     if (videoState === "failed") return "Sharing, but the screen can't be captured"
@@ -217,7 +218,8 @@ Item {
     if (!installed || !asking || actionProcess.running) return
     if (["decline", "view", "control", "control_with_files"].indexOf(grant) < 0) return
     var question = asking
-    if (!runAction([agent, "share", "answer", grant, "--request-id", question.id], grant !== "decline" ? "Letting " + question.name + " in…" : "")) return
+    var answerWord = grant === "control_with_files" ? "files" : grant
+    if (!runAction([agent, "share", "answer", answerWord, "--request-id", question.id], grant !== "decline" ? "Letting " + question.name + " in…" : "")) return
     _answerQuestion = question
     _answeredQuestionId = question.id
     asking = null
@@ -246,6 +248,7 @@ Item {
   function parseStatus(text) {
     try {
       var status = JSON.parse(String(text || "").trim() || "{}")
+      serviceActive = status.serviceActive === true
       running = status.running === true
       nearbyEnabled = status.nearbyEnabled !== false
       viewers = Number(status.viewers || 0)
@@ -260,7 +263,7 @@ Item {
     } catch (e) {
       lastError = "Couldn’t read Lumina’s status"
     }
-    if (_desired !== -1 && (_desired === 1) === running) _desired = -1
+    if (_desired !== -1 && (_desired === 1) === (running || serviceActive)) _desired = -1
     if (!running) clearPairing()
   }
 
@@ -432,7 +435,7 @@ Item {
   }
 
   function openApp() {
-    Quickshell.execDetached(["bash", "-c", "command -v lumina >/dev/null && exec uwsm-app -- lumina"])
+    Quickshell.execDetached(["bash", "-c", "if command -v lumina-omarchy-desktop >/dev/null; then exec uwsm-app -- lumina-omarchy-desktop; else exec uwsm-app -- lumina; fi"])
   }
 
   Component.onCompleted: { refresh(); appProcess.running = true }
@@ -440,7 +443,7 @@ Item {
   Process {
     id: appProcess
     running: false
-    command: ["bash", "-c", "command -v lumina"]
+    command: ["bash", "-c", "command -v lumina-omarchy-desktop || command -v lumina"]
     onExited: function(exitCode) { root.appInstalled = exitCode === 0 }
   }
 

@@ -226,7 +226,6 @@ fn preview_is_discarded_when_focused_window_geometry_changes() {
     assert!(!same_window(Some(&before), None));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn preview_scale_and_monitor_transform_preserve_full_crop() {
     assert!((preview_scale(1920, 1080) - 0.266).abs() < 0.01);
@@ -236,4 +235,32 @@ fn preview_scale_and_monitor_transform_preserve_full_crop() {
         serde_json::json!([{"x":0,"y":0,"width":2560,"height":1440,"scale":2.0,"transform":1}]);
     let crop = visible_crop_geometry(Some(&active), Some(&monitors)).unwrap();
     assert_eq!(crop, (0, 0, 500, 300));
+}
+
+#[test]
+fn preview_uses_largest_visible_area_and_breaks_ties_by_window_monitor() {
+    let mut active = serde_json::json!({"at":[-8,100],"size":[808,400],"monitor":1});
+    let left = serde_json::json!({"id":0,"x":-1280,"y":0,"width":1600,"height":900,"scale":1.25});
+    let right = serde_json::json!({"id":1,"x":0,"y":0,"width":1920,"height":1080});
+    let disabled = serde_json::json!({"disabled":true,"x":-100,"y":0,"width":1920,"height":1080});
+    let monitors = serde_json::json!([disabled, left, right]);
+    assert_eq!(
+        visible_crop_geometry(Some(&active), Some(&monitors)),
+        Some((0, 100, 800, 400))
+    );
+    active["at"] = serde_json::json!([-404, 100]);
+    let reversed = serde_json::json!([right, left]);
+    for outputs in [&monitors, &reversed] {
+        assert_eq!(
+            visible_crop_geometry(Some(&active), Some(outputs)),
+            Some((0, 100, 404, 400))
+        );
+    }
+    active["at"] = serde_json::json!([-2000, 100]);
+    assert_eq!(
+        visible_crop_geometry(Some(&active), Some(&monitors)),
+        Some((-1280, 100, 88, 400))
+    );
+    active["size"] = serde_json::json!([-1, 400]);
+    assert!(visible_crop_geometry(Some(&active), Some(&monitors)).is_none());
 }

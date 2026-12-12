@@ -988,7 +988,7 @@ pub(super) fn same_window(before: Option<&Value>, after: Option<&Value>) -> bool
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn visible_crop_geometry(
     active: Option<&Value>,
     monitors: Option<&Value>,
@@ -1000,51 +1000,66 @@ fn visible_crop_geometry(
     let y = at.get(1)?.as_i64().and_then(|n| i32::try_from(n).ok())?;
     let right = x.checked_add(size.first()?.as_i64().and_then(|n| i32::try_from(n).ok())?)?;
     let bottom = y.checked_add(size.get(1)?.as_i64().and_then(|n| i32::try_from(n).ok())?)?;
-    let monitor = monitors?.as_array()?.iter().find_map(|monitor| {
-        let mx = monitor
-            .get("x")?
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())?;
-        let my = monitor
-            .get("y")?
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())?;
-        let raw_mw = monitor
-            .get("width")?
-            .as_u64()
-            .and_then(|n| i32::try_from(n).ok())?;
-        let raw_mh = monitor
-            .get("height")?
-            .as_u64()
-            .and_then(|n| i32::try_from(n).ok())?;
-        let scale = monitor
-            .get("scale")
-            .and_then(Value::as_f64)
-            .filter(|scale| *scale > 0.0)
-            .unwrap_or(1.0);
-        let mut mw = (f64::from(raw_mw) / scale).round() as i32;
-        let mut mh = (f64::from(raw_mh) / scale).round() as i32;
-        let transform = monitor
-            .get("transform")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if transform.rem_euclid(2) == 1 {
-            std::mem::swap(&mut mw, &mut mh);
-        }
-        let mr = mx.checked_add(mw)?;
-        let mb = my.checked_add(mh)?;
-        let left = x.max(mx);
-        let top = y.max(my);
-        let clipped_right = right.min(mr);
-        let clipped_bottom = bottom.min(mb);
-        (clipped_right > left && clipped_bottom > top).then_some((
-            left,
-            top,
-            clipped_right - left,
-            clipped_bottom - top,
-        ))
-    })?;
-    Some((monitor.0, monitor.1, monitor.2 as u32, monitor.3 as u32))
+    if right <= x || bottom <= y {
+        return None;
+    }
+    // In floating mode a window can overlap several outputs. The first one
+    // in Hyprland's response may contain only a few pixels of the window.
+    monitors?
+        .as_array()?
+        .iter()
+        .filter_map(|monitor| {
+            if monitor.get("disabled").and_then(Value::as_bool) == Some(true) {
+                return None;
+            }
+            let mx = monitor
+                .get("x")?
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())?;
+            let my = monitor
+                .get("y")?
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())?;
+            let raw_mw = monitor
+                .get("width")?
+                .as_u64()
+                .and_then(|n| i32::try_from(n).ok())?;
+            let raw_mh = monitor
+                .get("height")?
+                .as_u64()
+                .and_then(|n| i32::try_from(n).ok())?;
+            let scale = monitor
+                .get("scale")
+                .and_then(Value::as_f64)
+                .filter(|scale| *scale > 0.0)
+                .unwrap_or(1.0);
+            let mut mw = (f64::from(raw_mw) / scale).round() as i32;
+            let mut mh = (f64::from(raw_mh) / scale).round() as i32;
+            let transform = monitor
+                .get("transform")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if transform.rem_euclid(2) == 1 {
+                std::mem::swap(&mut mw, &mut mh);
+            }
+            let mr = mx.checked_add(mw)?;
+            let mb = my.checked_add(mh)?;
+            let left = x.max(mx);
+            let top = y.max(my);
+            let clipped_right = right.min(mr);
+            let clipped_bottom = bottom.min(mb);
+            if clipped_right <= left || clipped_bottom <= top {
+                return None;
+            }
+            let width = left.abs_diff(clipped_right);
+            let height = top.abs_diff(clipped_bottom);
+            let area = u64::from(width) * u64::from(height);
+            let owner = active.get("monitor").and_then(Value::as_i64);
+            let preferred = owner.is_some() && owner == monitor.get("id").and_then(Value::as_i64);
+            Some(((area, preferred), (left, top, width, height)))
+        })
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, crop)| crop)
 }
 
 fn preview_scale(width: u32, height: u32) -> f32 {

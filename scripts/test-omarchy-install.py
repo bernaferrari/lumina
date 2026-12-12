@@ -127,10 +127,20 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
         return [line.split()[-1] for line in calls.splitlines() if ' fetch --depth 1 origin ' in line]
 
     write(template / 'rust/Cargo.toml', '')
+    write(template / 'app/omarchy/sdk.sh', '#!/bin/bash\nexit 0\n')
+    write(template / 'app/omarchy/Cargo.toml', '')
+    write(template / 'app/omarchy/target/release/lumina-omarchy-desktop', 'desktop')
+    write(template / 'app/omarchy/lumina-omarchy-desktop.desktop', 'launcher')
+    write(template / 'assets/icon.svg', 'icon')
+    base['XDG_DATA_HOME'] = str(home / '.local/share')
     result = subprocess.run(['bash', str(template / 'omarchy/install-source.sh'), '--from-checkout'],
                             env=base, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert not fetched(log.read_text())
+    assert (home / '.local/bin/lumina-omarchy-desktop').read_text() == 'desktop'
+    assert (home / '.local/share/applications/lumina-omarchy-desktop.desktop').read_text() == 'launcher'
+    assert (home / '.local/share/icons/hicolor/scalable/apps/lumina-omarchy-desktop.svg').read_text() == 'icon'
+    assert f'--manifest-path {template.resolve()}/app/omarchy/Cargo.toml' in log.read_text()
     assert f'--manifest-path {template.resolve()}/rust/Cargo.toml' in log.read_text()
 
     tags = ';'.join(f'{"0" * 40}\trefs/tags/{tag}' for tag in ('v0.9.0', 'v0.10.0', 'v0.2.0', 'v1.0.0-rc1', 'nightly'))

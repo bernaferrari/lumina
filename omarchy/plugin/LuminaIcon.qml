@@ -18,7 +18,8 @@ Item {
   implicitWidth: iconSize
   implicitHeight: iconSize
 
-  readonly property real stroke: Math.max(1, Math.round(iconSize * 0.11))
+  // Leave room for the lit screen even on a compact bar.
+  readonly property int stroke: Math.max(1, Math.round(iconSize / 11))
 
   // Screen
   Rectangle {
@@ -37,7 +38,7 @@ Item {
     Rectangle {
       visible: root.sharing
       anchors.fill: parent
-      anchors.margins: root.stroke * 2
+      anchors.margins: root.stroke + Math.max(1, Math.round(root.iconSize / 16))
       color: root.color
       opacity: 0.85
     }
@@ -48,11 +49,11 @@ Item {
     x: Math.round((root.iconSize - width) / 2)
     y: screen.y + screen.height
     width: root.stroke
-    height: Math.round(root.iconSize * 0.14)
+    height: Math.max(1, root.iconSize - root.stroke - y)
     color: root.color
   }
   Rectangle {
-    x: Math.round(root.iconSize * 0.25)
+    x: Math.round((root.iconSize - width) / 2)
     y: root.iconSize - root.stroke
     width: Math.round(root.iconSize * 0.5)
     height: root.stroke
@@ -65,8 +66,8 @@ Item {
     width: Math.max(3, Math.round(root.iconSize * 0.34))
     height: width
     radius: width / 2
-    x: root.iconSize - width * 0.7
-    y: -width * 0.3
+    x: root.iconSize - width
+    y: 0
     color: root.badgeColor
   }
 }

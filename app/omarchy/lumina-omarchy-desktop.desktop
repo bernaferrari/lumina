@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lumina Sharing
+Comment=Share this computer, pair a device or open the remote viewer
+Categories=Network;RemoteAccess;
+Keywords=Lumina;Remote;Desktop;Pair;Screen;
+Exec=lumina-omarchy-desktop
+Icon=lumina-omarchy-desktop
+Terminal=false
+StartupWMClass=lumina-omarchy-desktop

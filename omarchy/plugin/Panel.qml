@@ -6,6 +6,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import qs.Ui as Ui
 
 // Lumina in the Omarchy bar. Left click opens the panel, right click turns sharing
 // on or off, the dot means someone is watching. Built from the same parts as the
@@ -20,7 +21,6 @@ Panel {
   property bool cursorActive: false
   // Forget asks once: the first press arms it, the second within a few seconds confirms.
   property string armedForget: ""
-  property real minimumOpenHeight: 0
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -42,11 +42,15 @@ Panel {
   readonly property var rows: {
     var list = []
     if (!lumina.installed) return list
-    // Decline is row 0, where `ask()` puts the cursor.
-    if (lumina.asking) { list.push({ key: "decline" }); list.push({ key: "view" }); list.push({ key: "control" }); list.push({ key: "control_with_files" }) }
+    if (lumina.asking) {
+      list.push({ key: "decline" }, { key: "control" })
+      if (requestGrant !== "view") list.push({ key: "files" })
+      list.push({ key: "pair" })
+      return list
+    }
     list.push({ key: "toggle" })
-    if (lumina.active && !lumina.asking && lumina.pairLink) list.push({ key: "link" })
-    if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
+    if (lumina.active && lumina.pairLink) list.push({ key: "link" })
+    if (lumina.active && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
     if (lumina.appInstalled) list.push({ key: "app" })
     if (root.updateShown) list.push({ key: "update" })
@@ -72,8 +76,19 @@ Panel {
   }
 
   function activate(key) {
-    if (key === "decline" || key === "view" || key === "control" || key === "control_with_files") lumina.answer(key)
-    else if (key === "toggle") lumina.toggleSharing()
+    if (lumina.asking) {
+      if (lumina.actionBusy || shownQuestionId !== lumina.asking.id) return
+      if (key === "decline") lumina.answer("decline")
+      else if (key === "control") {
+        cursor = 1
+        requestGrant = requestGrant === "view" ? "control" : "view"
+      } else if (key === "files" && requestGrant !== "view") {
+        cursor = 2
+        requestGrant = requestGrant === "control" ? "control_with_files" : "control"
+      } else if (key === "pair") lumina.answer(requestGrant)
+      return
+    }
+    if (key === "toggle") lumina.toggleSharing()
     else if (key === "link") lumina.copy(lumina.pairLink)
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
@@ -103,18 +118,22 @@ Panel {
 
   // A different device's question starts back on Decline, so a choice made for one
   // request can't land on the next one that replaced it.
+  property string requestGrant: "view"
   property string shownQuestionId: ""
   function followQuestion() {
     var id = lumina.asking ? String(lumina.asking.id || "") : ""
     if (id === shownQuestionId) return
     shownQuestionId = id
+    requestGrant = "view"
     cursor = 0
-    if (id === "") cursorActive = false
+    cursorActive = id !== ""
   }
 
   function reveal(item) {
-    if (!root.opened || !item.visible || flick.height <= 0) return
-    var top = item.mapToItem(column, 0, 0).y
+    var flick = panel.loadedContent ? panel.loadedContent.viewport : null
+    if (!root.opened || !item.visible || !flick || flick.height <= 0) return
+    flick.cancelFlick()
+    var top = item.mapToItem(flick.contentItem, 0, 0).y
     var bottom = top + item.height
     if (top < flick.contentY) flick.contentY = Math.max(0, top)
     else if (bottom > flick.contentY + flick.height) flick.contentY = Math.max(0, bottom - flick.height)
@@ -132,15 +151,16 @@ Panel {
   onOpenedChanged: {
     lumina.pairingVisible = opened
     if (opened) {
-      flick.contentY = 0
-      minimumOpenHeight = column.implicitHeight
-      cursorActive = false
+      if (panel.loadedContent) {
+        panel.loadedContent.viewport.cancelFlick()
+        panel.loadedContent.viewport.contentY = 0
+      }
+      cursorActive = !!lumina.asking
+      requestGrant = "view"
       cursor = 0
       lumina.refresh()
       root.showPairing()
-      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else {
-      minimumOpenHeight = 0
       // The pairing link is a credential: it never outlives the panel.
       lumina.clearPairing()
       root.armedForget = ""
@@ -180,10 +200,11 @@ Panel {
     iconComponent: Component {
       Item {
         LuminaIcon {
-          anchors.centerIn: parent
-          iconSize: Style.space(11)
+          x: (parent.width - width) / 2
+          y: (parent.height - height) / 2
+          iconSize: button.iconSize
           color: root.barIconColor
-          badgeColor: root.accent
+          badgeColor: root.urgent
           sharing: lumina.active
           watched: lumina.viewers > 0
         }
@@ -202,12 +223,20 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(Math.max(column.implicitHeight, root.minimumOpenHeight), Style.space(640))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(560))
 
-    PanelKeyCatcher {
-      id: keyCatcher
+    content: PanelKeyCatcher {
+      property alias viewport: flick
+      // Avoid empty glyph boxes when the user has removed Nerd Fonts.
+      readonly property string symbolFont: {
+        var families = Qt.fontFamilies()
+        var symbols = /Nerd Font|NerdFont|Symbols Nerd|Material Design Icons/i
+        if (symbols.test(root.fontFamily)) return root.fontFamily
+        return families.find(function(family) { return symbols.test(family) }) || ""
+      }
+      implicitHeight: column.implicitHeight
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
@@ -217,6 +246,7 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
+        if (lumina.asking) return
         if (t === "t" || t === "T") lumina.toggleSharing()
         else if (t === "p" || t === "P") lumina.pair()
         else if (t === "c" || t === "C") lumina.copy(root.address)
@@ -232,6 +262,7 @@ Panel {
         contentHeight: column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
         interactive: contentHeight > height
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -239,12 +270,13 @@ Panel {
           id: column
           width: flick.width
           spacing: Style.space(12)
-          onImplicitHeightChanged: if (root.opened) root.minimumOpenHeight = Math.max(root.minimumOpenHeight, implicitHeight)
 
           Item {
             id: header
+            visible: !lumina.asking
             width: parent.width
             implicitHeight: hero.implicitHeight
+            function focusHero() { root.cursorActive = true; root.cursor = root.rowIndex("toggle") }
             readonly property bool ringVisible: root.hasCursor("toggle")
             onRingVisibleChanged: if (ringVisible) Qt.callLater(function() { if (header.ringVisible) root.reveal(header) })
 
@@ -259,21 +291,25 @@ Panel {
               iconComponent: Component {
                 LuminaIcon {
                   iconSize: Style.font.display
-                  color: root.foreground
-                  badgeColor: root.accent
+                  color: hero.foreground
+                  badgeColor: Commons.Color.accent
                   sharing: lumina.active
                   watched: lumina.viewers > 0
                 }
               }
               trailingControl: Component {
-                SharingSwitch {
+                ToggleSwitch {
                   id: sharingSwitch
                   visible: lumina.installed
                   checked: lumina.active
                   busy: lumina.busy
                   hasCursor: header.ringVisible
                   foreground: hero.foreground
-                  onHovered: function(on) { if (on) { root.cursorActive = true; root.cursor = root.rowIndex("toggle") } }
+                  Accessible.role: Accessible.CheckBox
+                  Accessible.name: "Share this computer"
+                  Accessible.checked: checked
+                  Accessible.onPressAction: if (!busy) lumina.toggleSharing()
+                  onHovered: function(on) { if (on) header.focusHero() }
                   onToggled: lumina.toggleSharing()
 
                   PanelToolTip {
@@ -286,81 +322,19 @@ Panel {
             }
           }
 
-          // Someone asks to connect: the one thing that matters until it's answered.
-          Rectangle {
-            visible: lumina.installed && lumina.asking !== null
+          ConnectionRequest {
             width: parent.width
-            implicitHeight: askColumn.implicitHeight + Style.space(24)
-            color: "transparent"
-            border.width: 1
-            border.color: root.accent
-
-            Column {
-              id: askColumn
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.top: parent.top
-              anchors.margins: Style.space(12)
-              spacing: Style.space(6)
-
-              Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                text: lumina.asking ? "“" + lumina.asking.name + "” wants to connect" : ""
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.heading
-                font.bold: true
-                wrapMode: Text.WordWrap
-              }
-
-              // The name is whatever the device said about itself.
-              Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                text: lumina.asking
-                  ? "Name sent by the device, not verified · " + lumina.asking.from
-                    + (lumina.askingCount > 1 ? " · " + (lumina.askingCount - 1) + " more waiting" : "")
-                  : ""
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                wrapMode: Text.WordWrap
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                text: "Allow only if your device shows this code"
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-                wrapMode: Text.WordWrap
-              }
-
-              Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                text: lumina.asking ? lumina.asking.code : ""
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.heading
-                font.bold: true
-                wrapMode: Text.NoWrap
-                maximumLineCount: 1
-              }
-
-              // Decline first, where the cursor lands: a stray Enter never lets anyone in.
-              Flow {
-                width: parent.width
-                spacing: Style.space(8)
-                topPadding: Style.space(4)
-                AskButton { rowKey: "decline"; label: "Decline" }
-                AskButton { rowKey: "view"; label: "View only" }
-                AskButton { rowKey: "control"; label: "Full control" }
-                AskButton { rowKey: "control_with_files"; label: "Full control + files" }
-              }
-            }
+            visible: lumina.installed && !!lumina.asking
+            question: lumina.asking
+            waiting: lumina.askingCount
+            busy: lumina.actionBusy
+            grant: root.requestGrant
+            foreground: root.foreground
+            accent: root.accent
+            fontFamily: root.fontFamily
+            cursorKey: visible && root.cursorActive ? root.selectedRowKey() : ""
+            onChoose: function(key) { root.activate(key) }
+            onReveal: function(item) { if (item.hasCursor) root.reveal(item) }
           }
 
           Text {
@@ -407,7 +381,7 @@ Panel {
               readonly property int modules: lumina.pairRows.length
               readonly property real side: Math.min(parent.width, Style.space(248))
               width: Math.floor(side)
-              height: width
+              height: modules > 0 || lumina.pairing ? width : Style.space(96)
               anchors.horizontalCenter: parent.horizontalCenter
               color: "transparent"
               border.width: modules > 0 ? 0 : 1
@@ -424,7 +398,7 @@ Panel {
                 anchors.centerIn: parent
                 width: parent.width - Style.space(32)
                 horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 text: lumina.pairing ? "Making a code…" : lumina.pairLink ? "QR code unavailable. Copy the pairing link below." : (lumina.lastError !== "" ? lumina.lastError + "\nClick to try again" : "Click for a code")
                 color: root.dim
                 font.family: root.fontFamily
@@ -455,7 +429,7 @@ Panel {
             rowKey: "link"
             glyph: "󰌷"
             title: "Pairing link"
-            subtitle: "Share only with a trusted device"
+            subtitle: "For trusted devices only"
             trailing: lumina.copied === "link" ? "Copied" : "Copy"
             trailingReserve: "Copied"
             trailingButton: true
@@ -466,14 +440,14 @@ Panel {
             rowKey: "address"
             glyph: lumina.tailscaleAddress !== "" ? "󰖂" : "󰈀"
             title: root.address
-            subtitle: lumina.tailscaleAddress !== "" ? "Or type this address · Tailscale" : "Or type this address · this network"
+            subtitle: lumina.tailscaleAddress !== "" ? "Tailscale address" : "Local network address"
             trailing: lumina.copied === "address" ? "Copied" : "Copy"
             trailingReserve: "Copied"
             trailingButton: true
           }
 
           Text {
-            visible: lumina.installed && !lumina.active
+            visible: !lumina.asking && lumina.installed && !lumina.active
             width: parent.width
             text: "Turn sharing on, then scan the code with Lumina on your phone."
             color: root.dim
@@ -484,7 +458,7 @@ Panel {
 
           // Who can connect, and a way to take that back.
           Column {
-            visible: lumina.installed && lumina.devices.length > 0
+            visible: !lumina.asking && lumina.installed && lumina.devices.length > 0
             width: parent.width
             spacing: Style.space(4)
 
@@ -517,14 +491,14 @@ Panel {
             }
           }
 
-          PanelSeparator { visible: lumina.installed && lumina.appInstalled; foreground: root.foreground }
+          PanelSeparator { visible: !lumina.asking && lumina.installed && lumina.appInstalled; foreground: root.foreground }
 
           ActionRow {
-            visible: lumina.installed && lumina.appInstalled
+            visible: !lumina.asking && lumina.installed && lumina.appInstalled
             rowKey: "app"
             glyph: "󰍹"
             title: "Open Lumina"
-            subtitle: "Connect to your other computers"
+            subtitle: "Sharing and remote desktop"
             trailing: ""
           }
 
@@ -533,16 +507,17 @@ Panel {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
+            wrapMode: Text.Wrap
             text: "Security code · " + lumina.shortFingerprint
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
           }
 
-          PanelSeparator { visible: root.updateShown; foreground: root.foreground }
+          PanelSeparator { visible: !lumina.asking && root.updateShown; foreground: root.foreground }
 
           ActionRow {
-            visible: root.updateShown
+            visible: !lumina.asking && root.updateShown
             rowKey: "update"
             glyph: "󰑐"
             title: lumina.updateState.available ? "Lumina " + lumina.updateState.available + " is ready" : "Lumina update"
@@ -557,47 +532,9 @@ Panel {
     }
   }
 
-  component AskButton: Rectangle {
-    id: askButton
-    property string rowKey: ""
-    property string label: ""
-    property bool primary: false
-    enabled: !lumina.actionBusy
-    opacity: enabled ? 1 : 0.6
-    readonly property bool focused: root.hasCursor(rowKey)
-    onFocusedChanged: if (focused) Qt.callLater(function() { if (askButton.focused) root.reveal(askButton) })
-    Accessible.role: Accessible.Button
-    Accessible.name: label
-    Accessible.onPressAction: if (enabled) root.activate(rowKey)
-    implicitWidth: askLabel.implicitWidth + Style.space(28)
-    implicitHeight: askLabel.implicitHeight + Style.space(14)
-    color: primary || focused ? root.accent : "transparent"
-    border.width: 1
-    border.color: root.accent
-
-    Text {
-      id: askLabel
-      anchors.centerIn: parent
-      text: askButton.label
-      color: askButton.primary || askButton.focused ? Commons.Color.background : root.accent
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.body
-      font.bold: true
-    }
-
-    MouseArea {
-      id: askMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onPositionChanged: { root.cursorActive = true; root.cursor = root.rowIndex(askButton.rowKey) }
-      onClicked: root.activate(askButton.rowKey)
-    }
-  }
-
   component ActionRow: CursorSurface {
     id: actionRow
-    property string rowKey: ""
+    required property string rowKey
     property string glyph: ""
     property string title: ""
     property string subtitle: ""
@@ -614,6 +551,7 @@ Panel {
     Accessible.onPressAction: if (enabled) root.activate(rowKey)
     foreground: root.foreground
     implicitHeight: inner.implicitHeight + Style.spacing.rowPaddingX
+    opacity: enabled ? 1 : 0.6
 
     RowLayout {
       id: inner
@@ -625,9 +563,10 @@ Panel {
       spacing: Style.space(10)
 
       Text {
+        visible: panel.loadedContent !== null && panel.loadedContent.symbolFont !== ""
         text: actionRow.glyph
         color: actionRow.hasCursor ? root.foreground : root.dim
-        font.family: root.fontFamily
+        font.family: panel.loadedContent ? panel.loadedContent.symbolFont : ""
         font.pixelSize: Style.font.heading
         Layout.preferredWidth: Style.space(22)
         horizontalAlignment: Text.AlignHCenter
@@ -669,29 +608,25 @@ Panel {
         Layout.alignment: Qt.AlignVCenter
       }
 
-      // A real button, not a whisper: the row's one action, in the accent.
-      Rectangle {
+      // The row owns activation so its entire width remains clickable.
+      Ui.Button {
+        id: trailingAction
         visible: actionRow.trailingButton
         Layout.alignment: Qt.AlignVCenter
-        implicitWidth: Math.max(buttonLabel.implicitWidth, buttonMetrics.advanceWidth(actionRow.trailingReserve)) + Style.space(20)
-        implicitHeight: buttonLabel.implicitHeight + Style.space(10)
-        color: actionRow.hasCursor ? root.accent : "transparent"
-        border.width: 1
-        border.color: root.accent
+        Layout.minimumWidth: reserve.advanceWidth + horizontalPadding * 2
+        text: actionRow.trailing
+        fontFamily: root.fontFamily
+        fontSize: Style.font.bodySmall
+        foreground: root.foreground
+        hasCursor: actionRow.hasCursor
+        bordered: true
+        Accessible.ignored: true
 
-        FontMetrics {
-          id: buttonMetrics
-          font: buttonLabel.font
-        }
-
-        Text {
-          id: buttonLabel
-          anchors.centerIn: parent
-          text: actionRow.trailing
-          color: actionRow.hasCursor ? Commons.Color.background : root.accent
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          font.bold: true
+        TextMetrics {
+          id: reserve
+          font.family: trailingAction.fontFamily
+          font.pixelSize: trailingAction.fontSize
+          text: actionRow.trailingReserve
         }
       }
     }

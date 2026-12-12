@@ -14,7 +14,7 @@ function service() {
   const c = vm.createContext({
     installed: true, asking: null, devices: [], pairedDevicesModel: model,
     _answeredQuestionId: "", _answerQuestion: null, actionStatus: "", lastError: "",
-    _desired: -1, forgettingId: "", agent: "lumina-host-agent", actionProcess: { running: false },
+    _desired: -1, serviceActive: false, forgettingId: "", agent: "lumina-host-agent", actionProcess: { running: false },
     running: false, pairingVisible: false, pairLink: "", pairRows: [], pairing: false,
     _pairGeneration: 0, _pairRequestGeneration: -1, _pairRequestedAtMs: 0, _pairExpiresAtMs: 0, _pairValidUntilMs: 0,
     _pairOutput: "", _pairError: "", answerPending: false,
@@ -27,7 +27,8 @@ function service() {
   c.root = c;
   c.Date = { now: () => c.clock.now };
   c.Qt = { callLater: fn => c.later.push(fn) };
-  Object.defineProperty(c, "active", { get: () => c._desired === -1 ? c.running : c._desired === 1 });
+  const active = source.match(/readonly property bool active: (.+)/)[1];
+  Object.defineProperty(c, "active", { get: () => vm.runInContext(active, c) });
   for (const name of ["refresh", "refreshStatus", "parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction", "runUpdate", "update", "finishUpdate",
     "copy", "start", "stop", "toggleSharing", "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
     const match = source.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
@@ -42,6 +43,17 @@ function test(name, run) {
   try { run(); console.log(`PASS: ${name}`); }
   catch (e) { failures++; console.error(`FAIL: ${name}: ${e.message}`); }
 }
+test("a starting service can be stopped before capture is ready", () => {
+  const c = service();
+  c.parseStatus('{"running":false,"serviceActive":true}');
+  assert.equal(c.active, true);
+  c.pairingVisible = true;
+  c.ensurePairing();
+  assert.equal(c.pairProcess.running, false);
+  c.toggleSharing();
+  assert.equal(c.actionProcess.command.join(" "), "lumina-host-agent share stop");
+});
+
 test("a busy sharing action cannot claim that a rejected opposite toggle succeeded", () => {
   const c = service();
   c.toggleSharing();
@@ -75,12 +87,12 @@ test("busy action does not lose the visible request", () => {
   c.asking = { id: "one", name: "iPad" }; c.answer("control");
   assert.equal(c.asking?.id, "one");
 });
-test("each choice answers that request with exactly its own word", () => {
-  for (const grant of ["decline", "view", "control"]) {
+test("each choice maps to an accepted host CLI argument", () => {
+  for (const grant of ["decline", "view", "control", "control_with_files"]) {
     const c = service(); c.asking = { id: "one", name: "iPad" };
     c.answer(grant);
     assert.equal(c.actionProcess.command.join(" "),
-      `lumina-host-agent share answer ${grant} --request-id one`);
+      `lumina-host-agent share answer ${grant === "control_with_files" ? "files" : grant} --request-id one`);
   }
 });
 test("anything but a known choice answers nothing", () => {
@@ -297,15 +309,32 @@ test("a question starts on Decline, so Enter right away declines", () => {
     vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
   }
   c.lumina.asking = { id: "one", name: "iPad" };
-  assert.equal(c.rows.slice(0, 3).map(row => row.key).join(","), "decline,view,control");
+  c.followQuestion();
+  assert.equal(c.rows.map(row => row.key).join(","), "decline,control,pair");
   // The IPC handler the host calls puts the cursor on row 0.
   assert.match(panel, /function ask\(\): string \{[^}]*root\.cursor = 0/);
   c.cursor = 0; c.activateCursor();
   assert.deepEqual(answered, ["decline"]);
   // A new device's question replaces the old one: the cursor goes back to Decline.
-  c.followQuestion(); c.cursor = 2;
+  c.activate("files");
+  assert.equal(c.requestGrant, "view", "files require remote control");
+  c.activate("pair");
+  c.activate("control");
+  assert.equal(c.rows.map(row => row.key).join(","), "decline,control,files,pair");
+  c.activate("pair");
+  c.activate("files");
+  assert.deepEqual(answered, ["decline", "view", "control"], "switches do not pair a device");
+  c.activate("pair");
+  assert.equal(answered.at(-1), "control_with_files");
+  c.activate("control");
+  assert.equal(c.requestGrant, "view");
+  assert.equal(c.selectedRowKey(), "control", "hiding files cannot move focus to Pair");
+  c.activate("control"); c.activate("files");
+  c.lumina.actionBusy = true; c.activate("pair"); c.lumina.actionBusy = false;
+  assert.equal(answered.length, 4);
   c.lumina.asking = { id: "two", name: "Phone" }; c.followQuestion();
   assert.equal(c.cursor, 0);
+  assert.equal(c.requestGrant, "view", "permissions never carry over to another request");
   // The same question re-read by a refresh keeps the person's place.
   c.cursor = 1; c.lumina.asking = { id: "two", name: "Phone" }; c.followQuestion();
   assert.equal(c.cursor, 1);
@@ -331,8 +360,9 @@ test("copy only from a live panel, with the invitation passed through stdin", ()
 
 test("keyboard focus reveals clipped rows without moving an already visible row", () => {
   const panel = readFileSync(new URL("../omarchy/plugin/Panel.qml", import.meta.url), "utf8");
-  const c = vm.createContext({ opened: true, column: {}, flick: { contentY: 0, height: 200 } });
+  const c = vm.createContext({ opened: true, column: {}, flick: { contentY: 0, height: 200, cancelFlick() {} } });
   c.root = c;
+  c.panel = { loadedContent: { viewport: c.flick } };
   vm.runInContext(panel.match(/  function reveal\(item\) \{[\s\S]*?\n  \}/)[0], c);
   const reveal = y => c.reveal({ visible: true, height: 40, mapToItem: () => ({ y }) });
   reveal(230); assert.equal(c.flick.contentY, 70);
