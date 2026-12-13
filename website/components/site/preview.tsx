@@ -2,9 +2,9 @@
 
 import Image from "next/image"
 import { useState } from "react"
-import { Layers, Monitor, Palette, PanelsTopLeft } from "lucide-react"
+import { Layers, Monitor, PanelsTopLeft } from "lucide-react"
 import { useOmarchyTheme } from "@/components/theme-provider"
-import { defaultThemeId, themes } from "@/lib/themes"
+import { defaultThemeId } from "@/lib/themes"
 import { useMounted } from "./use-mounted"
 
 const views = [
@@ -27,28 +27,6 @@ const views = [
     alt: "The Omarchy theme menu inside Lumina",
   },
 ]
-
-export function PalettePicker() {
-  const { theme, setTheme } = useOmarchyTheme()
-  const mounted = useMounted()
-  return (
-    <label className="palette">
-      <Palette size={17} aria-hidden />
-      <span>{mounted ? theme.name : themes[0].name}</span>
-      <select
-        aria-label="Website and desktop theme"
-        value={mounted ? theme.id : defaultThemeId}
-        onChange={(e) => setTheme(e.target.value)}
-      >
-        {themes.map((t) => (
-          <option value={t.id} key={t.id}>
-            {t.name}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
 
 export function Preview() {
   const [view, choose] = useState(views[0])

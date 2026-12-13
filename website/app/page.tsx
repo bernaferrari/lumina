@@ -2,14 +2,26 @@ import Link from "next/link"
 import {
   ArrowRight,
   ArrowUpRight,
+  AppWindow,
+  Check,
+  ChevronDown,
+  Eye,
   Fingerprint,
+  Globe,
+  Laptop,
+  Minus,
+  Monitor,
+  Smartphone,
+  TabletSmartphone,
   Keyboard,
   LayoutGrid,
   Paperclip,
 } from "lucide-react"
 import { Brand } from "@/components/site/brand"
 import { Command } from "@/components/site/command"
-import { PalettePicker, Preview } from "@/components/site/preview"
+import { ThemeSwitcher } from "@/components/site/theme-switcher"
+import { Preview } from "@/components/site/preview"
+import { DesktopControls, ThemeGallery } from "@/components/site/showcase"
 import { site } from "@/lib/site"
 import "./home.css"
 
@@ -35,13 +47,50 @@ const features = [
 ] as const
 
 const platforms = [
-  ["Omarchy / Hyprland", "Yes"],
-  ["macOS", "Yes"],
-  ["Windows", "Yes"],
-  ["Android", "Yes"],
-  ["iPhone / iPad", "No"],
-  ["Browser", "View only"],
-]
+  [Monitor, "Omarchy / Hyprland", "Yes"],
+  [Laptop, "macOS", "Yes"],
+  [AppWindow, "Windows", "Yes"],
+  [Smartphone, "Android", "Yes"],
+  [TabletSmartphone, "iPhone / iPad", "No"],
+  [Globe, "Browser", "View only"],
+] as const
+
+function Support({ value }: { value: (typeof platforms)[number][2] }) {
+  if (value === "View only") {
+    return (
+      <span className="view-only">
+        <Eye size={16} aria-hidden />
+        {value}
+      </span>
+    )
+  }
+  const Icon = value === "Yes" ? Check : Minus
+  return (
+    <span className={value === "Yes" ? "supported" : "unavailable"}>
+      <Icon size={16} strokeWidth={2.5} aria-hidden />
+      <span className="sr-only">{value}</span>
+    </span>
+  )
+}
+
+const questions = [
+  [
+    "Do I need a Lumina account?",
+    "No. For a direct connection, turn on sharing, choose Add computer on your other device, and scan the QR code. Compare the security codes before approving access.",
+  ],
+  [
+    "Can I connect away from home?",
+    "Yes. Connect both devices to your Tailscale network and use the computer’s Tailscale address. Leave the computer awake with sharing turned on.",
+  ],
+  [
+    "Can someone watch without taking control?",
+    "Yes. Choose View only when you accept a request. The other person can see your screen while you keep control of the keyboard and mouse.",
+  ],
+  [
+    "What if the connection gets slow?",
+    "Lower the video quality in Settings. On Omarchy you can even pause video and still switch workspaces, focus a window, or launch an app.",
+  ],
+] as const
 
 function Signal() {
   return (
@@ -98,7 +147,7 @@ export default function Home() {
             <a href={site.repo}>
               GitHub <ArrowUpRight size={15} />
             </a>
-            <PalettePicker />
+            <ThemeSwitcher />
           </nav>
         </header>
         <main>
@@ -137,6 +186,8 @@ export default function Home() {
           </Link>
         ))}
       </section>
+      <DesktopControls />
+      <ThemeGallery />
       <section id="platforms" className="split">
         <div>
           <p className="eyebrow">Platforms</p>
@@ -146,11 +197,15 @@ export default function Home() {
             device in your hand. Window and workspace controls require a running
             Hyprland session on Omarchy.
           </p>
+          <p className="browser-note">
+            A browser can share its screen for viewing only. From a browser, you
+            can control a computer that grants access.
+          </p>
           <Link href="/docs/platforms">
             Compare platform support <ArrowRight size={16} />
           </Link>
         </div>
-        <table>
+        <table aria-label="Screen sharing and connection support">
           <thead>
             <tr>
               <th>Device</th>
@@ -159,11 +214,20 @@ export default function Home() {
             </tr>
           </thead>
           <tbody>
-            {platforms.map(([device, share]) => (
+            {platforms.map(([Icon, device, share]) => (
               <tr key={device}>
-                <td>{device}</td>
-                <td>{share}</td>
-                <td>Yes</td>
+                <th scope="row">
+                  <span className="device">
+                    <Icon size={19} aria-hidden />
+                    {device}
+                  </span>
+                </th>
+                <td>
+                  <Support value={share} />
+                </td>
+                <td>
+                  <Support value="Yes" />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -205,6 +269,26 @@ export default function Home() {
           <Link href="/docs/pairing">
             3. Approve the connection <ArrowUpRight size={16} />
           </Link>
+        </div>
+      </section>
+      <section className="split questions" aria-labelledby="faq">
+        <div>
+          <p className="eyebrow">FAQ</p>
+          <h2 id="faq">Before you connect.</h2>
+          <Link href="/docs">
+            Explore the docs <ArrowRight size={16} />
+          </Link>
+        </div>
+        <div>
+          {questions.map(([question, answer]) => (
+            <details key={question}>
+              <summary>
+                {question}
+                <ChevronDown size={18} aria-hidden />
+              </summary>
+              <p>{answer}</p>
+            </details>
+          ))}
         </div>
       </section>
       <footer>

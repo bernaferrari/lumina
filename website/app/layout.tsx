@@ -33,7 +33,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
-    images: [{ url: "/lumina-social.png", width: 1200, height: 630, alt: "Lumina on a desktop and phone" }],
+    images: [{ url: "/lumina-social.png", width: 1200, height: 630, alt: "Lumina — Remote desktop for Omarchy" }],
     url: "/",
     siteName: site.name,
     title: site.title,

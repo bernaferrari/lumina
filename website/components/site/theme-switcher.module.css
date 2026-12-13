@@ -1,0 +1,128 @@
+button.trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 13px 0 9px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 14px;
+  border-radius: 24px;
+  white-space: nowrap;
+}
+.trigger:is(:hover, [data-popup-open]) {
+  border-color: var(--primary);
+}
+.sample {
+  flex-shrink: 0;
+  border-radius: 5px;
+  outline: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  outline-offset: -1px;
+}
+.trigger .sample {
+  width: 31px;
+  height: 22px;
+}
+.trigger .icon {
+  display: none;
+}
+button.trigger[data-compact="true"] {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin-inline-start: auto;
+  display: flex;
+}
+.trigger[data-compact="true"] > :not(.icon) {
+  display: none;
+}
+.trigger[data-compact="true"] .icon {
+  display: block;
+}
+.position {
+  z-index: 200;
+}
+.popup {
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow:
+    0 18px 54px #0004,
+    0 3px 10px #0002;
+  width: min(306px, var(--available-width));
+  max-height: min(480px, var(--available-height));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 600;
+}
+.heading span {
+  font-size: 12px;
+  font-weight: 400;
+}
+.heading kbd {
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  scroll-padding: 6px;
+  scrollbar-width: thin;
+  outline: none;
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 0 12px;
+  min-height: 46px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  user-select: none;
+}
+.option[data-selected] {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  font-weight: 600;
+}
+.option[data-highlighted] {
+  background: var(--selection);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.check {
+  margin-left: auto;
+  color: var(--primary);
+}
+@media (max-width: 700px) {
+  button.trigger {
+    width: 42px;
+    padding: 0;
+  }
+  .trigger > :not(.icon),
+  .heading span {
+    display: none;
+  }
+  .trigger .icon {
+    display: block;
+  }
+}
+@media (pointer: coarse) {
+  .heading span {
+    display: none;
+  }
+}

@@ -58,6 +58,8 @@ export const themes: OmarchyTheme[] = rows.map(
   }),
 )
 
+export const themesByName = [...themes].sort((a, b) => a.name.localeCompare(b.name, "en"))
+
 export const defaultThemeId = "tokyo-night"
 
 export function themeById(id: string | undefined): OmarchyTheme {

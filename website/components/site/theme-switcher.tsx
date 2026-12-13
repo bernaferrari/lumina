@@ -1,60 +1,85 @@
 "use client"
 
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
-
-import { Button } from "@/components/ui/button"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { Select } from "@base-ui/react/select"
+import { Check, ChevronDown, Palette } from "lucide-react"
 import { useOmarchyTheme } from "@/components/theme-provider"
-import { useMounted } from "@/components/site/use-mounted"
+import { themesByName, themeById, type OmarchyTheme } from "@/lib/themes"
+import { useMounted } from "./use-mounted"
+import styles from "./theme-switcher.module.css"
 
-/** Steps through the Omarchy themes, the way `omarchy-theme-next` does on the desktop. */
-export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
-  const { theme, step } = useOmarchyTheme()
-  const mounted = useMounted()
+function Sample({ theme }: { theme: OmarchyTheme }) {
   return (
-    <div className="flex items-center gap-1 font-mono text-xs">
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className={compact ? "hidden" : "hidden sm:inline-flex"}
-        aria-label="Previous theme"
-        onClick={() => step(-1)}
+    <svg
+      width="38"
+      height="26"
+      viewBox="0 0 38 26"
+      aria-hidden
+      className={styles.sample}
+    >
+      <rect width="38" height="26" fill={theme.background} />
+      <rect width="10" height="26" fill={theme.selection} />
+      <path d="M14 7h18M14 19h11" stroke={theme.foreground} strokeWidth="2.4" />
+      <path d="M14 13h13" stroke={theme.accent} strokeWidth="3" />
+      <circle cx="5" cy="7" r="2" fill={theme.accent} />
+    </svg>
+  )
+}
+
+export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
+  const { theme, setTheme } = useOmarchyTheme()
+  const active = useMounted() ? theme : themeById(undefined)
+  return (
+    <Select.Root
+      value={active.id}
+      onValueChange={(id) => {
+        if (id) setTheme(id)
+      }}
+    >
+      <Select.Trigger
+        className={styles.trigger}
+        data-theme-picker=""
+        data-compact={compact}
+        aria-label={`Choose theme, current theme ${active.name}`}
       >
-        <ChevronLeftIcon />
-      </Button>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              onClick={() => step(1)}
-              className={`flex min-h-10 items-center justify-center gap-2 px-2 py-1 text-foreground ${compact ? "min-w-28" : "w-10 sm:w-auto sm:min-w-36"}`}
-              aria-label="Next theme"
-            />
-          }
+        <Palette size={19} className={styles.icon} aria-hidden />
+        <Sample theme={active} />
+        <span>{active.name}</span>
+        <ChevronDown size={15} aria-hidden />
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Positioner
+          className={styles.position}
+          sideOffset={8}
+          align="end"
+          alignItemWithTrigger={false}
+          collisionPadding={10}
         >
-          <span aria-hidden className="size-2.5 bg-primary" />
-          <span
-            className={compact ? "" : "hidden sm:inline"}
-            suppressHydrationWarning
-          >
-            {mounted ? theme.name : "Tokyo Night"}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>Press t for the next theme</TooltipContent>
-      </Tooltip>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Next theme"
-        onClick={() => step(1)}
-      >
-        <ChevronRightIcon />
-      </Button>
-    </div>
+          <Select.Popup className={styles.popup}>
+            <div className={styles.heading}>
+              Omarchy themes{" "}
+              <span>
+                <kbd>T</kbd> Next theme
+              </span>
+            </div>
+            <Select.List className={styles.list} aria-label="Omarchy themes">
+              {themesByName.map((option) => (
+                <Select.Item
+                  key={option.id}
+                  value={option.id}
+                  label={option.name}
+                  className={styles.option}
+                >
+                  <Sample theme={option} />
+                  <Select.ItemText>{option.name}</Select.ItemText>
+                  <Select.ItemIndicator className={styles.check}>
+                    <Check size={17} aria-hidden />
+                  </Select.ItemIndicator>
+                </Select.Item>
+              ))}
+            </Select.List>
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
   )
 }

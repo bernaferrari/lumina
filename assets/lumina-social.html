@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Lumina social preview</title>
+<style>
+  @font-face {
+    font-family: Geist;
+    src: url("../docs/videos/lumina-launch/assets/fonts/geist.woff2");
+    font-weight: 100 900;
+  }
+  body {
+    margin: 0;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    text-align: center;
+    color: #f6fbff;
+    font-family: Geist, sans-serif;
+    background:
+      radial-gradient(ellipse 45% 52% at 50% 18%, #16395785, transparent),
+      radial-gradient(ellipse 70% 40% at 50% 111%, #106269, transparent),
+      #080f1d;
+  }
+  canvas { position: absolute; inset: 0; z-index: -1; }
+  img { margin-top: 83px; width: 132px; vertical-align: top; }
+  h1 {
+    margin: 5px 0 0;
+    font-size: 182px;
+    font-weight: 650;
+    line-height: 1.06;
+    letter-spacing: -.055em;
+    padding-right: .055em;
+  }
+  p { margin: 12px 0 0; font-size: 42px; letter-spacing: -.035em; color: #cae4f4; }
+</style>
+<canvas width="1200" height="630" aria-hidden="true"></canvas>
+<img src="icon.svg" alt="">
+<h1>Lumina</h1>
+<p>Remote desktop for Omarchy</p>
+<script>
+  const ctx = document.querySelector("canvas").getContext("2d")
+  // Two ribbons of light in the app icon's cyan and mint.
+  ctx.globalCompositeOperation = "lighter"
+  for (const right of [false, true]) {
+    ctx.save()
+    if (right) {
+      ctx.translate(1200, 0)
+      ctx.scale(-1, 1)
+    }
+    const color = right ? "0, 245, 167" : "38, 163, 255"
+    const ink = ctx.createLinearGradient(0, 0, 1070, 0)
+    ink.addColorStop(0, `rgba(${color}, .8)`)
+    ink.addColorStop(.51, `rgba(${color}, .5)`)
+    ink.addColorStop(1, `rgba(${color}, 0)`)
+    ctx.strokeStyle = ink
+    for (let i = 0; i <= 100; i++) {
+      const t = i / 100
+      ctx.beginPath()
+      ctx.moveTo(-60, 122 + 530 * t)
+      ctx.bezierCurveTo(180, 190 + 590 * t, 160, 675 - 200 * t, 562, 582 + 90 * t)
+      ctx.bezierCurveTo(770, 535 + 205 * t, 880, 478 + 195 * t, 1130, 510 + 210 * t)
+      ctx.globalAlpha = .12 + .7 * (1 - t) ** 6
+      ctx.lineWidth = .9
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+</script>
+</html>

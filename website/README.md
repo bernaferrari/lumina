@@ -51,10 +51,9 @@ python3 scripts/sync-shots.py
 
 ## Social preview
 
-Run `pnpm build` and `pnpm start`, then run `pnpm social` in another terminal.
-It renders the homepage artwork at 1200 × 630 in Chrome and writes
-`public/lumina-social.png`. Set `CHROME_PATH` for a custom Chromium executable
-or `LUMINA_SITE_PREVIEW` for another local server URL.
+Run `pnpm social` from `website/` to render `../assets/lumina-social.html`
+as a 1200 × 630 PNG at `public/lumina-social.png`. The generator uses local
+assets and Chrome. Set `CHROME_PATH` for a custom Chromium executable.
 
 ## TypeScript tooling
 
