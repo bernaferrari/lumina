@@ -62,6 +62,7 @@ export async function generateMetadata({
       title: `${page.data.title} · Lumina docs`,
       description: page.data.description,
       url: page.url,
+      images: ["/lumina-social.png"],
     },
   }
 }

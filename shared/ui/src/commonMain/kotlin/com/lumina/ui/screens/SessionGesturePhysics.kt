@@ -20,6 +20,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import com.lumina.ui.components.session.SCROLL_PIXELS_PER_TICK
 import com.lumina.ui.components.session.ViewportMath
 import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +31,7 @@ private const val MIN_ZOOM = 1f
 private const val MAX_ZOOM = 4f
 
 /** What two fingers on the picture are doing, decided once they move past the touch slop. */
-private enum class TwoFingerMode { Undecided, Pinch, Pan }
+private enum class TwoFingerMode { Undecided, Pinch, Pan, Scroll }
 
 /** How many touch slops a two-finger pan must spread before it may zoom. */
 private const val PAN_TO_PINCH_SLOPS = 3f
@@ -104,7 +105,9 @@ fun Modifier.luminaSpringViewportGestures(
     frameHeight: Int = 0,
     /** True while two fingers steer the camera; the drawing stops following the pointer then. */
     pinchingState: MutableState<Boolean>? = null,
+    onScroll: ((Float, Float) -> Unit)? = null,
 ): Modifier = composed {
+    val scroll by rememberUpdatedState(onScroll)
     val write by rememberUpdatedState(onViewportTransform)
     // The pointer coroutine outlives recomposition: read the picture's current
     // resolution, never the one it started with.
@@ -152,7 +155,7 @@ fun Modifier.luminaSpringViewportGestures(
             do {
                 val event = awaitPointerEvent()
                 val fingers = event.changes.count { it.pressed }
-                if (fingers < 2) {
+                if (fingers != 2) {
                     // A lifted finger ends the decision; the next pair decides afresh.
                     mode = TwoFingerMode.Undecided
                     startSpan = 0f
@@ -170,7 +173,9 @@ fun Modifier.luminaSpringViewportGestures(
                         }
                         mode = when {
                             abs(span - startSpan) > slop -> TwoFingerMode.Pinch
-                            (centroidNow - startCentroid).getDistance() > slop -> TwoFingerMode.Pan
+                            (centroidNow - startCentroid).getDistance() > slop -> {
+                                if (zoom() <= MIN_ZOOM && scroll != null) TwoFingerMode.Scroll else TwoFingerMode.Pan
+                            }
                             else -> TwoFingerMode.Undecided
                         }
                         if (mode == TwoFingerMode.Undecided) {
@@ -180,6 +185,13 @@ fun Modifier.luminaSpringViewportGestures(
                     } else if (mode == TwoFingerMode.Pan && abs(span - startSpan) > slop * PAN_TO_PINCH_SLOPS) {
                         // A pan that turns into a deliberate pinch may zoom after all.
                         mode = TwoFingerMode.Pinch
+                    }
+                    if (mode == TwoFingerMode.Scroll) {
+                        // At fit there is no camera travel. Keep sub-tick precision for slow swipes.
+                        val delta = event.calculatePan() / SCROLL_PIXELS_PER_TICK
+                        if (delta != Offset.Zero) scroll?.invoke(delta.x, -delta.y)
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        continue
                     }
                     if (!transformed) {
                         transformed = true

@@ -88,7 +88,7 @@ export function themeStylesheet(): string {
   return themes
     .map((t) => {
       const ink = inkOn(t.accent)
-      return `html[data-theme="${t.id}"]{color-scheme:${t.dark ? "dark" : "light"};--background:${t.background};--foreground:${t.foreground};--card:${t.surface};--card-foreground:${t.foreground};--popover:${t.raised};--popover-foreground:${t.foreground};--primary:${t.accent};--primary-foreground:${ink};--secondary:${t.raised};--secondary-foreground:${t.foreground};--muted:${t.surface};--muted-foreground:${t.muted};--accent:${t.selection};--accent-foreground:${t.foreground};--border:${t.border};--input:${t.border};--ring:${t.accent};--selection:${t.selection};}html[data-theme="${t.id}"] .shiki code span{color:var(--shiki-${t.dark ? "dark" : "light"});font-style:var(--shiki-${t.dark ? "dark" : "light"}-font-style);}`
+      return `html[data-theme="${t.id}"]{color-scheme:${t.dark ? "dark" : "light"};--shade:${t.dark ? "black" : "white"};--light:${t.dark ? "white" : "black"};--background:${t.background};--foreground:${t.foreground};--card:${t.surface};--card-foreground:${t.foreground};--popover:${t.raised};--popover-foreground:${t.foreground};--primary:${t.accent};--primary-foreground:${ink};--secondary:${t.raised};--secondary-foreground:${t.foreground};--muted:${t.surface};--muted-foreground:${t.muted};--accent:${t.selection};--accent-foreground:${t.foreground};--border:${t.border};--input:${t.border};--ring:${t.accent};--selection:${t.selection};}html[data-theme="${t.id}"] .shiki code span{color:var(--shiki-${t.dark ? "dark" : "light"});font-style:var(--shiki-${t.dark ? "dark" : "light"}-font-style);}`
     })
     .join("\n")
 }

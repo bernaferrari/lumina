@@ -42,3 +42,10 @@ tasks.named("ktlintCheck") {
 tasks.register("clean", Delete::class) {
     delete(rootProject.layout.buildDirectory)
 }
+
+versionCatalogUpdate {
+    keep {
+        keepUnusedVersions.set(true)
+    }
+    versionSelector(nl.littlerobots.vcu.plugin.resolver.VersionSelectors.STABLE)
+}

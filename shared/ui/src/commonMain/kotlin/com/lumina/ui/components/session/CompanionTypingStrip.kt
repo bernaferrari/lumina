@@ -1,19 +1,14 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,14 +22,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -71,7 +64,6 @@ internal fun CompanionTypingStrip(
     val localizedCompanionPointerTrackpad = stringResource(Res.string.session_trackpad)
     val localizedHideKeyboard = stringResource(Res.string.inline_keyboard_hide)
 
-    val colors = MaterialTheme.colorScheme
     val send by rememberUpdatedState(onInput)
     var held by remember { mutableStateOf(emptySet<Int>()) }
     val focus = remember { FocusRequester() }
@@ -96,82 +88,58 @@ internal fun CompanionTypingStrip(
     }
 
     androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()) {
-        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             LiveTypingField(
                 enabled = enabled,
                 held = held,
                 onHeld = { held = it },
                 onInput = send,
                 focus = focus,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                hint = stringResource(Res.string.inline_keyboard_type_here),
+                modifier = Modifier.weight(1f).padding(end = 4.dp),
                 showSoftwareKeyboard = !luminaKeys,
             )
-            Row(
-                Modifier.fillMaxWidth().height(48.dp).background(colors.surfaceContainerHigh)
-                    .border(width = 0.5.dp, color = colors.outlineVariant)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val scroll = rememberScrollState()
-                Row(
-                    Modifier.weight(1f)
-                        // A soft fade at the end says there's more to scroll to.
-                        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            if (scroll.value < scroll.maxValue) {
-                                drawRect(
-                                    androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                        0f to androidx.compose.ui.graphics.Color.Black,
-                                        1f to androidx.compose.ui.graphics.Color.Transparent,
-                                        startX = size.width - 48.dp.toPx(),
-                                        endX = size.width,
-                                    ),
-                                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                                )
-                            }
-                        }
-                        .horizontalScroll(scroll),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StripKey(l10nEsc, enabled) { key(KEY_ESCAPE) }
-                    StripKey(l10nTab, enabled) { key(KEY_TAB) }
-                    // Lumina's keyboard has Ctrl, Super and Alt on its bottom row; the phone's doesn't.
-                    // Super leads: Hyprland binds nearly everything to it, so it must show unscrolled.
-                    if (!luminaKeys) {
-                        listOf(
-                            Res.string.sui_key_super to KEY_SUPER,
-                            Res.string.sui_key_ctrl to KEY_CTRL,
-                            Res.string.sui_key_alt to KEY_ALT,
-                            Res.string.sui_key_shift to TYPING_SHIFT,
-                        ).forEach { (label, code) ->
-                            StripKey(stringResource(label), enabled, latched = code in held) {
-                                held = if (code in held) held - code else held + code
-                                focus.requestFocus()
-                            }
+            IconButton(onClick = { luminaKeys = !luminaKeys }) {
+                Icon(
+                    if (luminaKeys) OmarchyHomeIcons.Keyboard else OmarchyHomeIcons.Grid,
+                    if (luminaKeys) l10nUseThePhoneS else l10nUseLuminaSKeyboard,
+                    Modifier.size(LuminaIconSize.Medium),
+                )
+            }
+            if (onTrackpad != null) {
+                IconButton(onClick = onTrackpad) {
+                    Icon(OmarchyHomeIcons.Trackpad, localizedCompanionPointerTrackpad, Modifier.size(LuminaIconSize.Medium))
+                }
+            }
+            IconButton(onClick = {
+                keyboard?.hide()
+                onClose()
+            }) {
+                Icon(OmarchyHomeIcons.Close, localizedHideKeyboard, Modifier.size(LuminaIconSize.Medium))
+            }
+        }
+        if (!luminaKeys) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                ScrollingShortcutKeys(Modifier.weight(1f)) { keySize ->
+                    listOf(
+                        Res.string.sui_key_super to KEY_SUPER,
+                        Res.string.sui_key_ctrl to KEY_CTRL,
+                        Res.string.sui_key_shift to TYPING_SHIFT,
+                        Res.string.sui_key_alt to KEY_ALT,
+                    ).forEach { (label, code) ->
+                        val name = stringResource(label)
+                        RemoteAccessoryKey(name, name, enabled, code in held, keySize) {
+                            held = if (code in held) held - code else held + code
+                            focus.requestFocus()
                         }
                     }
-                    remoteArrowKeysInOrder.forEach { (label, code) -> StripKey(label, enabled) { key(code) } }
+                    RemoteAccessoryKey(l10nEsc, l10nEsc, enabled, modifier = keySize) { key(KEY_ESCAPE) }
+                    RemoteAccessoryKey(l10nTab, l10nTab, enabled, modifier = keySize) { key(KEY_TAB) }
                 }
-                IconButton(onClick = { luminaKeys = !luminaKeys }) {
-                    Icon(
-                        if (luminaKeys) OmarchyHomeIcons.Keyboard else OmarchyHomeIcons.Grid,
-                        if (luminaKeys) l10nUseThePhoneS else l10nUseLuminaSKeyboard,
-                        Modifier.size(LuminaIconSize.Medium),
-                    )
-                }
-                if (onTrackpad != null) {
-                    IconButton(onClick = onTrackpad) {
-                        Icon(OmarchyHomeIcons.Trackpad, localizedCompanionPointerTrackpad, Modifier.size(LuminaIconSize.Medium))
-                    }
-                }
-                IconButton(onClick = {
-                    keyboard?.hide()
-                    onClose()
-                }) {
-                    Icon(OmarchyHomeIcons.Close, localizedHideKeyboard, Modifier.size(LuminaIconSize.Medium))
-                }
+                RemoteArrowRow(enabled, { held.isEmpty() }, Modifier.size(48.dp), onKey = ::key)
             }
         }
         if (luminaKeys) {
@@ -188,8 +156,7 @@ internal fun CompanionTypingStrip(
 
 /**
  * Lumina's own keyboard, in Omarchy's square, monospaced style: letters and digits, Shift,
- * Backspace and Enter, and Ctrl, Super and Alt beside the space bar. The strip above keeps
- * Esc, Tab and the arrows. Shift is one-shot, like the modifiers.
+ * Backspace and Enter, with a laptop-style arrow cluster next to the space bar.
  */
 @Composable
 private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> Unit, onType: (String) -> Unit, onKey: (Int) -> Unit) {
@@ -204,7 +171,7 @@ private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> U
     }
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         KeyRow {
             digits.forEachIndexed { index, char ->
@@ -218,24 +185,38 @@ private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> U
             rows[1].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } }
         }
         KeyRow {
-            VirtualKey("⇧", enabled, weight = 1.5f, latched = shift) { onHeld(if (shift) held - TYPING_SHIFT else held + TYPING_SHIFT) }
+            VirtualKey("⇧", enabled, name = stringResource(Res.string.sui_key_shift), weight = 1.5f, latched = shift) {
+                onHeld(if (shift) held - TYPING_SHIFT else held + TYPING_SHIFT)
+            }
             rows[2].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } }
-            VirtualKey("⌫", enabled, weight = 1.5f) { onKey(KEY_BACKSPACE) }
+            VirtualKey("⌫", enabled, name = stringResource(Res.string.session_backspace), weight = 1.5f) { onKey(KEY_BACKSPACE) }
         }
         KeyRow {
-            listOf(
-                Res.string.sui_key_ctrl to KEY_CTRL,
-                Res.string.sui_key_super to KEY_SUPER,
-                Res.string.sui_key_alt to KEY_ALT,
-            ).forEach { (label, code) ->
-                VirtualKey(stringResource(label), enabled, weight = 1.3f, latched = code in held, small = true) {
-                    onHeld(if (code in held) held - code else held + code)
+            Row(Modifier.weight(4f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    Res.string.sui_key_ctrl to KEY_CTRL,
+                    Res.string.sui_key_super to KEY_SUPER,
+                    Res.string.sui_key_alt to KEY_ALT,
+                ).forEach { (label, code) ->
+                    VirtualKey(stringResource(label), enabled, weight = 1f, latched = code in held, small = true) {
+                        onHeld(if (code in held) held - code else held + code)
+                    }
                 }
+                VirtualKey(stringResource(Res.string.session_esc), enabled, small = true) { onKey(KEY_ESCAPE) }
             }
-            VirtualKey(" ", enabled, weight = 4f) { onType(" ") }
             VirtualKey(",", enabled) { onType(",") }
+            VirtualKey("↑", enabled, name = stringResource(Res.string.session_arrow_up)) { onKey(38) }
             VirtualKey(".", enabled) { onType(".") }
-            VirtualKey("↵", enabled, weight = 1.5f) { onKey(KEY_ENTER) }
+        }
+        KeyRow {
+            Row(Modifier.weight(4f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                VirtualKey(stringResource(Res.string.session_tab), enabled, small = true) { onKey(KEY_TAB) }
+                VirtualKey(stringResource(Res.string.sui_key_space), enabled, weight = 2f, small = true) { onType(" ") }
+                VirtualKey("↵", enabled, name = stringResource(Res.string.session_enter)) { onKey(KEY_ENTER) }
+            }
+            VirtualKey("←", enabled, name = stringResource(Res.string.session_arrow_left)) { onKey(37) }
+            VirtualKey("↓", enabled, name = stringResource(Res.string.session_arrow_down)) { onKey(40) }
+            VirtualKey("→", enabled, name = stringResource(Res.string.session_arrow_right)) { onKey(39) }
         }
     }
 }
@@ -254,7 +235,8 @@ private fun androidx.compose.foundation.layout.RowScope.VirtualKey(
     label: String,
     enabled: Boolean,
     weight: Float = 1f,
-    latched: Boolean = false,
+    latched: Boolean? = null,
+    name: String? = null,
     small: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -263,46 +245,19 @@ private fun androidx.compose.foundation.layout.RowScope.VirtualKey(
         Modifier
             .weight(weight)
             .height(42.dp)
-            .background(if (latched) colors.primary else colors.surfaceContainerHighest, LuminaCorners.Pane)
-            .semantics { selected = latched }
+            .background(if (latched == true) colors.primary else colors.surfaceContainerHighest, LuminaCorners.Pane)
+            .semantics {
+                if (latched != null) selected = latched
+                if (name != null) contentDescription = name
+            }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,
-            color = if (latched) colors.onPrimary else colors.onSurface,
+            color = if (latched == true) colors.onPrimary else colors.onSurface,
             maxLines = 1,
         )
-    }
-}
-
-private val remoteArrowKeysInOrder = listOf("←" to 37, "↓" to 40, "↑" to 38, "→" to 39)
-
-@Composable
-private fun StripKey(label: String, enabled: Boolean, latched: Boolean = false, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    // The cap stays 36dp to fit the bar; the touch target is the bar's full 48dp.
-    Box(
-        Modifier
-            .heightIn(min = 48.dp)
-            .semantics { selected = latched }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .heightIn(min = 36.dp)
-                .widthIn(min = 36.dp)
-                .background(if (latched) colors.primary else colors.surfaceContainerHighest, LuminaCorners.Pane)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = if (latched) colors.onPrimary else colors.onSurface,
-            )
-        }
     }
 }

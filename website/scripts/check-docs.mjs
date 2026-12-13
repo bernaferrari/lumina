@@ -108,6 +108,14 @@ try {
 
   const homepage = await get("/")
   expect(homepage.response.ok, "Missing homepage")
+  for (const tag of ["og:image", "twitter:image"]) {
+    const meta = homepage.text.match(new RegExp(`<meta [^>]*"${tag}"[^>]*>`))
+    expect(meta?.[0].includes("/lumina-social.png"), `Missing ${tag} preview`)
+  }
+  const preview = await fetch(`${origin}/lumina-social.png`)
+  expect(preview.ok && preview.headers.get("content-type")?.includes("image/png"), "Missing social PNG")
+  const png = new DataView(await preview.arrayBuffer())
+  expect(png.getUint32(16) === 1200 && png.getUint32(20) === 630, "Expected a 1200 × 630 preview")
   for (const [name, page] of [
     ["homepage", homepage.text],
     ["platform guide", html.get("/docs/platforms")],

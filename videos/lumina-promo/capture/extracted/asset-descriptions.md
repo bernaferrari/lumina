@@ -1,0 +1,13 @@
+connected-computer.mp4
+deck-windows-catppuccin-latte.webp
+deck-windows-everforest.webp
+deck-windows-gruvbox.webp
+deck-windows-rose-pine.webp
+deck-windows-tokyo-night.webp
+dm-sans-latin.woff2
+icon.svg
+phone-deck-keyboard.webp
+phone-deck-spread.webp
+phone-deck-trackpad.webp
+phone-deck-windows.webp
+phone-deck.webp

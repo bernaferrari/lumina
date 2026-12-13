@@ -1,7 +1,6 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -157,46 +155,34 @@ internal fun InlineSessionKeyboardAccessory(
         modifier.fillMaxWidth().padding(start = 4.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ScrollingShortcutKeys(Modifier.weight(1f).padding(vertical = 2.dp)) { keySize ->
             if (state.mode == InlineTypingMode.Draft) {
-                RemoteAccessoryKey("←", stringResource(Res.string.session_arrow_left), enabled) {
+                RemoteAccessoryKey("←", stringResource(Res.string.session_arrow_left), enabled, modifier = keySize) {
                     state.editDraft(MoveCursorCommand(-1))
                 }
-                RemoteAccessoryKey("→", stringResource(Res.string.session_arrow_right), enabled) {
+                RemoteAccessoryKey("→", stringResource(Res.string.session_arrow_right), enabled, modifier = keySize) {
                     state.editDraft(MoveCursorCommand(1))
                 }
             } else {
                 RemoteModifier.entries.forEach { key ->
                     val label = stringResource(key.label)
-                    RemoteAccessoryKey(label, label, enabled, key in selection.modifiers) {
+                    RemoteAccessoryKey(label, label, enabled, key in selection.modifiers, keySize) {
                         selection = selection.toggle(key)
                         state.focus.requestFocus()
                     }
                 }
                 val esc = stringResource(Res.string.sui_key_esc)
                 val tab = stringResource(Res.string.sui_key_tab)
-                RemoteAccessoryKey(esc, esc, enabled) { send(27) }
-                RemoteAccessoryKey(tab, tab, enabled, repeatable = { selection.modifiers.isEmpty() }) { send(9) }
-                listOf("←" to 37, "↑" to 38, "↓" to 40, "→" to 39).forEach { (label, code) ->
-                    val name = stringResource(
-                        when (code) {
-                            37 -> Res.string.session_arrow_left
-                            38 -> Res.string.session_arrow_up
-                            40 -> Res.string.session_arrow_down
-                            else -> Res.string.session_arrow_right
-                        },
-                    )
-                    RemoteAccessoryKey(label, name, enabled, repeatable = { selection.modifiers.isEmpty() }) { send(code) }
-                }
+                RemoteAccessoryKey(esc, esc, enabled, modifier = keySize) { send(27) }
+                RemoteAccessoryKey(tab, tab, enabled, modifier = keySize, repeatable = { selection.modifiers.isEmpty() }) { send(9) }
                 (1..12).forEach { index ->
                     val label = "F$index"
-                    RemoteAccessoryKey(label, "Function key $index", enabled) { send(111 + index) }
+                    RemoteAccessoryKey(label, "Function key $index", enabled, modifier = keySize) { send(111 + index) }
                 }
             }
+        }
+        if (state.mode == InlineTypingMode.Live) {
+            RemoteArrowRow(enabled, { selection.modifiers.isEmpty() }, Modifier.size(48.dp), state, ::send)
         }
         IconButton(onClick = onHide, enabled = enabled, modifier = Modifier.size(48.dp)) {
             Icon(

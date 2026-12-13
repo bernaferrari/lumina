@@ -36,6 +36,8 @@ import com.lumina.ui.res.session_arrow_up
 import com.lumina.ui.res.session_backspace
 import com.lumina.ui.res.session_enter
 import com.lumina.ui.res.sui_key_ctrl
+import com.lumina.ui.res.sui_key_space
+import com.lumina.ui.res.sui_key_super
 import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_view_69bd4e
 import com.lumina.ui.testing.l10n
@@ -102,7 +104,8 @@ class CompactStreamKeyboardTest {
             assertFalse(scene.nodes().any { it.text("· 192.168.18.205") || it.text("Connected") })
             val up = scene.nodes().single { it.named(l10n(Res.string.session_arrow_up)) }.boundsInRoot
             val down = scene.nodes().single { it.named(l10n(Res.string.session_arrow_down)) }.boundsInRoot
-            assertTrue(up.center.y < down.center.y && kotlin.math.abs(up.center.x - down.center.x) < 1f)
+            assertEquals(up.center.y, down.center.y, 1f)
+            assertTrue(up.right <= down.left && down.bottom <= panel.bottom)
             scene.activate(l10n(Res.string.sui_key_ctrl))
             scene.activate(l10n(Res.string.session_arrow_right))
             assertEquals(streamKeyChord(0x27, setOf(0xA2)), batches.single())
@@ -122,8 +125,8 @@ class CompactStreamKeyboardTest {
         }
     }
 
-    @Test fun navigationKeepsLaptopGeometryAndClickableTouchTargetsAtEveryPanelWidth() {
-        for (width in listOf(320, 390, 428, 440)) {
+    @Test fun navigationFitsOneRowWithClickableTouchTargetsAtEveryPanelWidth() {
+        for (width in listOf(320, 348, 360, 390, 428, 440)) {
             val batches = mutableListOf<List<SunshineInputEvent>>()
             val scene = ImageComposeScene(width, 280, Density(1f)) {
                 LuminaTheme(darkTheme = true) {
@@ -141,16 +144,23 @@ class CompactStreamKeyboardTest {
                     l10n(Res.string.session_enter),
                 )
                     .associateWith { name -> scene.nodes().single { it.named(name) }.boundsInRoot }
+                val panel = scene.nodes().single { it.named(l10n(Res.string.fine_remote_keyboard)) }.boundsInRoot
+                val maxHeight = if (width >= 348) 166f else 214f
+                assertTrue(panel.height <= maxHeight, "Keyboard takes ${panel.height} dp at $width dp")
+                val space = scene.nodes().single { it.named(l10n(Res.string.sui_key_space)) }.boundsInRoot
+                assertTrue(space.width >= 48f && space.height >= 48f && space.bottom <= keys.getValue("Arrow left").top)
+                scene.activate(l10n(Res.string.sui_key_super))
+                scene.activate(l10n(Res.string.sui_key_space))
+                assertEquals(streamKeyChord(0x20, setOf(0x5B)), batches.single())
                 val up = keys.getValue("Arrow up")
                 val down = keys.getValue("Arrow down")
-                assertTrue(up.bottom <= down.top, "Up belongs above Down at $width dp")
-                assertEquals(up.center.x, down.center.x, 1f)
-                assertTrue(keys.getValue("Arrow left").right <= down.left)
+                assertEquals(up.center.y, down.center.y, 1f)
+                assertTrue(keys.getValue("Arrow left").right <= up.left)
+                assertTrue(up.right <= down.left)
                 assertTrue(down.right <= keys.getValue("Arrow right").left)
                 assertEquals(down.center.y, keys.getValue("Arrow left").center.y, 1f)
                 assertEquals(down.center.y, keys.getValue("Arrow right").center.y, 1f)
-                assertTrue(keys.getValue("Arrow right").right < keys.getValue("Enter").left)
-                assertTrue(keys.getValue("Backspace").bottom <= keys.getValue("Enter").top)
+                assertTrue(keys.getValue("Enter").bottom <= keys.getValue("Backspace").top)
                 keys.forEach { (name, bounds) ->
                     assertTrue(bounds.width >= 48f && bounds.height >= 48f, "$name needs a full touch target at $width dp")
                     assertTrue(bounds.left >= 0f && bounds.right <= width && bounds.bottom <= 280f, "$name must be visible at $width dp")

@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button"
 /** A terminal block with one copy action for the whole command. */
 export function Command({ lines, label }: { lines: string[]; label: string }) {
   const [copied, setCopied] = React.useState(false)
+  const [manual, setManual] = React.useState(false)
+  const code = React.useRef<HTMLPreElement>(null)
   const text = lines.join("\n")
   return (
     <figure className="relative border border-border bg-card font-mono text-sm">
@@ -18,7 +20,15 @@ export function Command({ lines, label }: { lines: string[]; label: string }) {
           size="sm"
           aria-label={copied ? "Copied" : `Copy: ${label}`}
           onClick={async () => {
-            await navigator.clipboard.writeText(text)
+            try {
+              await navigator.clipboard.writeText(text)
+            } catch {
+              if (code.current)
+                window.getSelection()?.selectAllChildren(code.current)
+              setManual(true)
+              return
+            }
+            setManual(false)
             setCopied(true)
             window.setTimeout(() => setCopied(false), 1600)
           }}
@@ -27,14 +37,25 @@ export function Command({ lines, label }: { lines: string[]; label: string }) {
           {copied ? "Copied" : "Copy"}
         </Button>
       </figcaption>
-      <pre className="px-4 py-4 leading-relaxed break-all whitespace-pre-wrap">
+      {manual && (
+        <p role="status" className="px-4 pt-3">
+          Use your device’s Copy action on the selected commands.
+        </p>
+      )}
+      <pre
+        ref={code}
+        className="px-4 py-4 leading-relaxed break-all whitespace-pre-wrap"
+      >
         {lines.map((line, index) => (
           <div key={index}>
             {line.startsWith("#") ? (
               <span className="text-muted-foreground">{line}</span>
             ) : (
               <>
-                <span className="text-primary select-none">❯ </span>
+                <span
+                  aria-hidden
+                  className="text-primary select-none before:content-['❯_']"
+                />
                 {line}
               </>
             )}

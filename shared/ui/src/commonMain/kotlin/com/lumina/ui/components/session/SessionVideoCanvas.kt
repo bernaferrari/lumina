@@ -110,6 +110,7 @@ internal fun RemoteDesktopCanvas(
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
     onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
+    onTouchScroll: (Float, Float) -> Unit = { _, _ -> },
     onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
     /** The focused window as fractions of the picture, for where a zoomed session opens. */
     openingFocus: () -> Rect? = { null },
@@ -277,6 +278,7 @@ internal fun RemoteDesktopCanvas(
                 frameWidth = frameSize.value?.first ?: 0,
                 frameHeight = frameSize.value?.second ?: 0,
                 pinchingState = pinching,
+                onScroll = onTouchScroll,
             ).onSizeChanged { areaSize = it },
         contentAlignment = Alignment.Center,
     ) {
@@ -557,7 +559,8 @@ internal fun SessionVideoRegion(
             viewModel.sendTrackpadDrag(dx, dy, w, h)
         },
         onRightClick = { x, y -> viewModel.sendRightClick(x, y) },
-        onMouseScroll = { dx, dy -> viewModel.sendMouseScroll(dx, dy) },
+        onMouseScroll = viewModel::sendMouseScroll,
+        onTouchScroll = viewModel::sendMouseScroll,
         onViewportTransform = { zoom, panX, panY ->
             viewModel.updateViewportTransform(zoom, panX, panY)
         },

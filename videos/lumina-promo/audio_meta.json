@@ -1,0 +1,10 @@
+{
+  "bgm": {
+    "path": "assets/pocket.wav",
+    "source": "host",
+    "volume": 0.8
+  },
+  "bgm_pending": false,
+  "voices": [],
+  "sfx": []
+}

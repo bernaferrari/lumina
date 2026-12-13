@@ -1,0 +1,76 @@
+<template id="02-control-template">
+  <div id="root" data-composition-id="02-control" data-start="0" data-duration="8" data-width="1920" data-height="1080">
+    <style>
+      @font-face {font-family:"DM Sans";src:url("assets/dm-sans-latin.woff2") format("woff2");font-weight:100 1000}
+      #root {position:relative;width:1920px;height:1080px;overflow:hidden}
+      .lum02-field,.lum02-mint {position:absolute;inset:0;background:#33ccff}
+      .lum02-mint {background:#4fffc0}
+      .lum02-copy {position:absolute; font:800 154px/.94 "DM Sans",sans-serif;letter-spacing:-.045em;color:#101222;white-space:nowrap}
+      .lum02-lead {top:181px;left:0;width:1920px;text-align:center}
+      .lum02-copy span {display:inline-block}
+      .lum02-window {left:1044px;top:360px;font-size:178px}
+      .lum02-keys {left:1093px;top:390px;font-size:147px}
+      .lum02-phone {position:absolute;top:0;left:0;width:780px;height:1688px;transform-origin:0 0}
+      .lum02-metal {position:absolute;inset:-25px;border-radius:97px;background:linear-gradient(108deg,#24282e 0%,#a8b3c2 8%,#39404d 16%,#15161d 37%,#7a8999 67%,#171820 83%,#adb4c3 94%,#24282e);box-shadow:inset 0 0 2px 2px #11131a,0 30px 50px -10px #10122245}
+      .lum02-metal:after {content:"";position:absolute;inset:5px;background:#060709;border-radius:92px;box-shadow:inset 0 0 0 2px #343642}
+      .lum02-screen {position:absolute;inset:0;overflow:hidden;border-radius:73px;background:#101222}
+      .lum02-screen img {position:absolute;inset:0;width:780px;height:1688px;display:block}
+      .lum02-touch {position:absolute;width:104px;height:104px;margin:-52px;box-sizing:border-box;border:4px solid #f3f6ff;background:#33ccff45;border-radius:50%;box-shadow:0 0 24px #33ccff50}
+      .lum02-touch:after {content:"";position:absolute;inset:32px;background:#f3f6ff;border-radius:50%}
+      .lum02-one {left:151px;top:56px}
+      .lum02-two {left:374px;top:783px}
+      .lum02-three {left:162px;top:1401px}
+    </style>
+    <div id="control-ground" class="clip lum02-field" data-start="0" data-duration="8" data-track-index="0"></div>
+    <div class="lum02-mint"></div>
+    <div class="lum02-copy lum02-lead"><span>Switch</span> <span>workspaces.</span></div>
+    <div class="lum02-copy lum02-window"><span>Pick a</span><br><span>window.</span></div>
+    <div class="lum02-copy lum02-keys"><span>Send</span><br><span>shortcuts.</span></div>
+    <div class="lum02-phone">
+      <div class="lum02-metal"></div>
+      <div class="lum02-screen">
+        <img src="assets/phone-deck.webp" alt="">
+        <img class="lum02-spread" src="assets/phone-deck-spread.webp" alt="">
+        <img class="lum02-list" src="assets/phone-deck-windows.webp" alt="">
+        <img class="lum02-keyboard" src="assets/phone-deck-keyboard.webp" alt="">
+        <div class="lum02-touch lum02-one"></div>
+        <div class="lum02-touch lum02-two"></div>
+        <div class="lum02-touch lum02-three"></div>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const tl = gsap.timeline({paused:true});
+        const phone = ".lum02-phone";
+        function touch(selector, t) {
+          tl.fromTo(selector,{opacity:0,scale:1.28},{opacity:1,scale:.62,duration:.18,ease:"power2.out"},t-.18)
+            .to(selector,{opacity:0,scale:1.6,duration:.42,ease:"power2.out"},t);
+        }
+        function headline(selector, t) {
+          tl.fromTo(selector+" span",{y:90,opacity:0},{y:0,opacity:1,duration:.47,stagger:.085,ease:"power3.out"},t);
+        }
+        headline(".lum02-lead",0);
+        tl.fromTo(phone,{x:272,y:952,scale:1.764},{x:222,y:540,scale:1.8923,ease:"power3.out",duration:.65},0)
+          .to(phone,{x:165,y:502,scale:2.0385,duration:1.68,ease:"none"},.65);
+        touch(".lum02-one",1);
+        tl.fromTo(".lum02-spread",{opacity:0},{opacity:1,duration:.115,ease:"none"},1)
+          .to(".lum02-lead span",{opacity:0,y:-110,stagger:.045,duration:.245,ease:"power2.in"},2.24)
+          .to(phone,{x:128,y:-102,scale:1.016,duration:.69,ease:"power3.inOut"},2.33)
+          .fromTo(".lum02-list",{y:520,opacity:0},{y:0,opacity:1,duration:.55,ease:"power3.out"},2.52)
+          .to(phone,{x:120,y:-188,scale:1.06,duration:1.8,ease:"sine.inOut"},3.02);
+        headline(".lum02-window",2.61);
+        touch(".lum02-two",4.5);
+        tl.to(".lum02-list",{opacity:0,y:128,duration:.32,ease:"power2.in"},4.55)
+          .to(".lum02-window span",{y:-145,opacity:0,stagger:.055,duration:.3,ease:"power2.in"},4.72)
+          .to(phone,{x:131,y:-919,scale:1.1,duration:.82,ease:"power3.inOut"},4.82)
+          .fromTo(".lum02-mint",{y:1080},{y:0,duration:.72,ease:"power3.inOut"},4.87)
+          .fromTo(".lum02-keyboard",{y:400,opacity:0},{y:0,opacity:1,duration:.5,ease:"power3.out"},5.26)
+          .to(phone,{x:104,y:-1050,scale:1.18,duration:2.36,ease:"sine.inOut"},5.64);
+        headline(".lum02-keys",5.17);
+        touch(".lum02-three",7);
+        window.__timelines = window.__timelines || {};
+        window.__timelines["02-control"] = tl;
+      })();
+    </script>
+  </div>
+</template>

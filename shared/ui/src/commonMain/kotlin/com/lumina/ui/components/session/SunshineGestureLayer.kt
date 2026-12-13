@@ -33,7 +33,7 @@ enum class SunshinePointerMode { Touch, Trackpad }
 data class SunshineViewportTransform(val zoom: Float = 1f, val pan: Offset = Offset.Zero)
 
 /** Screen pixels of two-finger travel per wheel tick. */
-private const val SCROLL_PIXELS_PER_TICK = 48f
+internal const val SCROLL_PIXELS_PER_TICK = 48f
 
 /** Fit-center and transformed viewport calculations shared by the gesture layer and UI. */
 object SunshineViewportMath {
@@ -308,9 +308,16 @@ fun Modifier.sunshineGestures(
                             // measure a horizontal swipe to change workspace.
                             if (active.size >= 3 && !threeFinger) {
                                 threeFinger = true
+                                multiStarted = true
                                 previousCentroid = centroid
                             }
                             if (threeFinger) {
+                                // Lifting one finger shifts the centroid even when the others stay still.
+                                if (active.size != 3 || event.changes.any { it.pressed != it.previousPressed }) {
+                                    previousCentroid = centroid
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                }
                                 swipe += centroid - previousCentroid
                                 previousCentroid = centroid
                                 if (swipe.getDistance() > viewConfiguration.touchSlop) multiMoved = true
@@ -330,7 +337,10 @@ fun Modifier.sunshineGestures(
                             if (multiAction == 0 &&
                                 (panDistance > viewConfiguration.touchSlop || pinchDistance > viewConfiguration.touchSlop)
                             ) {
-                                multiAction = if (mode == SunshinePointerMode.Touch || pinchDistance > viewConfiguration.touchSlop) 2 else 1
+                                // At fit there is no local space to pan. Let a parallel swipe
+                                // scroll the remote app, while pinching still zooms the picture.
+                                val panViewport = mode == SunshinePointerMode.Touch && localTransform.zoom > 1f
+                                multiAction = if (panViewport || pinchDistance > viewConfiguration.touchSlop) 2 else 1
                                 multiMoved = true
                             }
                             if (multiAction == 2) {

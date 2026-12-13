@@ -1,0 +1,84 @@
+<template id="03-colour-template">
+  <div id="root" data-composition-id="03-colour" data-width="1920" data-height="1080" data-duration="10">
+    <div id="themes-ground" class="clip f03-colour-ground" data-start="0" data-duration="10" data-track-index="0"></div>
+    <div class="f03-colour-stage">
+      <div class="f03-colour-title"><span>Your desktop,</span> <span>your colours.</span></div>
+      <div class="f03-colour-reel">
+        <img src="assets/deck-windows-rose-pine.webp" alt="Rosé Pine">
+        <img src="assets/deck-windows-tokyo-night.webp" alt="Tokyo Night">
+        <img src="assets/deck-windows-gruvbox.webp" alt="Gruvbox">
+        <img src="assets/deck-windows-catppuccin-latte.webp" alt="Catppuccin Latte">
+        <img src="assets/deck-windows-everforest.webp" alt="Everforest">
+      </div>
+      <div class="f03-colour-names">
+        <span>Tokyo Night</span><span>Gruvbox</span><span>Catppuccin Latte</span><span>Everforest</span>
+      </div>
+      <svg class="f03-colour-star" viewBox="0 0 100 100" width="200" height="200">
+        <path fill="#f3f6ff" d="M50 0C58 42 58 42 100 50C58 58 58 58 50 100C42 58 42 58 0 50C42 42 42 42 50 0Z"/>
+      </svg>
+      <div class="f03-colour-close">
+        <div class="f03-colour-lock"><img src="assets/icon.svg" width="200" height="200" alt=""><span>Lumina</span></div>
+        <div class="f03-colour-tag">Omarchy, anywhere.</div>
+        <div class="f03-colour-cta">Get it on Google Play</div>
+      </div>
+    </div>
+  </div>
+  <style>
+    @font-face{font-family:"DM Sans";src:url("assets/dm-sans-latin.woff2") format("woff2");font-weight:100 1000}
+    #root{width:1920px;height:1080px;overflow:hidden;position:relative}
+    .f03-colour-ground,.f03-colour-stage,.f03-colour-reel,.f03-colour-close{position:absolute;inset:0;overflow:hidden}
+    .f03-colour-ground{background:#101222}
+    .f03-colour-stage{font-family:"DM Sans",sans-serif;font-weight:800;line-height:1.1;color:#f3f6ff;text-align:center;letter-spacing:-.045em;container-type:size}
+    .f03-colour-title{position:absolute;top:107px;width:100%;font-size:133px;letter-spacing:-.045em}
+    .f03-colour-title span{display:inline-block}
+    .f03-colour-title span+span{color:#4fffc0}
+    .f03-colour-reel img{display:block;position:absolute;left:336px;top:177px;width:1248px;height:780px;outline:1px solid #f3f6ff44}
+    .f03-colour-names{position:absolute;top:53px;width:100%;font-size:78px;letter-spacing:-.04em}
+    .f03-colour-names span{position:absolute;left:0;width:100%}
+    .f03-colour-star{position:absolute;left:860px;top:440px}
+    .f03-colour-lock{position:absolute;top:247px;width:100%;height:240px;display:flex;justify-content:center;align-items:center;gap:44px;font-size:222px;letter-spacing:-.045em}
+    .f03-colour-tag,.f03-colour-cta{position:absolute;width:100%}
+    .f03-colour-tag{top:548px;font-size:91px;letter-spacing:-.04em;font-weight:650}
+    .f03-colour-cta{top:763px;color:#4fffc0;font-size:60px;letter-spacing:-.035em;font-weight:650}
+  </style>
+  <script>
+    (() => {
+      const tl = gsap.timeline({paused:true});
+      window.__timelines = window.__timelines || {};
+      window.__timelines["03-colour"] = tl;
+      const scope = document.querySelector('.f03-colour-stage').parentElement;
+      const el = name => scope.querySelector('.f03-colour-'+name);
+      const cards = [...el('reel').children];
+      const names = [...el('names').children];
+      const fields = ['#364268','#a05631','#b5bff2','#526e67'];
+      const inks = ['#c0caff','#ffdb91','#292851','#d6e8aa'];
+      tl.fromTo(el('title').children,{y:76,opacity:0},{opacity:1,y:0,stagger:.14,duration:.52,ease:'power4.out'},0)
+        .to(el('title'),{y:-135,opacity:0,duration:.28,ease:'power2.in'},1.63);
+      cards.forEach((card,i)=>{
+        const j=i-2;
+        tl.fromTo(card,{x:j*210,y:690,scale:.45,rotation:j*13},
+          {x:j*491,y:72+Math.abs(j)*72,rotation:j*7,scale:.59,duration:.73,ease:'power4.out'},.04+.065*i)
+          .to(card,{x:j*526-48,y:52+Math.abs(j)*72,rotation:j*5,scale:.62,duration:.67,ease:'none'},.77+.065*i);
+        fields.forEach((color,k)=>{
+          const d=i-(k+1);
+          tl.to(card,{x:d*1288,rotation:0,y:0,scale:1,opacity:d===0?1:.38,duration:k===0?.47:.38,ease:'power4.inOut'},k===0?1.65:1.84+k);
+        });
+      });
+      names.forEach((name,i)=>{
+        const t=2+i;
+        tl.to(el('ground'),{backgroundColor:fields[i],duration:.28,ease:'power2.inOut'},t-.15)
+          .fromTo(name,{x:72,opacity:0},{x:0,opacity:1,color:inks[i],duration:.29,ease:'power4.out'},t-.025)
+          .to(name,{x:-58,opacity:0,duration:.17,ease:'power2.in'},t+.79);
+      });
+      tl.to(el('ground'),{backgroundColor:'#101222',duration:.4},5.92)
+        .to(el('reel'),{scale:.035,opacity:0,duration:.48,ease:'power4.inOut'},5.9)
+        .fromTo(el('star'),{scale:0,rotation:-75,opacity:0},{scale:1.52,rotation:0,opacity:1,duration:.32,ease:'power3.out'},6.16)
+        .to(el('star'),{scale:.26,opacity:0,duration:.27,ease:'power3.in'},6.48)
+        .fromTo(el('lock img'),{x:370,y:173,scale:.22,opacity:0},{x:0,y:0,scale:1,opacity:1,duration:.6,ease:'power4.out'},6.66)
+        .fromTo(el('lock span'),{x:85,opacity:0},{x:0,opacity:1,duration:.47,ease:'power4.out'},6.87)
+        .fromTo(el('tag'),{y:51,opacity:0},{y:0,opacity:1,duration:.48,ease:'power4.out'},7.12)
+        .fromTo(el('cta'),{y:32,opacity:0},{y:0,opacity:1,duration:.48,ease:'power3.out'},7.54)
+        .fromTo(el('close'),{scale:.962},{scale:1.018,duration:3.34,ease:'sine.out'},6.66);
+    })();
+  </script>
+</template>

@@ -1,0 +1,439 @@
+.home {
+  --paper: color-mix(in srgb, var(--background) 65%, var(--shade));
+  --text: color-mix(in srgb, var(--foreground) 32%, var(--light));
+  --soft: color-mix(in srgb, var(--text) 74%, var(--paper));
+  --rule: color-mix(in srgb, var(--text) 15%, transparent);
+  --accent-ink: color-mix(in srgb, var(--primary) 78%, var(--text));
+  background: var(--paper);
+  color: var(--text);
+  overflow: clip;
+}
+.home :is(header, main, section, footer) {
+  width: min(90%, 1280px);
+  margin: auto;
+  position: relative;
+}
+.home
+  :where(
+    header,
+    footer,
+    nav,
+    a,
+    .actions,
+    .palette,
+    figcaption,
+    button,
+    .eyebrow
+  ) {
+  display: flex;
+  align-items: center;
+}
+.home a,
+.home button {
+  gap: 0.44em;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+.home :focus-visible,
+.palette:focus-within {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 4px;
+}
+.home a:hover,
+.home button:hover,
+.palette:hover {
+  color: var(--accent-ink);
+}
+.stage {
+  position: relative;
+  background: radial-gradient(
+    ellipse at 84% 44%,
+    color-mix(in srgb, var(--primary) 16%, transparent),
+    transparent 49%
+  );
+}
+.signal {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--primary);
+  opacity: 0.48;
+  mask-image: linear-gradient(115deg, transparent 29%, #000 80%);
+  pointer-events: none;
+}
+.home header {
+  height: 90px;
+  justify-content: space-between;
+}
+.home nav,
+.home footer {
+  gap: 32px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.palette {
+  gap: 8px;
+  position: relative;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 24px;
+  font: 12px var(--font-mono);
+  padding: 11px 16px;
+}
+.palette svg,
+.features > a > svg {
+  color: var(--accent-ink);
+}
+.palette select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.home main {
+  display: grid;
+  grid-template-columns: 46% 54%;
+  align-items: center;
+  padding: clamp(65px, 8vw, 120px) 0 clamp(90px, 9vw, 145px);
+}
+.home .eyebrow {
+  gap: 11px;
+  color: var(--accent-ink);
+  font: 500 12px/1.5 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.095em;
+}
+.eyebrow span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 12%, transparent);
+}
+.home h1 {
+  font-size: clamp(52px, 6.25vw, 90px);
+  line-height: 1.015;
+  letter-spacing: -0.06em;
+  font-weight: 570;
+  margin: 24px 0;
+}
+.home em {
+  color: var(--accent-ink);
+  font-style: normal;
+}
+.home p {
+  font-size: 17px;
+  line-height: 1.62;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+.pitch > p {
+  max-width: min(92%, 435px);
+}
+.home .actions {
+  gap: 12px;
+  margin-top: 34px;
+  font-size: 15px;
+  font-weight: 580;
+}
+.actions a {
+  border-radius: 11px;
+  padding: 0 21px;
+  height: 50px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+.actions .start {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border: none;
+  gap: 18px;
+}
+.actions .start:hover {
+  background: var(--accent-ink);
+  color: var(--primary-foreground);
+}
+.preview {
+  position: relative;
+}
+.devices {
+  position: relative;
+  aspect-ratio: 1.59;
+}
+.devices > div {
+  position: absolute;
+  overflow: hidden;
+  background: #101119;
+  box-shadow:
+    0 0 0 1px #89909990,
+    0 0 0 5px #111219,
+    0 0 0 6px #aeb6c65c,
+    0 25px 48px #0005;
+}
+.display {
+  width: 94%;
+  aspect-ratio: 1.6;
+  top: 0;
+  left: 0;
+  border-radius: 12px;
+}
+.phone {
+  width: 23%;
+  aspect-ratio: 0.466;
+  right: 0;
+  bottom: 0;
+  border-radius: clamp(12px, 1.6vw, 25px);
+}
+.preview figcaption {
+  gap: 4px;
+  position: absolute;
+  top: calc(100% + 14px);
+  left: 44%;
+  transform: translateX(-50%);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 30px;
+  padding: 4px;
+}
+.preview button {
+  border-radius: 24px;
+  font-size: 13px;
+  color: var(--soft);
+  height: 38px;
+  padding: 0 14px;
+}
+.preview button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+}
+.home section,
+.home footer {
+  border-top: 1px solid var(--rule);
+}
+.features,
+.split {
+  display: grid;
+  gap: 6%;
+}
+.features {
+  grid-template-columns: repeat(3, 1fr);
+  padding: 56px 0 72px;
+}
+.features a {
+  display: block;
+}
+.features h2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 22px;
+  letter-spacing: -0.032em;
+  margin: 17px 0 8px;
+  font-weight: 560;
+}
+.features h2 svg {
+  opacity: 0.6;
+}
+.features p {
+  font-size: 16px;
+}
+.split {
+  grid-template-columns: 44% 50%;
+  padding: 90px 0;
+}
+.split h2 {
+  font-size: clamp(38px, 4.3vw, 64px);
+  letter-spacing: -0.06em;
+  font-weight: 550;
+  line-height: 1.06;
+  max-width: 12em;
+  margin: 18px 0;
+}
+.split p {
+  max-width: 440px;
+}
+.split a {
+  font-weight: 550;
+  width: fit-content;
+  min-height: 44px;
+}
+.split > div:first-child a {
+  color: var(--accent-ink);
+  margin-top: 16px;
+}
+.split a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.home table {
+  text-align: left;
+  font-size: 16px;
+  width: 100%;
+}
+.home th {
+  font-size: 13px;
+  color: var(--soft);
+  font-weight: 500;
+}
+.home td,
+.home th {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.home tr > :last-child {
+  text-align: right;
+}
+.steps figure {
+  border-radius: 12px;
+  overflow: hidden;
+  margin: 12px 0;
+  color: var(--text);
+}
+.steps figcaption {
+  color: var(--soft);
+}
+.home footer {
+  padding: 36px 0;
+}
+.home footer > a:first-child {
+  margin-right: auto;
+}
+@media (max-width: 960px) {
+  .home main {
+    display: block;
+    padding: 48px 0 108px;
+  }
+  .pitch {
+    text-align: center;
+  }
+  .pitch > p,
+  .preview {
+    margin: auto;
+  }
+  .pitch .eyebrow,
+  .actions {
+    justify-content: center;
+  }
+  .home h1 {
+    font-size: clamp(44px, 10vw, 80px);
+  }
+  .preview {
+    max-width: 640px;
+    width: 96%;
+    margin-top: 64px;
+  }
+  .preview figcaption {
+    left: 50%;
+    top: calc(100% + 22px);
+  }
+  .features {
+    gap: 3%;
+  }
+  .split {
+    grid-template-columns: 40% 54%;
+    padding: 60px 0;
+  }
+}
+@media (max-width: 700px) {
+  .home header {
+    height: 70px;
+  }
+  .home nav,
+  .home footer {
+    gap: 16px;
+    font-size: 13px;
+  }
+  .home nav > a:first-child,
+  .palette span {
+    display: none;
+  }
+  .palette {
+    padding: 10px;
+  }
+  .home h1 {
+    font-size: 12vw;
+    margin: 18px 0;
+  }
+  .home .eyebrow {
+    font-size: 10px;
+  }
+  .home p {
+    font-size: 16px;
+  }
+  .pitch > p {
+    max-width: 100%;
+  }
+  .home .actions {
+    font-size: 14px;
+    gap: 8px;
+    margin-top: 26px;
+  }
+  .actions a {
+    padding: 0 14px;
+    height: 46px;
+  }
+  .actions .start {
+    gap: 8px;
+  }
+  .preview {
+    margin-top: 46px;
+  }
+  .preview button {
+    padding: 0 10px;
+    height: 40px;
+    font-size: 12px;
+  }
+  .signal {
+    mask-image: linear-gradient(transparent 34%, black 78%);
+  }
+  .features,
+  .split {
+    grid-template-columns: 100%;
+    gap: 32px;
+    padding: 42px 0;
+  }
+  .features h2 {
+    margin: 0 0 6px;
+  }
+  .features a {
+    padding-left: 38px;
+    position: relative;
+  }
+  .features > a > svg {
+    position: absolute;
+    left: 0;
+    top: 5px;
+  }
+  .split h2 {
+    font-size: 40px;
+  }
+  .home table {
+    font-size: 14px;
+  }
+  .home footer {
+    flex-wrap: wrap;
+  }
+  .home footer > a:first-child {
+    width: 100%;
+  }
+}
+@media (max-width: 370px) {
+  .home nav {
+    gap: 10px;
+  }
+  .preview button svg {
+    display: none;
+  }
+  .actions a {
+    padding: 0 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home a,
+  .home button {
+    transition: none;
+  }
+}

@@ -11,9 +11,11 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_use_lumina_s_keyboard
 import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.sui_key_shift
+import com.lumina.ui.res.sui_key_space
 import com.lumina.ui.res.sui_key_super
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
+import java.io.File
 import kotlin.test.*
 
 /** Exercise the production field and key buttons, rather than a transcription of their logic. */
@@ -44,6 +46,43 @@ class CompanionTypingStripInteractionTest {
         LuminaTheme { CompanionTypingStrip(true, batches::add, null, {}) }
     }.apply { draw() }
 
+    @Test fun arrowsStayVisibleOnTheStripAndFormALaptopClusterOnTheVirtualKeyboard() {
+        val batches = mutableListOf<List<SunshineInputEvent>>()
+        for (width in listOf(320, 390, 440)) {
+            val scene = ImageComposeScene(width, 400, Density(1f)) {
+                LuminaTheme { CompanionTypingStrip(true, batches::add, {}, {}) }
+            }
+            try {
+                scene.draw()
+                fun arrows() = listOf("←", "↑", "↓", "→").map { glyph ->
+                    scene.nodes().single { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == glyph } == true
+                    }.boundsInRoot
+                }
+                fun preview(mode: String) {
+                    File("build/outputs/fine-control/keyboard-$mode-$width.png").apply {
+                        parentFile.mkdirs()
+                        writeBytes(scene.render().encodeToData()!!.bytes)
+                    }
+                }
+                preview("strip")
+                val strip = arrows()
+                assertTrue(strip.all { it.left >= 0 && it.right <= width && it.bottom <= 106f && it.center.y == strip.first().center.y })
+                assertTrue(strip.zipWithNext().all { (left, right) -> left.right <= right.left })
+                scene.activate(l10n(Res.string.session_use_lumina_s_keyboard))
+                preview("virtual")
+                val (left, up, down, right) = arrows()
+                assertTrue(up.bottom <= down.top && left.right <= down.left && down.right <= right.left)
+                assertEquals(up.center.x, down.center.x, 1f)
+                assertTrue(right.bottom <= 380f)
+                scene.activate("↑")
+                assertEquals(streamKeyChord(38), batches.last())
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun phoneFieldPreservesEmojiAndConsumesSuperSpace() {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = keyboard(batches)
@@ -72,11 +111,11 @@ class CompanionTypingStripInteractionTest {
         try {
             scene.activate(l10n(Res.string.session_use_lumina_s_keyboard))
             scene.activate(l10n(Res.string.sui_key_ctrl))
-            scene.activate("⇧")
+            scene.activate(l10n(Res.string.sui_key_shift))
             scene.activate("C")
             assertEquals(streamKeyChord(67, setOf(17, 16)), batches.single())
             scene.activate(l10n(Res.string.sui_key_super))
-            scene.activate(" ")
+            scene.activate(l10n(Res.string.sui_key_space))
             assertEquals(streamKeyChord(32, setOf(91)), batches.last())
             scene.activate("x")
             assertEquals(listOf(SunshineInputEvent.Text("x")), batches.last())

@@ -1,10 +1,10 @@
 <resources>
     <string name="fine_remote_keyboard">Remote keyboard</string>
-    <string name="fine_hide_text">Hide text</string>
-    <string name="fine_compose_text">Send text…</string>
+    <string name="fine_hide_text">Live</string>
+    <string name="fine_compose_text">Draft</string>
     <string name="fine_text_to_send">Text to send</string>
     <string name="fine_text_hint">Nothing is sent until you choose Send text. Enter above sends only the Enter key.</string>
-    <string name="fine_send_text">Send text</string>
+    <string name="fine_send_text">Submit</string>
     <string name="fine_window_gone">That window is no longer available.</string>
     <string name="fine_controls_unavailable">Window controls are unavailable.</string>
     <string name="fine_unconfirmed">The computer has not confirmed the window. Try again.</string>

@@ -49,6 +49,13 @@ After an app UI change, refresh the landing assets:
 python3 scripts/sync-shots.py
 ```
 
+## Social preview
+
+Run `pnpm build` and `pnpm start`, then run `pnpm social` in another terminal.
+It renders the homepage artwork at 1200 × 630 in Chrome and writes
+`public/lumina-social.png`. Set `CHROME_PATH` for a custom Chromium executable
+or `LUMINA_SITE_PREVIEW` for another local server URL.
+
 ## TypeScript tooling
 
 `@typescript/native` provides TypeScript 7's `tsc`. The `typescript` package is

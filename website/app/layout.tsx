@@ -33,12 +33,13 @@ export const metadata: Metadata = {
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
+    images: [{ url: "/lumina-social.png", width: 1200, height: 630, alt: "Lumina on a desktop and phone" }],
     url: "/",
     siteName: site.name,
     title: site.title,
     description: site.description,
   },
-  twitter: { card: "summary_large_image", title: site.title, description: site.description },
+  twitter: { card: "summary_large_image", images: ["/lumina-social.png"], title: site.title, description: site.description },
   robots: { index: true, follow: true },
 }
 

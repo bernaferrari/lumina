@@ -151,3 +151,5 @@
   .lumina-docs #nd-sidebar a[data-active],
   .lumina-docs button, .lumina-docs a[role="button"] { min-height: 2.75rem; }
 }
+
+.lumina-docs .prose img[src$="/virtual-keyboard.png"] { background: #1a1b20; }

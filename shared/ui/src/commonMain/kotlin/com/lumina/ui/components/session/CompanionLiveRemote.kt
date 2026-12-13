@@ -287,7 +287,9 @@ internal fun CompanionLiveRemote(
                 }.sunshineHardwareInput(
                     // The native presenter owns input while showing video;
                     // the deck retains hardware typing when video is paused.
-                    enabled = inputEnabled && (nativeVideo == null || !nativeVideo.enabled),
+                    // Keep the IME focused while the gesture layer handles the picture.
+                    enabled = inputEnabled && !(keyboard && prefersOnScreenKeyboard) &&
+                        (nativeVideo == null || !nativeVideo.enabled),
                     targetKey = Triple(controller, snapshot.generation, keyboardTarget),
                     onInput = {
                         if (it is SunshineInputEvent.Text || (it is SunshineInputEvent.Key && it.pressed)) {

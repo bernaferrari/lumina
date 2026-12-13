@@ -30,6 +30,7 @@ class SessionViewportGesturesTest {
     private class Harness(frameWidth: Int, frameHeight: Int) {
         /** Mirrors SessionViewportController: synchronous, clamped writes. */
         val owner = MutableStateFlow(SessionViewportTransform())
+        val scrolls = mutableListOf<Offset>()
         val writes = mutableListOf<SessionViewportTransform>()
         val frame = mutableStateOf(IntSize(frameWidth, frameHeight))
         private var time = 0L
@@ -38,6 +39,7 @@ class SessionViewportGesturesTest {
                 Modifier.fillMaxSize().luminaSpringViewportGestures(
                     enabled = true,
                     transform = owner,
+                    onScroll = { dx, dy -> scrolls += Offset(dx, dy) },
                     onViewportTransform = { zoom, panX, panY ->
                         SessionViewportTransform(zoom.coerceIn(1f, 4f), panX, panY).also {
                             owner.value = it
@@ -100,6 +102,23 @@ class SessionViewportGesturesTest {
         } finally {
             harness.close()
         }
+    }
+
+    @Test
+    fun parallelSwipeScrollsOnlyWhileFitted() = withHarness { h ->
+        val from = Offset(100f, 200f) to Offset(300f, 200f)
+        val to = Offset(100f, 176f) to Offset(300f, 176f)
+        h.pinchTo(from, to)
+        h.release(to)
+        assertEquals(listOf(Offset(0f, 0.5f)), h.scrolls)
+        assertTrue(h.writes.isEmpty())
+
+        h.owner.value = SessionViewportTransform(2f, 0f, 0f)
+        h.frames()
+        h.pinchTo(from, to)
+        h.release(to)
+        assertEquals(1, h.scrolls.size)
+        assertEquals(-24f, h.owner.value.panY, 0.01f)
     }
 
     @Test

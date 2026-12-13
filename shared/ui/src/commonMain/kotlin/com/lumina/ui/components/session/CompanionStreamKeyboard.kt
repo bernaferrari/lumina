@@ -199,8 +199,7 @@ internal fun CompanionStreamKeyboard(
 ) {
     val fineRemoteKeyboard = stringResource(Res.string.fine_remote_keyboard)
     val fineKeyboard = stringResource(Res.string.common_keyboard)
-    val fineHideText = stringResource(Res.string.fine_hide_text)
-    val fineComposeText = stringResource(Res.string.fine_compose_text)
+    val enter = stringResource(Res.string.session_enter)
     val fineTextToSend = stringResource(Res.string.fine_text_to_send)
     val fineTextHint = stringResource(Res.string.fine_text_hint)
     val fineSendText = stringResource(Res.string.fine_send_text)
@@ -293,16 +292,45 @@ internal fun CompanionStreamKeyboard(
             modifier = Modifier.semantics { contentDescription = fineRemoteKeyboard },
         ) {
             Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight)) {
-                // The header row stays put: the panel's identity and Close never scroll away.
-                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(LuminaIconSize.Small))
-                        Spacer(Modifier.width(6.dp))
-                        Text(fineKeyboard, style = MaterialTheme.typography.labelMedium)
+                // Keep live input and Close reachable while the extra keys scroll.
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = if (composing) 0.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (composing) {
+                        Row(Modifier.weight(1f).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, null, Modifier.size(LuminaIconSize.Small))
+                            Spacer(Modifier.width(6.dp))
+                            Text(fineKeyboard, style = MaterialTheme.typography.labelMedium)
+                        }
+                    } else {
+                        key(targetKey, visible) {
+                            LiveTypingField(
+                                enabled = true,
+                                held = liveKeys.selection.typingModifiers(),
+                                onHeld = { remaining ->
+                                    if (remaining.isEmpty()) liveKeys.selection = liveKeys.selection.afterKey()
+                                },
+                                onInput = onChord,
+                                focus = liveFocus,
+                                hint = stringResource(Res.string.inline_keyboard_type_here),
+                                autoFocus = false,
+                                modifier = Modifier.weight(1f).padding(end = 4.dp),
+                            )
+                        }
                     }
-                    OmarchyTextButton(onClick = {
-                        panelState.toggleComposer()
-                    }) { Text(if (composing) fineHideText else fineComposeText, style = MaterialTheme.typography.labelMedium) }
+                    if (composing) {
+                        OmarchyTextButton(onClick = ::submit, enabled = draft.isNotEmpty() && !submitting) {
+                            Text(fineSendText)
+                        }
+                    } else {
+                        RemoteAccessoryKey(enter, enter, true, modifier = Modifier.width(64.dp)) {
+                            val selection = liveKeys.selection
+                            onChord(selection.chord(0x0D))
+                            liveKeys.selection = selection.afterKey()
+                            liveFocus.requestFocus()
+                        }
+                    }
                     IconButton(onClick = {
                         clearFocus()
                         onDismiss()
@@ -318,23 +346,18 @@ internal fun CompanionStreamKeyboard(
                     Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
                 ) {
                     key(targetKey, visible, composing) {
-                        if (!composing) {
-                            LiveTypingField(
-                                enabled = true,
-                                held = liveKeys.selection.typingModifiers(),
-                                onHeld = { remaining ->
-                                    if (remaining.isEmpty()) liveKeys.selection = liveKeys.selection.afterKey()
-                                },
-                                onInput = onChord,
-                                focus = liveFocus,
-                                autoFocus = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                            )
-                        }
-                        RemoteKeyAccessory(targetKey, true, { events ->
-                            onChord(events)
-                            if (!composing) liveFocus.requestFocus()
-                        }, state = liveKeys, onTypingFocus = { if (!composing) liveFocus.requestFocus() })
+                        RemoteKeyAccessory(
+                            resetKey = targetKey,
+                            enabled = true,
+                            onChord = { events ->
+                                onChord(events)
+                                if (!composing) liveFocus.requestFocus()
+                            },
+                            state = liveKeys,
+                            onTypingFocus = { if (!composing) liveFocus.requestFocus() },
+                            onToggleDraft = panelState::toggleComposer,
+                            drafting = composing,
+                        )
                     }
                     if (composing) {
                         ConnectionFormField(
@@ -361,13 +384,6 @@ internal fun CompanionStreamKeyboard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
-                        }
-                        OmarchyTextButton(
-                            onClick = ::submit,
-                            enabled = draft.isNotEmpty() && !submitting,
-                            modifier = Modifier.align(Alignment.End),
-                        ) {
-                            Text(fineSendText)
                         }
                     }
                 }

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { DocsLayout } from "fumadocs-ui/layouts/docs"
 import { RootProvider } from "fumadocs-ui/provider/next"
-import { PixelWordmark } from "@/components/site/pixel-wordmark"
+import { Brand } from "@/components/site/brand"
 import { DocsThemeSwitcher } from "@/components/site/docs-theme-switcher"
 import { source } from "@/lib/source"
 import { site } from "@/lib/site"
@@ -14,7 +14,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         nav={{
           title: (
             <>
-              <PixelWordmark className="h-4 w-auto" />
+              <Brand />
               <span className="text-xs text-fd-muted-foreground">/ docs</span>
             </>
           ),

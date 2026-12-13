@@ -1,0 +1,61 @@
+<template>
+  <div id="root" data-composition-id="01-pocket" data-width="1920" data-height="1080" data-start="0" data-duration="6">
+    <style>
+      @font-face{font-family:"DM Sans";src:url("assets/dm-sans-latin.woff2") format("woff2");font-weight:100 1000}
+      #root{position:absolute;inset:0;width:1920px;height:1080px;overflow:hidden}
+      .pocket-base,.pocket-scene,.pocket-veil,.pocket-desktop{position:absolute;inset:0;width:1920px;height:1080px}
+      .pocket-base{background:#101222}
+      .pocket-scene{font-family:"DM Sans",sans-serif;font-weight:800;color:#f3f6ff;letter-spacing:-.045em}
+      .pocket-body{position:absolute;left:1237px;top:62px;width:406px;height:855.34px;padding:3px;box-sizing:border-box;background:linear-gradient(120deg,#343844,#babfc7 12%,#3a4150 23%,#616574 62%,#adb4c0 79%,#202126);border-radius:48px}
+      .pocket-glass{background:#080910;border-radius:45px;padding:7px}
+      .pocket-glass img{display:block;width:386px;height:835.34px;border-radius:38px}
+      .pocket-brackets{position:absolute;left:1176px;top:26px}
+      .pocket-desktop{overflow:hidden;background:#1a1b26}
+      .pocket-desktop video{position:absolute;inset:0;width:1920px;height:1080px}
+      .pocket-veil{opacity:0;background:#0b0d1c}
+      .pocket-hook,.pocket-hook2{position:absolute;width:100%;text-align:center;font-size:188px;line-height:1.12;letter-spacing:-.045em}
+      .pocket-hook{top:305px}
+      .pocket-hook2{top:488px}
+      .pocket-hook span,.pocket-end span{color:#4fffc0}
+      .pocket-end{position:absolute;left:186px;top:344px;font-size:192px;line-height:.97;letter-spacing:-.045em}
+      .pocket-logo{position:absolute;left:194px;top:223px;display:flex;align-items:center;gap:20px;font-size:66px;letter-spacing:-.045em}
+      .pocket-logo img{width:86px;height:86px}
+    </style>
+    <div id="pocket-ground" class="clip pocket-base" data-start="0" data-duration="6" data-track-index="0"></div>
+    <div class="pocket-scene">
+      <svg class="pocket-brackets" width="528" height="928" viewBox="0 0 528 928" fill="none">
+        <path d="M260 12H96Q12 12 12 96V260" stroke="#33ccff" stroke-width="13" stroke-linecap="round" stroke-dasharray="480"/>
+        <path d="M268 916H432Q516 916 516 832V668" stroke="#4fffc0" stroke-width="13" stroke-linecap="round" stroke-dasharray="480"/>
+      </svg>
+      <div class="pocket-body"><div class="pocket-glass"><img src="assets/phone-deck.webp" alt=""></div></div>
+      <div class="pocket-desktop" data-pocket-screen>
+        <video id="pocket-live" class="clip" muted playsinline preload="auto" src="assets/connected-computer.mp4" data-start="0" data-duration="6" data-track-index="1"></video>
+        <div class="pocket-veil"></div>
+      </div>
+      <div class="pocket-hook">Your <span>Omarchy</span></div>
+      <div class="pocket-hook2">desktop.</div>
+      <div class="pocket-end"><div>On your</div><div>phone<span>.</span></div></div>
+      <div class="pocket-logo"><img src="assets/icon.svg" alt="">Lumina</div>
+    </div>
+    <script>
+      (() => {
+        const tl=gsap.timeline({paused:true});
+        window.__timelines=window.__timelines||{};
+        window.__timelines["01-pocket"]=tl;
+        tl.fromTo(".pocket-desktop",{scale:1.12},{scale:1,duration:2,ease:"power2.out"},0)
+          .fromTo(".pocket-veil",{opacity:.6},{opacity:.74,duration:.55,ease:"power2.out"},0)
+          .fromTo(".pocket-hook",{y:32,opacity:.84},{y:0,opacity:1,duration:.48,ease:"power3.out"},.03)
+          .fromTo(".pocket-hook2",{y:72,opacity:0},{y:0,opacity:1,duration:.5,ease:"power3.out"},.38)
+          .to([".pocket-hook",".pocket-hook2"],{opacity:0,y:-62,scale:.94,stagger:.055,duration:.3,ease:"power2.in"},1.72)
+          .to(".pocket-veil",{opacity:0,duration:.45},1.82)
+          .to(".pocket-desktop",{scale:386/1920,x:480,y:-21,duration:1.46,ease:"power3.inOut"},2)
+          .fromTo(".pocket-body",{scale:1.35,opacity:0},{scale:1,opacity:1,duration:.87,ease:"power3.out"},2.59)
+          .fromTo(".pocket-brackets path",{strokeDashoffset:480},{strokeDashoffset:0,stagger:.14,duration:.82,ease:"power3.out"},3.13)
+          .fromTo(".pocket-end div",{y:80,opacity:0},{y:0,opacity:1,stagger:.21,duration:.56,ease:"power3.out"},3.42)
+          .fromTo(".pocket-logo",{x:-40,opacity:0},{x:0,opacity:1,duration:.54,ease:"power3.out"},4.28)
+          .fromTo(".pocket-logo img",{scale:.58,rotation:-18},{scale:1,rotation:0,duration:.58,ease:"back.out(1.5)"},4.31)
+          .fromTo(".pocket-scene",{scale:1},{scale:1.038,duration:2.55,ease:"sine.inOut"},3.45);
+      })();
+    </script>
+  </div>
+</template>

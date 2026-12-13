@@ -79,7 +79,11 @@ class SunshinePointerGestureTest {
         assertTrue(events.none { it is SunshineGestureEvent.Button })
     }
 
-    @Test fun twoFingerScrollNeverEndsInRightClick() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
+    @Test fun twoFingerScrollNeverEndsInRightClick() = checkScroll(SunshinePointerMode.Trackpad)
+
+    @Test fun twoFingerSwipeScrollsAtFitInTouchMode() = checkScroll(SunshinePointerMode.Touch)
+
+    private fun checkScroll(mode: SunshinePointerMode) = withScene(mode) { scene, events ->
         fun pointers(type: PointerEventType, y: Float, pressed: Boolean, time: Long, second: Boolean = true) {
             val points = mutableListOf(ComposeScenePointer(PointerId(1), Offset(140f, y), pressed, PointerType.Touch))
             if (second) points.add(ComposeScenePointer(PointerId(2), Offset(240f, y), pressed, PointerType.Touch))
