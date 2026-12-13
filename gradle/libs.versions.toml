@@ -1,6 +1,6 @@
 [versions]
 activity-compose = "1.13.0"
-agp = "9.5.3"
+agp = "9.4.0"
 android-compileSdk = "37"
 android-minSdk = "26"
 # CMP 1.13 requires compileSdk 37.1. Android blocks set minorApiLevel = 1 on this major.
