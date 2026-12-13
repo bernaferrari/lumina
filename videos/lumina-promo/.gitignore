@@ -5,3 +5,4 @@ snapshots/
 capture/assets/
 audio_engine_meta.json
 audio_request.json
+*.mp4
