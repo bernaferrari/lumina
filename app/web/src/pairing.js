@@ -1,3 +1,9 @@
+export class ExpiredInvitationError extends Error {
+  constructor() {
+    super("This invitation has expired. Ask the computer owner for a new one.");
+  }
+}
+
 /**
  * Parse an owner-provided pairing link locally. Never send its credential to signaling.
  * @param {string} raw
@@ -6,7 +12,7 @@ export function parseEndpointPairing(raw) {
   if (typeof raw === "string" && raw.length <= 16_384 && /^lumina:\/\/pair\?/i.test(raw)) {
     const invite = new URL(raw);
     const fields = invite.searchParams;
-    if (invite.hash || !["a", "c", "f", "d", "p"].every(key => fields.getAll(key).length === 1 && fields.get(key))
+    if (invite.hash || !["n", "a", "c", "f", "d", "p"].every(key => fields.getAll(key).length === 1 && fields.get(key))
         || !/^[A-Za-z0-9_-]{43}$/.test(fields.get("f") || "") || (fields.get("c") || "").length < 32) {
       throw new Error("Incomplete direct invitation.");
     }
@@ -28,8 +34,9 @@ export function parseEndpointPairing(raw) {
         || typeof payload.certificate !== "string") throw new Error();
     const certificate = Uint8Array.from(atob(payload.certificate), c => c.charCodeAt(0));
     if (certificate.length < 64 || certificate.length > 16_384 || certificate[0] !== 0x30) throw new Error();
-    if (payload.expiresAtEpochMs !== undefined && (!Number.isSafeInteger(payload.expiresAtEpochMs) || payload.expiresAtEpochMs <= Date.now())) {
-      throw new Error("expired invitation");
+    if (payload.expiresAtEpochMs !== undefined) {
+      if (!Number.isSafeInteger(payload.expiresAtEpochMs)) throw new Error();
+      if (payload.expiresAtEpochMs <= Date.now()) throw new ExpiredInvitationError();
     }
     if (payload.relayDeviceId == null && typeof payload.address === "string" && payload.address.trim()) {
       return Object.freeze({ mode: "direct-invitation" });
@@ -47,7 +54,8 @@ export function parseEndpointPairing(raw) {
         || /[\u0000-\u001f\u007f]/.test(routingPassword) || routingPassword === payload.credential)) throw new Error();
     return Object.freeze({ mode: "paired-relay", deviceId: payload.relayDeviceId, name: payload.name, credential: payload.credential, certificate,
       relayUrl, routingPassword, expiresAtEpochMs: payload.expiresAtEpochMs });
-  } catch {
+  } catch (error) {
+    if (error instanceof ExpiredInvitationError) throw error;
     throw new Error("Use a new device pairing link that includes this computer's relay code.");
   }
 }

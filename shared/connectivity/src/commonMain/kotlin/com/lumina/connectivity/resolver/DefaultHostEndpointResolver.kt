@@ -176,42 +176,37 @@ class DefaultHostEndpointResolver(
                 entry.displayName.equals(hostId, ignoreCase = true) ||
                 (registered != null && entry.displayName.equals(registered.displayName, ignoreCase = true))
         }
+        val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
+        val tailscaleRouteRequired = profile.tailscaleEnabled ||
+            (tailscaleWanted && connectivity.preferTailscaleOverLan)
+        val entries = connectivity.preconnectHosts.mapNotNull { parsePreconnectEntry(it, defaultPort) }
+        // A display name may be shared by different computers. Only entries
+        // keyed by the pinned identity can supply alternate connection routes.
+        val exact = entries.filter { it.id == hostId }
+        val cachedPreconnect = exact.firstOrNull() ?: entries.firstOrNull(preconnectMatchesHost)
         if (pairingCertificate != null && connectivity.directP2P && profile.directP2P) {
-            connectivity.preconnectHosts
-                .mapNotNull { parsePreconnectEntry(it, defaultPort) }
-                .firstOrNull(preconnectMatchesHost)
-                ?.takeIf { entry ->
-                    val tailnetRequired = profile.tailscaleEnabled ||
-                        (connectivity.tailscaleEnabled && connectivity.preferTailscaleOverLan)
-                    !tailnetRequired || isTailscaleAddress(entry.host) || isTailscaleDnsName(entry.host)
+            val saved = exact.ifEmpty { listOfNotNull(cachedPreconnect) }
+                .filter { !tailscaleRouteRequired || isTailscaleAddress(it.host) || isTailscaleDnsName(it.host) }
+                .map { formatHostPort(it.host, it.port) }
+                .distinct()
+            if (saved.isNotEmpty()) {
+                val candidates = if (!tailscaleRouteRequired && !isVncTransport(profile) &&
+                    !isVncHostId(hostId) && !isRdpSession(profile, hostId)
+                ) {
+                    val nearby = hostRegistry.nearbyRoutesFor(hostId).map { formatHostPort(it.address, it.port) }
+                    pairedRouteCandidates(saved, nearby)
+                } else {
+                    emptyList()
                 }
-                ?.let { entry ->
-                    return ResolvedEndpoint(
-                        hostAddress = formatHostPort(entry.host, entry.port),
-                        hostCertB64 = pairingCertificate,
-                        path = ConnectivityPath.PRECONNECT,
-                        hostAddressCandidates = if (
-                            connectivity.directP2P &&
-                            !profile.tailscaleEnabled &&
-                            !(connectivity.tailscaleEnabled && connectivity.preferTailscaleOverLan) &&
-                            !isVncTransport(profile) &&
-                            !isVncHostId(hostId) &&
-                            !isRdpSession(profile, hostId)
-                        ) {
-                            hostRegistry.nearbyRoutesFor(hostId).takeIf { it.isNotEmpty() }?.let { routes ->
-                                (routes.map { formatHostPort(it.address, it.port) } + formatHostPort(entry.host, entry.port)).distinct()
-                            }.orEmpty()
-                        } else {
-                            emptyList()
-                        },
-                    )
-                }
+                return ResolvedEndpoint(
+                    hostAddress = saved.first(),
+                    hostCertB64 = pairingCertificate,
+                    path = ConnectivityPath.PRECONNECT,
+                    hostAddressCandidates = candidates,
+                )
+            }
         }
 
-        val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
-        val cachedPreconnect = connectivity.preconnectHosts
-            .mapNotNull { parsePreconnectEntry(it, defaultPort) }
-            .firstOrNull(preconnectMatchesHost)
         val cachedEndpointAvailable = registered?.address?.isNotBlank() == true || cachedPreconnect != null
         if ((!connectivity.directP2P || !profile.directP2P) && !profile.tailscaleEnabled) {
             return relayFallbackOrThrow(
@@ -225,8 +220,6 @@ class DefaultHostEndpointResolver(
                 routeKind = HostRouteKind.UNKNOWN,
             )
         }
-        val tailscaleRouteRequired = profile.tailscaleEnabled ||
-            (tailscaleWanted && connectivity.preferTailscaleOverLan)
 
         // A newly discovered native computer needs owner approval before any
         // authenticated session. Its advertised UDP endpoint is sufficient to
@@ -254,6 +247,27 @@ class DefaultHostEndpointResolver(
             }
         }
 
+        // A typed tailnet endpoint needs no peer listing (unavailable on Android).
+        // Parse the port before classifying the host and let the session resolve MagicDNS.
+        val explicitTailnet = if (tailscaleWanted) {
+            val address = if (hostId in LOCAL_HOST_IDS) config.viewer.hostAddress else hostId
+            EndpointCandidate.parse(
+                rawAddress = withoutProtocolScheme(address),
+                defaultPort = defaultPort,
+                route = EndpointCandidateRoute.TAILNET,
+                path = ConnectivityPath.TAILSCALE,
+            )?.takeIf { isTailscaleAddress(it.host) || isTailscaleDnsName(it.host) }
+        } else {
+            null
+        }
+        if (explicitTailnet != null && candidateConnector == null) {
+            return ResolvedEndpoint(
+                hostAddress = explicitTailnet.hostAddress,
+                hostCertB64 = pairingCertificate,
+                path = explicitTailnet.path,
+            )
+        }
+
         // Tailnet listings are route hints, not proof that Lumina is listening.
         // Production carries all eligible hints to the authenticated session
         // handshake. Discovery must not mark any deferred route as online.
@@ -268,6 +282,7 @@ class DefaultHostEndpointResolver(
                     tailscaleWanted = tailscaleWanted,
                     wireguardEnabled = connectivity.wireguardEnabled,
                     manualAddress = config.viewer.hostAddress,
+                    explicitTailnet = explicitTailnet,
                     connector = connector,
                     tailnetOnly = tailscaleRouteRequired,
                     transport = when {
@@ -438,11 +453,16 @@ class DefaultHostEndpointResolver(
         tailscaleWanted: Boolean,
         wireguardEnabled: Boolean,
         manualAddress: String?,
+        explicitTailnet: EndpointCandidate?,
         connector: EndpointCandidateConnector,
         tailnetOnly: Boolean,
         transport: TransportType,
     ): EndpointSelectionOutcome? {
         val candidates = buildList {
+            if (explicitTailnet != null) {
+                add(explicitTailnet)
+                return@buildList
+            }
             registered
                 ?.takeIf { it.address.isNotBlank() && it.path != ConnectivityPath.RELAY }
                 ?.let { known ->
@@ -636,4 +656,13 @@ private fun ConnectivityPath.toCandidateRoute(): EndpointCandidateRoute = when (
     ConnectivityPath.PRECONNECT,
     -> EndpointCandidateRoute.LAN
     ConnectivityPath.RELAY -> EndpointCandidateRoute.LAN
+}
+
+// Native resolution tries four routes. Preserve the primary even with two
+// nearby interfaces and multiple saved addresses. See paired-routes.txt.
+internal fun pairedRouteCandidates(saved: List<String>, nearby: List<String>): List<String> {
+    val primary = saved.firstOrNull() ?: return emptyList()
+    val ordered = (nearby.distinct().take(2) + saved.drop(1) + primary).distinct()
+    if (ordered.size < 2) return emptyList()
+    return if (primary in ordered.take(4)) ordered.take(4) else ordered.take(3) + primary
 }

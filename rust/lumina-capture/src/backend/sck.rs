@@ -4,11 +4,11 @@
 //! scrap when permission is denied or the stream fails to start.
 
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lumina_core::error::{LuminaError, Result};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
+use screencapturekit::SCFrameStatus;
 use screencapturekit::prelude::*;
 use screencapturekit::stream::configuration::pixel_format::PixelFormat as SckPixelFormat;
 use tracing::{info, warn};
@@ -19,8 +19,103 @@ use crate::pipeline::CaptureConfig;
 use super::CaptureBackend;
 use super::scrap::ScrapBackend;
 
+#[derive(Default)]
 struct FrameSlot {
-    latest: Mutex<Option<CapturedFrame>>,
+    state: Mutex<FrameState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+enum FrameState {
+    #[default]
+    Waiting,
+    Ready {
+        frame: CapturedFrame,
+        observed: Instant,
+        fresh: bool,
+    },
+    Stopped(String),
+}
+
+impl FrameSlot {
+    fn publish(&self, frame: CapturedFrame) {
+        let mut state = self.state.lock();
+        if !matches!(*state, FrameState::Stopped(_)) {
+            *state = FrameState::Ready {
+                frame,
+                observed: Instant::now(),
+                fresh: true,
+            };
+            self.changed.notify_one();
+        }
+    }
+
+    fn stop(&self, reason: String) {
+        *self.state.lock() = FrameState::Stopped(reason);
+        self.changed.notify_one();
+    }
+
+    fn handle_status(&self, status: SCFrameStatus) -> bool {
+        match status {
+            SCFrameStatus::Complete | SCFrameStatus::Started => return true,
+            SCFrameStatus::Idle => {
+                // An idle sample is a heartbeat, often without a pixel buffer.
+                if let FrameState::Ready { observed, .. } = &mut *self.state.lock() {
+                    *observed = Instant::now();
+                }
+            }
+            SCFrameStatus::Stopped => self.stop("ScreenCaptureKit stream stopped".into()),
+            _ => {
+                // Never replay the previous desktop while blanked or suspended.
+                let mut state = self.state.lock();
+                if !matches!(*state, FrameState::Stopped(_)) {
+                    *state = FrameState::Waiting;
+                }
+            }
+        }
+        false
+    }
+
+    fn capture(&self, first_wait: Duration, next_wait: Duration) -> Result<CapturedFrame> {
+        let mut state = self.state.lock();
+        let wait = if matches!(*state, FrameState::Waiting) {
+            first_wait
+        } else {
+            next_wait
+        };
+        let deadline = Instant::now() + wait;
+        loop {
+            match &mut *state {
+                FrameState::Stopped(reason) => return Err(LuminaError::Capture(reason.clone())),
+                FrameState::Ready {
+                    frame,
+                    observed,
+                    fresh,
+                } if *fresh || Instant::now() >= deadline => {
+                    // A silent callback queue is different from explicit idle samples.
+                    if observed.elapsed() >= Duration::from_secs(5) {
+                        return Err(LuminaError::Capture(
+                            "ScreenCaptureKit callbacks stalled".into(),
+                        ));
+                    }
+                    if !*fresh {
+                        // Keep duplicate PTS ordered on the native sample timeline.
+                        frame.timestamp_us = frame.timestamp_us.saturating_add(1);
+                    }
+                    *fresh = false;
+                    return Ok(frame.clone());
+                }
+                FrameState::Waiting if Instant::now() >= deadline => {
+                    return Err(LuminaError::Capture(
+                        "timed out waiting for ScreenCaptureKit frame".into(),
+                    ));
+                }
+                _ => {
+                    self.changed.wait_until(&mut state, deadline);
+                }
+            }
+        }
+    }
 }
 
 struct SckFrameHandler {
@@ -30,6 +125,11 @@ struct SckFrameHandler {
 impl SCStreamOutputTrait for SckFrameHandler {
     fn did_output_sample_buffer(&self, sample: CMSampleBuffer, of_type: SCStreamOutputType) {
         if of_type != SCStreamOutputType::Screen {
+            return;
+        }
+        if let Some(status) = sample.frame_status()
+            && !self.slot.handle_status(status)
+        {
             return;
         }
         let Some(pixel_buffer) = sample.pixel_buffer() else {
@@ -53,7 +153,7 @@ impl SCStreamOutputTrait for SckFrameHandler {
         let timing = sample.presentation_timestamp();
         let timestamp_us = cm_time_to_micros(timing.value, timing.timescale);
 
-        *self.slot.latest.lock() = Some(CapturedFrame {
+        self.slot.publish(CapturedFrame {
             width,
             height,
             stride,
@@ -157,11 +257,13 @@ impl SckBackend {
 
 impl SckStream {
     fn start(filter: &SCContentFilter, config: &SCStreamConfiguration) -> Result<Self> {
-        let slot = Arc::new(FrameSlot {
-            latest: Mutex::new(None),
+        let slot = Arc::new(FrameSlot::default());
+        let stopped = slot.clone();
+        let delegate = ErrorHandler::new(move |error| {
+            stopped.stop(format!("ScreenCaptureKit stream stopped: {error}"));
         });
         let handler = SckFrameHandler { slot: slot.clone() };
-        let mut stream = SCStream::new(filter, config)
+        let mut stream = SCStream::new_with_delegate(filter, config, delegate)
             .map_err(|error| LuminaError::Capture(format!("SCK stream: {error}")))?;
         stream
             .add_output_handler(handler, SCStreamOutputType::Screen)
@@ -173,15 +275,8 @@ impl SckStream {
     }
 
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        for _ in 0..80 {
-            if let Some(frame) = self.slot.latest.lock().take() {
-                return Ok(frame);
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
-        Err(LuminaError::Capture(
-            "timed out waiting for ScreenCaptureKit frame".into(),
-        ))
+        self.slot
+            .capture(Duration::from_millis(750), Duration::from_millis(80))
     }
 }
 
@@ -244,7 +339,83 @@ fn now_micros() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{cm_time_to_micros, now_micros};
+    use super::*;
+
+    fn frame(timestamp: u64) -> CapturedFrame {
+        CapturedFrame::from_cpu_pixels(1, 1, 4, timestamp, vec![0; 4], PixelFormat::Bgra)
+    }
+
+    fn read(slot: &FrameSlot) -> Result<CapturedFrame> {
+        slot.capture(Duration::ZERO, Duration::ZERO)
+    }
+
+    #[test]
+    fn idle_requires_real_pixels_and_reuses_them_until_a_new_frame() {
+        let slot = FrameSlot::default();
+        assert!(!slot.handle_status(SCFrameStatus::Idle));
+        assert!(read(&slot).is_err());
+        slot.publish(frame(100));
+        assert_eq!(read(&slot).unwrap().timestamp_us, 100);
+        assert!(!slot.handle_status(SCFrameStatus::Idle));
+        assert_eq!(read(&slot).unwrap().timestamp_us, 101);
+        slot.publish(frame(500));
+        assert_eq!(read(&slot).unwrap().timestamp_us, 500);
+    }
+
+    #[test]
+    fn blank_and_suspended_discard_pixels_and_stop_is_terminal() {
+        let slot = FrameSlot::default();
+        for status in [
+            SCFrameStatus::Blank,
+            SCFrameStatus::Suspended,
+            SCFrameStatus::Stopped,
+        ] {
+            slot.publish(frame(100));
+            assert!(read(&slot).is_ok());
+            assert!(!slot.handle_status(status));
+            assert!(read(&slot).is_err());
+        }
+        slot.publish(frame(500));
+        assert!(read(&slot).unwrap_err().to_string().contains("stopped"));
+    }
+
+    #[test]
+    fn stream_error_interrupts_the_first_frame_wait() {
+        let slot = Arc::new(FrameSlot::default());
+        let reader = slot.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = reader.capture(Duration::from_secs(5), Duration::ZERO);
+            let _ = send.send(result);
+        });
+        std::thread::sleep(Duration::from_millis(10));
+        slot.stop("screen disconnected".into());
+        let error = receive
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap_err();
+        assert!(error.to_string().contains("screen disconnected"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn silent_callbacks_expire_but_idle_heartbeats_are_healthy() {
+        let slot = FrameSlot::default();
+        slot.publish(frame(100));
+        if let FrameState::Ready { observed, .. } = &mut *slot.state.lock() {
+            *observed -= Duration::from_secs(6);
+        }
+        assert!(read(&slot).is_err());
+        slot.handle_status(SCFrameStatus::Idle);
+        assert!(read(&slot).is_ok());
+        slot.stop("permission revoked".into());
+        assert!(
+            read(&slot)
+                .unwrap_err()
+                .to_string()
+                .contains("permission revoked")
+        );
+    }
 
     #[test]
     fn cm_time_to_micros_converts_valid_core_media_times() {

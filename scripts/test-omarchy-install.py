@@ -151,6 +151,10 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
     assert 'sudo pacman' not in calls, 'nothing missing means no administrator prompt'
     assert (home / '.local/bin/lumina-host-agent').exists()
 
+    write(root / 'shell/shell.qml', 'function reloadPlugins() {}')
+    _, calls = install(TAGS=tags, OMARCHY_PATH=str(root))
+    assert 'omarchy-shell shell reloadPlugins' in calls
+    base['OMARCHY_PATH'] = str(root / 'older-shell')
     for failure, detail in (('omarchy-shell shell rescanPlugins', 'could not refresh Omarchy plugins'),
                             ('omarchy bar put lumina --before omarchy.tailscale', 'could not place Lumina on the bar'),
                             ('ufw reload', 'UFW setup is incomplete')):

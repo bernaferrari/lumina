@@ -1,5 +1,6 @@
 package com.lumina.ui.platform
 
+import com.lumina.domain.model.ConnectivitySettings
 import com.lumina.domain.model.StreamingSettings
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -21,6 +22,9 @@ interface DesktopHostLauncher {
     /** SHA-256 of the sharing certificate while sharing runs; viewers compare it on first connect. */
     val fingerprint: StateFlow<String?>
     val statusMessage: StateFlow<String?>
+
+    /** Only advertise a route the running host was configured to poll. */
+    fun sharingRelayId(settings: ConnectivitySettings): String?
 
     suspend fun refreshStatus()
 

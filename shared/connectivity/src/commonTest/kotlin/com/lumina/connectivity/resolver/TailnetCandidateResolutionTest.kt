@@ -51,6 +51,62 @@ class TailnetCandidateResolutionTest {
     )
 
     @Test
+    fun explicitTailnetAddressesKeepTheirPortsWithoutPeerDiscovery() = runBlocking {
+        val repository = config(tailscaleEnabled = true)
+        val resolver = DefaultHostEndpointResolver(
+            repository,
+            HostRegistry(),
+            KtorRelayDeviceRegistry(repository),
+            TailscaleProbe(),
+            WireGuardProbe(),
+            SessionEndpointCandidateConnector(),
+        )
+
+        // Android has no Tailscale peer listing. The OS resolves MagicDNS at dial time.
+        for ((address, expected) in listOf(
+            "100.64.0.2:5443" to "100.64.0.2:5443",
+            "[fd7a:115c:a1e0::1]:5444" to "[fd7a:115c:a1e0::1]:5444",
+            "studio.example.ts.net" to "studio.example.ts.net:4433",
+            "studio.example.ts.net:5445" to "studio.example.ts.net:5445",
+            "vnc://studio.example.ts.net:15900" to "studio.example.ts.net:15900",
+            "rdp://100.64.0.2:13389" to "100.64.0.2:13389",
+        )) {
+            val profile = ConnectionProfile(id = "t", name = "T", hostId = address)
+            val endpoint = resolver.resolve(address, profile).getOrThrow()
+            assertEquals(expected, endpoint.hostAddress)
+            assertEquals(listOf(expected), endpoint.hostAddressCandidates)
+            assertEquals(ConnectivityPath.TAILSCALE, endpoint.path)
+        }
+    }
+
+    @Test
+    fun manualTailnetProfileKeepsTheConfiguredAddressAndPin() = runBlocking {
+        val repository = config(tailscaleEnabled = false)
+        val address = "studio.example.ts.net:5443"
+        repository.updateConfig {
+            it.copy(
+                viewer = it.viewer.copy(hostAddress = address),
+                security = it.security.copy(pairingCertificates = mapOf("manual" to "pinned-der")),
+            )
+        }
+        val profile = ConnectionProfile(id = "t", name = "T", hostId = "manual", tailscaleEnabled = true)
+        for (connector in listOf(null, SessionEndpointCandidateConnector())) {
+            val resolver = DefaultHostEndpointResolver(
+                repository,
+                HostRegistry(),
+                KtorRelayDeviceRegistry(repository),
+                TailscaleProbe(),
+                WireGuardProbe(),
+                connector,
+            )
+            val endpoint = resolver.resolve("manual", profile).getOrThrow()
+            assertEquals(address, endpoint.hostAddress)
+            assertEquals("pinned-der", endpoint.hostCertB64)
+            assertEquals(ConnectivityPath.TAILSCALE, endpoint.path)
+        }
+    }
+
+    @Test
     fun unverifiedCandidateIsNeverReturnedAsAnEndpoint() = runBlocking {
         // Tailscale merely enabled (not preferred): the candidate is skipped as an
         // endpoint and only the generic hostname attempt survives.

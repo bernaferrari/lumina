@@ -231,6 +231,8 @@ impl SharingState {
                 document["videoFailReason"] = serde_json::Value::String(reason.clone());
             }
         }
+        #[cfg(target_os = "macos")]
+        publish_mac_permissions(&mut document);
         let bytes = match serde_json::to_vec(&document) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -244,4 +246,26 @@ impl SharingState {
             warn!("failed to update sharing state {}: {error}", path.display());
         }
     }
+}
+
+// Check the process actually capturing the screen and posting input. The
+// desktop launcher may have a different macOS privacy identity. Neither
+// preflight function requests access or opens a system prompt.
+#[cfg(target_os = "macos")]
+fn publish_mac_permissions(document: &mut serde_json::Value) {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGPreflightPostEventAccess() -> bool;
+    }
+    // SAFETY: Both functions take no arguments, have no caller-owned
+    // resources, and are available since macOS 10.15.
+    let (screen, input) = unsafe {
+        (
+            CGPreflightScreenCaptureAccess(),
+            CGPreflightPostEventAccess(),
+        )
+    };
+    document["screenCaptureAllowed"] = serde_json::Value::Bool(screen);
+    document["postEventsAllowed"] = serde_json::Value::Bool(input);
 }

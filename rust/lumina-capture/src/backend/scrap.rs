@@ -29,8 +29,8 @@ impl ScrapBackend {
             config.display_index,
         )
         .ok_or_else(|| LuminaError::Capture("selected display geometry unavailable".into()))?;
-        let capturer =
-            NativeScrap::open(selected).map_err(|error| LuminaError::Capture(error.to_string()))?;
+        let capturer = NativeScrap::open(selected, config.show_cursor)
+            .map_err(|error| LuminaError::Capture(error.to_string()))?;
         let output_identity = capturer.identity.clone();
         let display_index = selected.info.index;
         let width = capturer.width;

@@ -105,6 +105,30 @@ class PairedEndpointResolutionTest {
     }
 
     @Test
+    fun savedTailnetRouteSurvivesLanReimportAndRespectsTailnetOnly() = runBlocking {
+        val initial = LuminaConfig()
+        val repository = PairingConfig(
+            initial.copy(
+                security = initial.security.copy(pairingCertificates = mapOf("cert_test" to "pinned-der")),
+                connectivity = initial.connectivity.copy(
+                    preconnectHosts = listOf("Mac@10.0.0.9:4433", "cert_test@192.168.1.3:4433", "cert_test@100.66.0.5:4455"),
+                ),
+            ),
+        )
+        val registry = HostRegistry()
+        registry.upsert(RegisteredHost("cert_test", "Mac", "192.168.1.3", 4433, Platform.MACOS, ConnectivityPath.PRECONNECT))
+        val resolver = DefaultHostEndpointResolver(repository, registry, KtorRelayDeviceRegistry(repository), TailscaleProbe(), WireGuardProbe())
+        val profile = ConnectionProfile(id = "test", name = "Mac", hostId = "cert_test")
+        val automatic = resolver.resolve("cert_test", profile).getOrThrow()
+        assertEquals("192.168.1.3:4433", automatic.hostAddress)
+        assertEquals(listOf("100.66.0.5:4455", "192.168.1.3:4433"), automatic.hostAddressCandidates)
+        val remote = resolver.resolve("cert_test", profile.copy(tailscaleEnabled = true)).getOrThrow()
+        assertEquals("100.66.0.5:4455", remote.hostAddress)
+        assertTrue(remote.hostAddressCandidates.isEmpty())
+        assertEquals("pinned-der", remote.hostCertB64)
+    }
+
+    @Test
     fun explicitTailnetChoiceDoesNotReturnSavedLanPairing() = runBlocking {
         val initial = LuminaConfig()
         val repository = PairingConfig(

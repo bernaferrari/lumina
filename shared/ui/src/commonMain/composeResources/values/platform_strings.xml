@@ -21,7 +21,7 @@
     <string name="platform_quit">Quit</string>
     <string name="platform_pair_a_device">Pair a device</string>
     <string name="platform_couldn_t_save_pairing_file">Couldn’t save pairing file.</string>
-    <string name="platform_on_the_other_device_choose_add">On the other device, choose Add computer → Address or invitation, then paste the invitation.</string>
+    <string name="platform_on_the_other_device_choose_add">On the other device, choose Add computer → ID or address, then paste the invitation.</string>
     <string name="platform_anyone_with_this_invitation_can_connect">Anyone with this invitation can connect. Send it privately.</string>
     <string name="platform_save_as_file">Save as file…</string>
     <string name="platform_invitation_copied">Invitation copied</string>
@@ -50,4 +50,6 @@
     <string name="platform_dismiss_notice">Dismiss notice</string>
     <string name="platform_couldn_t_start_screen_sharing">Couldn’t start screen sharing</string>
     <string name="platform_ios_can_share_your_screen_controlling">iOS can share your screen. Controlling this iPhone from another device is limited by platform policy.</string>
+    <string name="settings_tailscale_external">Connect both devices in the Tailscale app. In Add computer, use an invitation with the computer’s Tailscale address.</string>
+    <string name="platform_direct_sharing_only">The connection server is unavailable. Use a local or Tailscale address to connect.</string>
 </resources>

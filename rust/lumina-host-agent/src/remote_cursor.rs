@@ -4,8 +4,18 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::watch;
 static PRESENTATION: OnceLock<Option<&'static str>> = OnceLock::new();
 
-pub(crate) fn configure(args: &crate::cli::Args) {
+pub(crate) fn configure(args: &mut crate::cli::Args) {
+    normalize_mode(args);
+
     let _ = PRESENTATION.set(configured_presentation(args, embedded_capture_qualified()));
+}
+
+fn normalize_mode(args: &mut crate::cli::Args) {
+    // The metadata producer only runs on Linux. Both macOS screen backends
+    // can put the pointer into the captured image instead.
+    if cfg!(target_os = "macos") && args.cursor_mode == crate::cli::CursorMode::Local {
+        args.cursor_mode = crate::cli::CursorMode::Embedded;
+    }
 }
 
 fn configured_presentation(args: &crate::cli::Args, embeds_cursor: bool) -> Option<&'static str> {
@@ -22,8 +32,8 @@ fn configured_presentation(args: &crate::cli::Args, embeds_cursor: bool) -> Opti
 
 /// Qualify the selected routing path, not just the operator's requested mode.
 /// Keep Linux detection identical to lumina-capture/backend/linux_session.rs:
-/// that route exclusively opens WlrBackend and refuses X11 fallback. Other
-/// backends are unverified; even macos-hw SCK can fall back to cursor-free scrap.
+/// that route exclusively opens WlrBackend and refuses X11 fallback.
+/// On macOS both ScreenCaptureKit and Quartz honor show_cursor.
 fn embedded_capture_qualified() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -33,7 +43,7 @@ fn embedded_capture_qualified() -> bool {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        false
+        cfg!(target_os = "macos")
     }
 }
 
@@ -134,6 +144,20 @@ mod presentation_tests {
         assert!(!hyprland_capture_qualified(None, Some("KDE")));
         assert!(!hyprland_capture_qualified(None, Some("X-Cinnamon")));
         assert!(!hyprland_capture_qualified(None, None));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_falls_back_to_visible_cursor_pixels() {
+        let mut args =
+            crate::cli::Args::try_parse_from(["lumina-host-agent", "--cursor-mode", "local"])
+                .unwrap();
+        normalize_mode(&mut args);
+        assert_eq!(args.cursor_mode, crate::cli::CursorMode::Embedded);
+        assert_eq!(
+            configured_presentation(&args, embedded_capture_qualified()),
+            Some("embedded")
+        );
     }
 
     #[test]

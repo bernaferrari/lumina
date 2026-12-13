@@ -1,5 +1,7 @@
 package com.lumina.ui.platform
 
+internal expect val canDetectTailscale: Boolean
+
 expect val supportsHostNotificationSetting: Boolean
 
 /** Whether this device can share its screen to remote viewers. */

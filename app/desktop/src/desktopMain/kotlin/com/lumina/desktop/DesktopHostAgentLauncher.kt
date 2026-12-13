@@ -1,6 +1,7 @@
 package com.lumina.desktop
 
 import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.model.ConnectivitySettings
 import com.lumina.domain.model.StreamingSettings
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.platform.resolveHostCertPath
@@ -21,9 +22,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -83,9 +86,12 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     @Volatile
     private var hostProcess: Process? = null
 
-    /** True between launching the agent and it reporting readiness (or dying). */
     @Volatile
-    private var starting = false
+    private var launchedRelay: DesktopRelayRoute? = null
+
+    override fun sharingRelayId(settings: ConnectivitySettings): String? =
+        launchedRelay?.matchingId(settings)
+
     private val linux = System.getProperty("os.name").lowercase().contains("linux")
     override val continuesInBackground: Boolean get() = linux
     private val runtime = if (linux) {
@@ -131,7 +137,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                     val current = listOf("state.json", "config.json").map { name ->
                         runCatching { Files.getLastModifiedTime(File(runtime, name).toPath()) }.getOrNull()
                     }
-                    if (_isRunning.value || starting || current != observed) refreshStatus()
+                    if (_isRunning.value || current != observed) refreshStatus()
                     observed = current
                 } else {
                     refreshStatus()
@@ -169,6 +175,10 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         return output
     }
     override suspend fun refreshStatus() = withContext(Dispatchers.IO) {
+        mutex.withLock { refreshStatusLocked() }
+    }
+
+    private fun refreshStatusLocked() {
         suspendRunCatching {
             if (linux) {
                 val executable = HostAgentLauncher.statusBinaryPath()
@@ -181,7 +191,11 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 }
                 val state = Json.parseToJsonElement(runCommand(listOf("share", "status"), executable).trim()).jsonObject
                 _port.value = state["port"]?.jsonPrimitive?.intOrNull ?: 4433
-                _isRunning.value = state["running"]?.jsonPrimitive?.booleanOrNull == true
+                val running = state["running"]?.jsonPrimitive?.booleanOrNull == true
+                // The service can outlive the UI and may have started with a different registration.
+                launchedRelay = if (running) linuxSharingRelay(File(runtime, "config.json")) else null
+                _isRunning.value = running
+                _statusMessage.value = if (running) hostReadinessWarning(state) else null
                 _nearbyEnabled.value = state["nearbyEnabled"]?.jsonPrimitive?.booleanOrNull != false
                 _nearbyReady.value = state["nearbyReady"]?.jsonPrimitive?.booleanOrNull == true
                 _fingerprint.value = state["fingerprint"]?.jsonPrimitive?.contentOrNull?.takeIf { _isRunning.value }
@@ -198,6 +212,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 _isRunning.value = process?.isAlive == true && state?.get("pid")?.jsonPrimitive?.longOrNull == process.pid()
                 _nearbyReady.value = _isRunning.value && state?.get("nearbyReady")?.jsonPrimitive?.booleanOrNull == true
                 if (_isRunning.value) _port.value = state?.get("port")?.jsonPrimitive?.intOrNull ?: 4433
+                _statusMessage.value = state?.takeIf { _isRunning.value }?.let(::hostReadinessWarning)
                 _fingerprint.value = state?.get("fingerprint")?.jsonPrimitive?.contentOrNull?.takeIf { _isRunning.value }
             }
         }.onSuccess {
@@ -212,15 +227,11 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 _isRunning.value = false
                 _nearbyReady.value = false
                 _fingerprint.value = null
-                starting = false
             }
             val message = it.message ?: "Couldn’t check sharing status."
             lastPollError = message
             _statusMessage.value = message
         }
-        // 'starting' ends once the agent reports readiness, the child died,
-        // or (linux) the daemon answered at all.
-        if (linux || _isRunning.value || hostProcess?.isAlive != true) starting = false
     }
     override suspend fun setNearbyEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -231,19 +242,19 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     }
     override suspend fun startFromSettings(streaming: StreamingSettings) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (_isRunning.value || hostProcess?.isAlive == true || starting) {
-                _statusMessage.value = "Sharing is already starting…"
-                return@withLock
+            if (!linux && hostProcess?.isAlive == true) {
+                // A retry after the first readiness timeout must wait for the same listener.
+                return@withLock awaitChildReadiness()
             }
+            if (linux && _isRunning.value) return@withLock
             _statusMessage.value = null
             val app = configRepository.getConfig()
-            app.connectivity.relayDeviceToken?.takeIf { it.isNotBlank() }?.let { privateWrite(File(runtime, "relay-token"), it) }
+            val relay = app.connectivity.registeredDesktopRelay()
+            relay?.relayDeviceToken?.let { privateWrite(File(runtime, "relay-token"), it) }
             var config = HostAgentLauncher.Config.fromStreaming(streaming).copy(
-                relayUrl = app.connectivity.relayUrl,
-                relayDeviceId = app.connectivity.relayDeviceId,
-                relayDeviceTokenFile = app.connectivity.relayDeviceToken?.takeIf {
-                    it.isNotBlank()
-                }?.let { File(runtime, "relay-token").path },
+                relayUrl = relay?.relayUrl,
+                relayDeviceId = relay?.relayDeviceId,
+                relayDeviceTokenFile = relay?.let { File(runtime, "relay-token").path },
                 onDisconnect = app.security.onDisconnectAction,
                 audio = app.features.sessionAudio,
                 idleTimeoutMinutes = app.security.idleTimeoutMinutes,
@@ -253,14 +264,9 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 allowTheme = app.features.hostAllowTheme,
                 allowSystem = app.features.hostAllowSystem,
             )
-            starting = true
             if (linux) {
-                try {
-                    runCommand(listOf("share", "start", "--") + HostAgentLauncher.buildArguments(config))
-                } catch (failure: Throwable) {
-                    starting = false
-                    throw failure
-                }
+                val routing = linuxRoutingArguments(runtime, relay)
+                runCommand(listOf("share", "start", "--") + HostAgentLauncher.buildArguments(config) + routing)
             } else {
                 runtime.mkdirs()
                 File(runtime, "state.json").delete()
@@ -280,6 +286,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                     updateLease.close()
                     throw failure
                 }
+                launchedRelay = relay?.let { DesktopRelayRoute(it.relayUrl, it.relayDeviceId) }
                 hostProcess = process
                 // A failed log reader must not release update protection while
                 // the sharing process is still alive.
@@ -291,27 +298,42 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                     process.waitFor()
                     refreshStatus()
                 }
+                return@withLock awaitChildReadiness()
             }
-            repeat(30) {
-                refreshStatus()
-                if (_isRunning.value) return@withLock
-                delay(100)
+            awaitSharingReadiness {
+                refreshStatusLocked()
+                _isRunning.value
             }
-            error("Sharing is still starting. Check sharing status in a moment.")
         }
     }
-    override suspend fun exportPairing(address: String, output: File) = withContext(Dispatchers.IO) {
-        check(_isRunning.value) { "Start sharing first." }
-        if (linux) {
-            runCommand(listOf("share", "pair", "--address", address, "--output", output.absolutePath))
-        } else {
-            val app = configRepository.getConfig()
-            app.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let {
-                privateWrite(File(runtime, "relay-routing-password"), it)
-            }
-            runCommand(desktopPairingArguments(runtime, address, output, app))
+    private suspend fun awaitChildReadiness() = awaitSharingReadiness {
+        refreshStatusLocked()
+        check(hostProcess?.isAlive == true) {
+            "The sharing host stopped before it was ready. Check screen recording permissions and try again."
         }
-        Unit
+        _isRunning.value
+    }
+
+    override suspend fun exportPairing(address: String, output: File) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            check(_isRunning.value && (linux || hostProcess?.isAlive == true)) { "Start sharing first." }
+            if (linux) {
+                runCommand(listOf("share", "pair", "--address", address, "--output", output.absolutePath))
+            } else {
+                val app = configRepository.getConfig()
+                val relay = app.connectivity.takeIf { sharingRelayId(it) != null }
+                val invitation = if (relay == null) {
+                    app.copy(connectivity = app.connectivity.copy(relayDeviceId = null))
+                } else {
+                    app
+                }
+                relay?.relayDevicePassword?.takeIf { it.isNotBlank() }?.let {
+                    privateWrite(File(runtime, "relay-routing-password"), it)
+                }
+                runCommand(desktopPairingArguments(runtime, address, output, invitation))
+            }
+            Unit
+        }
     }
     override suspend fun stopSharing() = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -326,10 +348,11 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                     }
                 }
                 hostProcess = null
+                launchedRelay = null
             }
+            _fingerprint.value = null
             _isRunning.value = false
             _nearbyReady.value = false
-            starting = false
             _statusMessage.value = null
         }
     }
@@ -360,4 +383,56 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         }
         hostProcess = null
     }
+}
+
+// Passing just --relay makes the agent register again before opening its direct listener.
+// The desktop owns registration. A failed registration must leave direct sharing usable.
+internal fun ConnectivitySettings.registeredDesktopRelay(): ConnectivitySettings? = takeIf {
+    !relayUrl.isNullOrBlank() && !relayDeviceToken.isNullOrBlank() &&
+        relayDeviceId?.let { id -> id.length == 9 && id.all { it in '0'..'9' } } == true
+}
+
+internal fun linuxRoutingArguments(runtime: File, relay: ConnectivitySettings?): List<String> {
+    val password = relay?.relayDevicePassword?.takeIf { it.isNotBlank() } ?: return emptyList()
+    val file = File(runtime, "relay-routing-password")
+    writePrivateTextAtomic(file, password)
+    return listOf("--relay-routing-password-file", file.path)
+}
+
+internal fun linuxSharingRelay(config: File): DesktopRelayRoute? = runCatching {
+    val arguments = Json.parseToJsonElement(config.readText()).jsonObject.getValue("arguments").jsonArray
+        .map { it.jsonPrimitive.content }
+    fun value(flag: String) = arguments.indexOf(flag).takeIf { it >= 0 }?.let { arguments.getOrNull(it + 1) }
+    DesktopRelayRoute(value("--relay") ?: return null, value("--relay-device-id") ?: return null)
+}.getOrNull()
+
+internal fun hostReadinessWarning(state: JsonObject): String? {
+    val screen = state["screenCaptureAllowed"]?.jsonPrimitive?.booleanOrNull
+    val input = state["postEventsAllowed"]?.jsonPrimitive?.booleanOrNull
+    val permissions = listOfNotNull(
+        "Screen & System Audio Recording".takeIf { screen == false },
+        "Accessibility".takeIf { input == false },
+    )
+    if (permissions.isNotEmpty()) {
+        return "In System Settings → Privacy & Security, allow Lumina under ${permissions.joinToString(" and ")}. Then restart sharing."
+    }
+    return if (state["videoState"]?.jsonPrimitive?.contentOrNull == "failed") {
+        "Screen capture failed. Check the display and recording permissions, then restart sharing."
+    } else {
+        null
+    }
+}
+
+internal data class DesktopRelayRoute(val url: String?, val id: String?) {
+    fun matchingId(settings: ConnectivitySettings): String? = settings.registeredDesktopRelay()
+        ?.takeIf { it.relayUrl == url && it.relayDeviceId == id }
+        ?.relayDeviceId
+}
+
+internal suspend fun awaitSharingReadiness(ready: () -> Boolean) {
+    repeat(30) {
+        if (ready()) return
+        delay(100)
+    }
+    check(ready()) { "Sharing is still starting. Check sharing status in a moment." }
 }

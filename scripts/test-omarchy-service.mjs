@@ -12,7 +12,7 @@ function service() {
     setProperty(i, key, value) { this.rows[i][key] = value; },
   };
   const c = vm.createContext({
-    installed: true, asking: null, devices: [], pairedDevicesModel: model,
+    installed: true, port: 4433, fingerprint: "", tailscaleIp: "", lanIp: "", _addressesKnown: false, statusError: "", pairingError: "", asking: null, devices: [], pairedDevicesModel: model,
     _answeredQuestionId: "", _answerQuestion: null, actionStatus: "", lastError: "",
     _desired: -1, serviceActive: false, forgettingId: "", agent: "lumina-host-agent", actionProcess: { running: false },
     running: false, pairingVisible: false, pairLink: "", pairRows: [], pairing: false,
@@ -29,7 +29,9 @@ function service() {
   c.Qt = { callLater: fn => c.later.push(fn) };
   const active = source.match(/readonly property bool active: (.+)/)[1];
   Object.defineProperty(c, "active", { get: () => vm.runInContext(active, c) });
-  for (const name of ["refresh", "refreshStatus", "parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction", "runUpdate", "update", "finishUpdate",
+  const summary = source.match(/readonly property string summary: \{([\s\S]*?)\n  \}/)[1];
+  Object.defineProperty(c, "summary", { get: () => vm.runInContext(`(function(){${summary}})()`, c) });
+  for (const name of ["statusUnavailable", "refresh", "refreshStatus", "parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "parseAddresses", "renewForRouteChange", "setNearby", "runAction", "runUpdate", "update", "finishUpdate",
     "copy", "start", "stop", "toggleSharing", "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
     const match = source.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
     assert.ok(match, name);
@@ -43,6 +45,92 @@ function test(name, run) {
   try { run(); console.log(`PASS: ${name}`); }
   catch (e) { failures++; console.error(`FAIL: ${name}: ${e.message}`); }
 }
+test("nearby discovery follows the host and cannot interrupt a viewer or pending request", () => {
+  const c = service();
+  c.parseStatus('{"running":true,"nearbyEnabled":true,"nearbyReady":true,"viewers":1}');
+  assert.equal(c.nearbyReady, true);
+  c.setNearby(false);
+  assert.equal(c.actionProcess.running, false);
+  c.parseStatus('{"running":true,"asking":{"id":"phone"}}');
+  c.setNearby(false);
+  assert.equal(c.actionProcess.running, false);
+  c.parseStatus('{"running":true,"nearbyEnabled":true,"nearbyReady":false}');
+  assert.equal(c.nearbyReady, false);
+  c.setNearby(false);
+  assert.equal(c.nearbyEnabled, false);
+  assert.equal(c.actionProcess.command.join(" "), "env LUMINA_AGENT=lumina-host-agent lumina-omarchy nearby off");
+});
+
+test("status loss invalidates invitations and recovery renews the open panel", () => {
+  const c = service();
+  c.parseStatus('{"running":true}');
+  assert.equal(c.summary, "Ready for a connection");
+  c.pairingVisible = true;
+  c.pairLink = "old";
+  c.statusUnavailable("Timed out");
+  assert.equal(c.summary, "Status unavailable");
+  assert.equal(c.pairLink, "");
+  c.ensurePairing();
+  c.setNearby(false);
+  assert.equal(c.pairProcess.running, false);
+  assert.equal(c.actionProcess.running, false);
+  c.parseStatus('{"running":true}');
+  assert.equal(c.summary, "Ready for a connection");
+  assert.equal(c.pairProcess.running, true);
+});
+
+test("a partial status cannot turn a running share off or hide an action failure", () => {
+  const c = service();
+  c.parseStatus('{"running":true,"port":4435}');
+  c.lastError = "Could not start nearby discovery";
+  for (const text of ["", "{}", "null", '{"running":"false"}', '{"running":false,"port":65536}']) {
+    c.parseStatus(text);
+    assert.equal(c.running, true);
+    assert.equal(c.port, 4435);
+    assert.ok(c.statusError);
+  }
+  c.parseStatus('{"running":true,"port":4435}');
+  assert.equal(c.statusError, "");
+  assert.match(c.lastError, /nearby discovery/);
+});
+
+test("network transitions refresh the visible QR exactly once and discard stale completions", () => {
+  const c = service();
+  c.running = true; c.pairingVisible = true;
+  c.parseAddresses("lan\t192.168.0.2");
+  c.pair();
+  c.parseAddresses("lan\t192.168.0.3");
+  c.pairProcess.running = false;
+  c.finishPairing(0, "link\told", "");
+  c.later.splice(0).forEach(fn => fn());
+  assert.equal(c.pairLink, "");
+  assert.equal(c.pairProcess.running, true);
+  c.pairProcess.running = false;
+  c.finishPairing(0, "link\tfresh", "");
+  c.parseAddresses("lan\t192.168.0.3");
+  assert.equal(c.pairLink, "fresh");
+  assert.equal(c.pairProcess.running, false);
+  c.parseAddresses("lan\t192.168.0.3\ntailscale\t100.107.85.3");
+  assert.equal(c.pairLink, "");
+  assert.equal(c.pairProcess.running, true);
+});
+
+test("an external sharing restart retires the old port and QR", () => {
+  const c = service();
+  c.parseStatus('{"running":true,"port":4433}');
+  c.pairingVisible = true; c.pairLink = "old";
+  c.parseStatus('{"running":true,"port":4435}');
+  assert.equal(c.port, 4435);
+  assert.equal(c.pairLink, "");
+  assert.equal(c.pairProcess.running, true);
+});
+
+test("a starting listener has no copyable address", () => {
+  const c = service(); c.serviceActive = true; c.pairingVisible = true; c.clipboard = { running: false };
+  c.copy("100.107.85.3:4433");
+  assert.equal(c.clipboard.running, false);
+});
+
 test("a starting service can be stopped before capture is ready", () => {
   const c = service();
   c.parseStatus('{"running":false,"serviceActive":true}');
@@ -130,7 +218,19 @@ test("busy action cannot replace the device being forgotten", () => {
 });
 test("malformed refresh preserves the current device list", () => {
   const c = service(); c.parseDevices('[{"id":"one","name":"iPad"}]');
-  const devices = c.devices; c.parseDevices('invalid'); assert.equal(c.devices, devices);
+  const devices = c.devices;
+  c.forgettingId = "one";
+  for (const bad of ['invalid', '', '[{"id":"two"},null]', '[{"id":"two"},{"id":"two"}]', '[{}]']) {
+    c.parseDevices(bad);
+    assert.equal(c.devices, devices);
+    assert.equal(c.pairedDevicesModel.count, 1);
+    assert.equal(c.pairedDevicesModel.get(0).deviceId, "one");
+    assert.equal(c.forgettingId, "one");
+    assert.ok(c.devicesError);
+  }
+  c.parseDevices("[]");
+  assert.equal(c.devicesError, "");
+  assert.equal(c.forgettingId, "");
 });
 test("unknown last use has honest copy", () => {
   assert.equal(service().lastUsedLabel({}), "Last use unavailable");
@@ -188,6 +288,15 @@ test("an invitation renews before the host expires it while the panel stays open
   assert.equal(c.pairLink, 'new-credential');
   assert.match(source, /running:\s*root\.pairingVisible && root\._pairExpiresAtMs > 0/);
 });
+test("an empty success cannot replace a valid invitation during renewal", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  c.pairProcess.running = false; c.finishPairing(0, 'link\tfirst-credential\n0101', '');
+  c.clock.now += 9 * 60 * 1000; c.expirePairing();
+  c.pairProcess.running = false; c.finishPairing(0, '', '');
+  assert.equal(c.pairLink, 'first-credential');
+  assert.equal(c._pairExpiresAtMs, c.clock.now + 15000);
+});
+
 test("renewal failure keeps the existing QR until it actually expires", () => {
   const c = service(); c.running = true; c.pairingVisible = true; c.pair();
   c.pairProcess.running = false; c.finishPairing(0, 'link\tfirst-credential\n0101', '');

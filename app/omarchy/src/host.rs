@@ -65,6 +65,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Share(bool),
+    Nearby(bool),
     Forget(String),
     Panel,
     Viewer,
@@ -75,8 +76,13 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 // GNU coreutils is part of Omarchy. Apply the timeout to the process group,
 // including any systemctl children, without blocking GPUI's foreground thread.
 fn run(program: &str, args: &[&str]) -> Result<Vec<u8>> {
+    let budget = if matches!(args, ["share", "status"] | ["share", "devices", "--json"]) {
+        "5s"
+    } else {
+        "20s"
+    };
     let output = Command::new("timeout")
-        .args(["--kill-after=2s", "20s", program])
+        .args(["--kill-after=2s", budget, program])
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -130,6 +136,7 @@ pub fn perform(action: Action) -> Result<()> {
             "lumina-host-agent",
             &["share", if on { "start" } else { "stop" }],
         )?,
+        Action::Nearby(on) => run("lumina-omarchy", &["nearby", if on { "on" } else { "off" }])?,
         Action::Forget(id) => run("lumina-host-agent", &["share", "forget", "--", &id])?,
         Action::Panel => run("omarchy-shell", &["lumina", "open"])?,
         Action::Viewer => {

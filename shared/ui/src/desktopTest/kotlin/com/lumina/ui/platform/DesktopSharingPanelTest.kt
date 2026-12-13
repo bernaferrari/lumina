@@ -11,6 +11,7 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.onb_start_sharing
 import com.lumina.ui.res.platform_pair_a_device
 import com.lumina.ui.res.platform_visible_nearby
+import com.lumina.ui.res.session_diagnostic_codec_unavailable
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
@@ -77,7 +78,7 @@ class DesktopSharingPanelTest {
                 val scene = ImageComposeScene(width, height) {
                     LuminaTheme(colorSchemeOverride = omarchyWebsiteThemes.single { it.id == "gruvbox" }.colorScheme()) {
                         DesktopSharingPanel(
-                            running = running, nearbyEnabled = true,
+                            running = running, nearbyEnabled = true, nearbyReady = false,
                             tailscaleAddress = "100.74.12.5",
                             connectionCode = null, busy = false, error = null,
                             fingerprint = "9f2c41aa07be3d11c4e8905f6ad27b3c11e0f4a98d2c7b6e5f1a0c3d9e8b7a6f",
@@ -117,6 +118,7 @@ class DesktopSharingPanelTest {
                     assertTrue(texts().contains(if (running) "100.74.12.5" else "Connected"), "Tailscale is always shown as a status")
                     assertTrue(texts().none { it.length > 70 }, "No sentences to read: ${texts().filter { it.length > 70 }}")
                     if (running) {
+                        assertTrue(l10n(Res.string.session_diagnostic_codec_unavailable) in texts())
                         assertFalse(texts().any { it.startsWith("9F2C 41AA") }, "The security code waits behind a link")
                         nodes.first {
                             it.config.getOrNull(SemanticsActions.OnClick) != null &&

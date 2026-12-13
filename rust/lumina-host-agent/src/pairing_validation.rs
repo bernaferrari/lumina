@@ -103,6 +103,12 @@ mod tests {
         .unwrap();
         crate::pairing_cli::export_pairing_profile(&args, &identity, &mut store).unwrap();
         let compact = std::fs::read_to_string(&output).unwrap();
+        assert!(
+            url::Url::parse(compact.trim())
+                .unwrap()
+                .query_pairs()
+                .any(|(key, value)| key == "o" && value == std::env::consts::OS)
+        );
         let reopened =
             DeviceTrustStore::load_or_migrate(&trust, identity.cert().as_ref(), None).unwrap();
         verify(compact.trim(), &reopened, identity.cert().as_ref()).unwrap();

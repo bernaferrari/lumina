@@ -22,7 +22,7 @@
     <string name="platform_quit">[Ǫûîţ öñé]</string>
     <string name="platform_pair_a_device">[Þåîŕ å đéṽîçé öñé]</string>
     <string name="platform_couldn_t_save_pairing_file">[Çöûļđñ’ţ šåṽé þåîŕîñĝ ƒîļé. öñé ţŵö ţĥŕéé]</string>
-    <string name="platform_on_the_other_device_choose_add">[Öñ ţĥé öţĥéŕ đéṽîçé, çĥööšé Åđđ çöɱþûţéŕ → Åđđŕéšš öŕ îñṽîţåţîöñ, ţĥéñ þåšţé ţĥé îñṽîţåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="platform_on_the_other_device_choose_add">[Öñ ţĥé öţĥéŕ đéṽîçé, çĥööšé Åđđ çöɱþûţéŕ → ÎĐ öŕ åđđŕéšš, ţĥéñ þåšţé ţĥé îñṽîţåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="platform_anyone_with_this_invitation_can_connect">[Åñýöñé ŵîţĥ ţĥîš îñṽîţåţîöñ çåñ çöññéçţ. Šéñđ îţ þŕîṽåţéļý. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="platform_save_as_file">[Šåṽé åš ƒîļé… öñé]</string>
     <string name="platform_invitation_copied">[Îñṽîţåţîöñ çöþîéđ öñé ţŵö]</string>
@@ -51,4 +51,6 @@
     <string name="platform_dismiss_notice">[Đîšɱîšš ñöţîçé öñé ţŵö]</string>
     <string name="platform_couldn_t_start_screen_sharing">[Çöûļđñ’ţ šţåŕţ šçŕééñ šĥåŕîñĝ öñé ţŵö ţĥŕéé]</string>
     <string name="platform_ios_can_share_your_screen_controlling">[îÖŠ çåñ šĥåŕé ýöûŕ šçŕééñ. Çöñţŕöļļîñĝ ţĥîš îÞĥöñé ƒŕöɱ åñöţĥéŕ đéṽîçé îš ļîɱîţéđ ƀý þļåţƒöŕɱ þöļîçý. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="settings_tailscale_external">[Çöññéçţ ƀöţĥ đéṽîçéš îñ ţĥé Ţåîļšçåļé åþþ. Îñ Åđđ çöɱþûţéŕ, ûšé åñ îñṽîţåţîöñ ŵîţĥ ţĥé çöɱþûţéŕ’š Ţåîļšçåļé åđđŕéšš. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
+    <string name="platform_direct_sharing_only">[Ţĥé çöññéçţîöñ šéŕṽéŕ îš ûñåṽåîļåƀļé. Ûšé å ļöçåļ öŕ Ţåîļšçåļé åđđŕéšš ţö çöññéçţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
 </resources>

@@ -30,7 +30,7 @@ jobs:
       - name: Install Wayland and software rendering dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers fonts-dejavu-core
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers fonts-dejavu-core python3-pil
       - name: Build and test Lumina Sharing
         run: |
           bash sdk.sh
@@ -39,9 +39,14 @@ jobs:
           cargo test --locked --features snap
       - name: Render a synthetic session without a display
         run: |
-          export OMARCHY_UI_THEME_DIR="$PWD/target/omarchy-ui/fixtures/themes/tokyo-night"
-          cargo run --locked --features snap -- --snap "$RUNNER_TEMP/lumina.png"
-          test -s "$RUNNER_TEMP/lumina.png"
+          for theme in tokyo-night catppuccin-latte; do
+            export OMARCHY_UI_THEME_DIR="$PWD/target/omarchy-ui/fixtures/themes/$theme"
+            for height in 440 734; do
+              preview="$RUNNER_TEMP/$theme-$height.png"
+              cargo run --locked --features snap -- --snap "$preview" --size "520x$height"
+              /usr/bin/python3 check-preview.py "$preview" "$height"
+            done
+          done
 
   website:
     name: Product website and user documentation

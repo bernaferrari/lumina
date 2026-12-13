@@ -1,5 +1,7 @@
 package com.lumina.ui.platform
 
+internal actual val canDetectTailscale: Boolean = true
+
 actual val supportsHostNotificationSetting: Boolean = true
 
 actual val supportsHostMode: Boolean = true

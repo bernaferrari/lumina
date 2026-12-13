@@ -189,7 +189,7 @@ async fn main() -> anyhow::Result<()> {
     ));
     let display_index = Arc::new(display_selection::DisplaySelection::new(args.display));
     let _ = display_index.current_output();
-    remote_cursor::configure(&args);
+    remote_cursor::configure(&mut args);
     if !args.companion_only && args.cursor_mode == CursorMode::Local {
         remote_cursor::start(display_index.clone());
     }

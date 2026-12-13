@@ -28,6 +28,26 @@ class AdaptiveQualityControllerTest {
 
     private fun metrics(latencyMs: Double, packetLoss: Double = 0.0) = StreamMetrics(latencyMs = latencyMs, packetLoss = packetLoss)
 
+    @Test
+    fun stableDistancePreservesTextResolutionButQueuePressureStillDegrades() {
+        val (controller, _) = capturingController()
+        val smooth = StreamMetrics(latencyMs = 155.0, deliveredFps = 30.0, presentedFps = 30.0, queueCapacity = 4)
+        repeat(15) { controller.updateMetrics(smooth.copy(latencyMs = 155.0 + it % 4)) }
+        assertEquals(AdaptiveQualityLevel.GOOD, controller.level.value)
+        repeat(4) { controller.updateMetrics(smooth.copy(queueDepth = 4)) }
+        assertEquals(AdaptiveQualityLevel.POOR, controller.level.value)
+    }
+
+    @Test
+    fun steadyRttDoesNotExcuseLossOrStalledPresentation() {
+        val sample = StreamMetrics(latencyMs = 155.0, deliveredFps = 30.0, presentedFps = 30.0)
+        for (bad in listOf(sample.copy(packetLoss = 0.08), sample.copy(presentedFps = 3.0))) {
+            val (controller, _) = capturingController()
+            repeat(3) { controller.updateMetrics(bad) }
+            assertEquals(AdaptiveQualityLevel.POOR, controller.level.value)
+        }
+    }
+
     private fun configOf(level: AdaptiveQualityLevel) = EmittedConfig(level.bitrateKbps, level.maxFps, level.width, level.height)
 
     @Test

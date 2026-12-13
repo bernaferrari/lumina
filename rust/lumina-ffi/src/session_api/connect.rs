@@ -120,7 +120,8 @@ pub(super) async fn resolve_host_endpoints(
     .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let mut addresses: Vec<_> = addresses.collect();
     addresses.sort_by_key(|address| address.is_ipv6());
-    addresses.dedup();
+    let mut seen = std::collections::HashSet::new();
+    addresses.retain(|address| seen.insert(*address));
     addresses.truncate(MAX_ENDPOINT_CANDIDATES);
     if addresses.is_empty() {
         return Err(LuminaFfiError::ConnectionFailed);
@@ -137,17 +138,49 @@ pub(super) async fn resolve_host_route_candidates(
     if hints.is_empty() {
         return resolve_host_endpoints(endpoint).await;
     }
+    // Resolve unique names concurrently. Sequential three-second lookups
+    // could consume the entire twelve-second handshake budget before QUIC.
+    let mut names = Vec::new();
+    for hint in hints
+        .iter()
+        .take(MAX_ENDPOINT_CANDIDATES)
+        .map(String::as_str)
+    {
+        if !hint.is_empty() && !names.contains(&hint) {
+            names.push(hint);
+        }
+    }
+    if let Some(primary) = endpoint
+        && !names.contains(&primary)
+    {
+        names.truncate(MAX_ENDPOINT_CANDIDATES - 1);
+        names.push(primary);
+    }
+    let mut pending = tokio::task::JoinSet::new();
+    for (index, &hint) in names.iter().enumerate() {
+        let name = hint.to_owned();
+        pending.spawn(async move { (index, resolve_host_endpoints(Some(&name)).await) });
+    }
+    let mut results = vec![Vec::new(); names.len()];
+    while let Some(result) = pending.join_next().await {
+        if let Ok((index, Ok(addresses))) = result {
+            results[index] = addresses;
+        }
+    }
+    // Preserve preference order regardless of DNS completion order. Reserve
+    // one slot per route first, then fill spare slots with alternate IPs.
     let mut routes = Vec::new();
-    // Reserve a route for the saved endpoint even with excess hints.
-    let hints = hints.iter().take(MAX_ENDPOINT_CANDIDATES - 1);
-    for hint in hints.map(String::as_str).chain(endpoint) {
-        if let Ok(addresses) = resolve_host_endpoints(Some(hint)).await {
-            for address in addresses {
-                if !routes.contains(&address) {
-                    routes.push(address);
-                    break;
-                }
-            }
+    for addresses in &results {
+        if let Some(address) = addresses.iter().find(|address| !routes.contains(*address)) {
+            routes.push(*address);
+        }
+    }
+    for address in results.into_iter().flatten() {
+        if routes.len() == MAX_ENDPOINT_CANDIDATES {
+            break;
+        }
+        if !routes.contains(&address) {
+            routes.push(address);
         }
     }
     if routes.is_empty() {

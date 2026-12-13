@@ -1,6 +1,6 @@
 import { parseGatewayFragment, parseHostInput } from "./connect.js";
 import { parseEndpointShare, parseShareCode } from "./wormhole.js";
-import { parseEndpointPairing } from "./pairing.js";
+import { ExpiredInvitationError, parseEndpointPairing } from "./pairing.js";
 
 /**
  * Validate user entry before starting transports; field names drive accessible feedback.
@@ -36,7 +36,8 @@ export function connectionRequest({ host, password = "", gateway = "", advanced 
       }
       if (share) return { share };
       if (shortCode) return { supportCode: shortCode };
-    } catch {
+    } catch (error) {
+      if (error instanceof ExpiredInvitationError) return { field: "host-input", error: error.message };
       return { field: "host-input", error: "Paste the complete viewer link, including everything after #." };
     }
   }
@@ -47,7 +48,8 @@ export function connectionRequest({ host, password = "", gateway = "", advanced 
   }
   try {
     target ??= /^lumina:\/\//i.test(entry) ? parseEndpointPairing(entry) : parseHostInput(entry);
-  } catch {
+  } catch (error) {
+    if (error instanceof ExpiredInvitationError) return { field: "host-input", error: error.message };
     return { field: "host-input", error: /^lumina:\/\//i.test(entry)
       ? "This pairing link is invalid. Ask the computer owner for a fresh link."
       : "Enter a computer address, such as office.local, or paste its pairing link." };
@@ -57,7 +59,7 @@ export function connectionRequest({ host, password = "", gateway = "", advanced 
     return { handoff: { url: entry, label: "Open in Lumina", message: "This computer shared a direct invitation.", native: true } };
   }
   if (target.mode === "relay" || target.mode === "paired-relay") {
-    if (target.mode === "relay") return { field: "host-input", error: "Paste this computer's pairing link to connect securely." };
+    if (target.mode === "relay") return { field: "host-input", error: "A computer ID alone won’t work here. Paste the complete pairing invitation." };
     const routingPassword = target.routingPassword ?? password.trim();
     if (!routingPassword) return { field: "relay-password", error: "Enter this computer’s relay routing password, or ask its owner for a complete invitation." };
     if (routingPassword === target.credential) return { field: "relay-password", error: "Use the relay routing password, which must differ from the private pairing key." };

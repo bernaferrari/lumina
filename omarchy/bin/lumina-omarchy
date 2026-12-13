@@ -49,7 +49,7 @@ say() { printf '%s\n' "$*"; }
 fail() { printf 'lumina-omarchy: %s\n' "$*" >&2; exit 1; }
 
 status_json() { "$AGENT" share status 2>/dev/null; }
-is_sharing() { status_json | grep -q '"running":true'; }
+is_sharing() { status_json | grep -Eq '"(running|serviceActive)":true'; }
 is_nearby() { status_json | grep -q '"nearbyEnabled":true'; }
 sharing_port() { status_json | sed -n 's/.*"port":\([0-9]*\).*/\1/p' | grep . || echo 4433; }
 
@@ -137,7 +137,12 @@ install_plugin() {
       cp -rf "$SOURCE_DIR/plugin/." "$PLUGIN_DIR/" || fail "could not copy Omarchy plugin files"
     chmod +x "$PLUGIN_DIR"/bin/* || fail "could not make Omarchy plugin commands executable"
   fi
-  omarchy-shell shell rescanPlugins >/dev/null || fail "could not refresh Omarchy plugins. Open the Omarchy desktop and run lumina-omarchy install again."
+  # A manifest rescan alone can leave the previous QML running after an upgrade.
+  local refresh=rescanPlugins
+  if grep -q 'function reloadPlugins(' "${OMARCHY_PATH:-/usr/share/omarchy}/shell/shell.qml" 2>/dev/null; then
+    refresh=reloadPlugins
+  fi
+  omarchy-shell shell "$refresh" >/dev/null || fail "could not refresh Omarchy plugins. Open the Omarchy desktop and run lumina-omarchy install again."
   # `bar put` enables the widget and preserves an existing placement on reruns.
   omarchy bar put "$PLUGIN_ID" --before omarchy.tailscale || fail "could not place Lumina on the bar. Run lumina-omarchy install again after checking the Omarchy shell."
 }
@@ -400,9 +405,14 @@ cmd_pair() {
   if ! is_sharing; then
     say "Sharing is off. Starting it…"
     "$AGENT" share start || fail "couldn't start sharing"
-    sleep 1
   fi
-  local link
+  # systemd can accept a start before the listener publishes its identity.
+  local link attempt
+  for ((attempt=0; attempt<40; attempt++)); do
+    if status_json | grep -q '"running":true'; then break; fi
+    sleep 0.25
+  done
+  ((attempt < 40)) || fail "Sharing isn't ready yet. Run 'lumina-omarchy check' and try again."
   link="$("$AGENT" share pair --plain)" || fail "couldn't make a pairing link"
   clear 2>/dev/null
   say "Scan with Lumina on your phone, or paste the link into Add computer."
@@ -413,9 +423,9 @@ cmd_pair() {
   say ""
   say "$link"
   say ""
-  say "Anyone with this link can ask to connect, so send it privately."
+  say "Anyone with this link can connect. Send it privately."
   printf '%s' "$link" | wl-copy 2>/dev/null && say "(Copied to the clipboard.)"
-  read -rsn1 -p "Press any key to close." _
+  read -rsn1 -p "Press any key to close." _ || true
 }
 
 case "${1:-}" in
@@ -430,10 +440,19 @@ case "${1:-}" in
     case "${2:-}" in
       "") is_nearby ;;
       on|off)
+        state="$(status_json)" || fail "Could not check sharing status."
+        if grep -Eq '"(viewers|askingCount)":[1-9]' <<<"$state"; then
+          fail "Wait for the current session or request to end before changing discovery."
+        fi
         restart=false
-        if is_sharing; then "$AGENT" share stop && restart=true; fi
-        "$AGENT" share nearby "$2"
-        $restart && "$AGENT" share start
+        if grep -Eq '"(running|serviceActive)":true' <<<"$state"; then
+          "$AGENT" share stop || fail "Could not pause sharing."
+          restart=true
+        fi
+        result=0
+        "$AGENT" share nearby "$2" || result=$?
+        if $restart; then "$AGENT" share start || fail "Could not restart sharing."; fi
+        exit "$result"
         ;;
       toggle) if is_nearby; then "$0" nearby off; else "$0" nearby on; fi ;;
       *) fail "nearby takes on, off or toggle" ;;

@@ -38,6 +38,10 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
         stub = commands / command
         stub.write_text('#!/bin/bash\nexit 0\n')
         stub.chmod(0o755)
+    # A temporary HOME alone still reaches the logged-in desktop's user manager.
+    systemctl = commands / 'systemctl'
+    systemctl.write_text('#!/bin/bash\necho "$*" >> "$HOME/user-unit-calls"\n')
+    systemctl.chmod(0o755)
     omarchy = commands / 'omarchy'
     omarchy.write_text('#!/bin/bash\nif [[ "$1 $2" == "menu refresh" && "${FAIL_MENU_REFRESH:-0}" == 1 ]]; then exit 1; fi\nexit 0\n')
     omarchy.chmod(0o755)
@@ -46,9 +50,61 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
     agent.chmod(0o755)
     menu = home / '.config/omarchy/extensions/omarchy-menu.jsonc'
     menu.parent.mkdir(parents=True)
-    env = dict(os.environ, HOME=str(home), PATH=f'{commands}:{os.environ["PATH"]}', PYTHONDONTWRITEBYTECODE='1')
+    runtime = home / 'runtime'
+    runtime.mkdir(mode=0o700)
+    env = dict(HOME=str(home), PATH=f'{commands}:{os.environ["PATH"]}', PYTHONDONTWRITEBYTECODE='1',
+               XDG_RUNTIME_DIR=str(runtime), DBUS_SESSION_BUS_ADDRESS=f'unix:path={runtime}/bus',
+               LANG='C.UTF-8', USER='lumina-test')
     source_install = ['bash', str(REPO / 'omarchy/bin/lumina-omarchy'), 'install']
     installed = ['bash', str(home / '.local/bin/lumina-omarchy')]
+    # A user may toggle or request a pairing while the service is still starting.
+    slow = commands / 'delayed-agent'
+    slow.write_text("""#!/bin/bash
+echo "$*" >> "$HOME/actions"
+case "$2" in
+  status)
+    if (( $(grep -c 'share status' "$HOME/actions") >= 3 )) && [[ -z "$NEVER_READY" ]]; then
+      echo '{"serviceActive":true,"running":true}'
+    else
+      echo '{"serviceActive":true,"running":false}'
+    fi ;;
+  pair) echo 'test-only' ;;
+esac
+""")
+    slow.chmod(0o755)
+    for tool in ('wl-copy', 'qrencode', 'sleep', 'clear'):
+        stub = commands / tool
+        stub.write_text('#!/bin/bash\nexit 0\n')
+        stub.chmod(0o755)
+    delayed = dict(env, LUMINA_AGENT=str(slow))
+    log = home / 'actions'
+    run(source_install[:-1] + ['toggle'], delayed)
+    assert log.read_text().splitlines() == ['share status', 'share stop']
+    log.write_text('')
+    run(source_install[:-1] + ['pair'], delayed)
+    assert log.read_text().splitlines() == ['share status'] * 3 + ['share pair --plain']
+    log.write_text('')
+    run(source_install[:-1] + ['pair'], dict(delayed, NEVER_READY='1'), success=False)
+    assert 'share pair' not in log.read_text()
+    discovery = commands / 'discovery-agent'
+    discovery.write_text("""#!/bin/bash
+echo "$*" >> "$HOME/actions"
+case "$2" in
+  status) echo "$STATUS" ;;
+  nearby) exit "${NEARBY_RESULT:-0}" ;;
+esac
+""")
+    discovery.chmod(0o755)
+    for state, code, expected in [
+        ('{"running":false}', 0, ['share status', 'share nearby on']),
+        ('{"running":true}', 1, ['share status', 'share stop', 'share nearby on', 'share start']),
+        ('{"running":true,"viewers":1}', 1, ['share status']),
+        ('{"running":true,"askingCount":1}', 1, ['share status']),
+    ]:
+        log.write_text('')
+        run(source_install[:-1] + ['nearby', 'on'],
+            dict(env, LUMINA_AGENT=str(discovery), STATUS=state, NEARBY_RESULT=str(code)), success=code == 0)
+        assert log.read_text().splitlines() == expected
     for name, original in fixtures.items():
         menu.write_text(original)
         menu.chmod(0o640)
@@ -62,6 +118,7 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
         run(installed + ['install'], env)
         assert menu.read_bytes() == once, f'{name}: reinstallation must be idempotent'
         removed = run(installed + ['remove', '--yes', '--keep-pairings'], env)
+        assert '--user disable --now lumina-sharing.service' in (home / 'user-unit-calls').read_text().splitlines()
         assert f'in {home}/.config/lumina/sharing;' in removed.stdout, 'removal must identify the retained pairing directory'
         assert editor.parse(menu.read_text())[0] == expected, name
         if original.strip():

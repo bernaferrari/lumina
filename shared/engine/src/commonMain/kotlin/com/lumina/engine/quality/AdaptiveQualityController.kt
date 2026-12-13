@@ -69,6 +69,7 @@ class AdaptiveQualityController(
         resetEvidence()
         lastAutomaticChangeMs = null
         emaSeeded = false
+        window.clear()
         val cap = presetCap(preset)
         if (preset != QualityPreset.AUTO) {
             // Manual preset: lock to its fixed level.
@@ -90,6 +91,7 @@ class AdaptiveQualityController(
         // or infinity enters an EMA, finite samples cannot repair that average.
         if (!metrics.latencyMs.isFinite() || !metrics.packetLoss.isFinite()) {
             resetEvidence()
+            window.clear()
             return@withLock
         }
 
@@ -114,18 +116,42 @@ class AdaptiveQualityController(
         adapt()
     }
 
+    // Distance adds a fixed RTT even when video is arriving smoothly. Discount
+    // that floor only with sustained frame delivery, no growing queues, and
+    // low loss. Keep enough latency for GOOD (1080p/30), never force 60 fps.
+    private fun propagationAllowance(): Double {
+        if (window.size < REQUIRED_DEGRADED_SAMPLES) return 0.0
+        val baseline = window.minOf { it.latencyMs }
+        if (baseline < AdaptiveQualityLevel.GOOD.maxLatencyMs) return 0.0
+        val first = window.first()
+        val steady = window.all {
+            it.latencyMs - baseline <= 15.0 && it.packetLoss in 0.0..<0.01 &&
+                it.deliveredFps >= 10.0 && it.presentedFps >= it.deliveredFps * 0.9 &&
+                it.backpressureEvents == first.backpressureEvents &&
+                (it.queueCapacity == 0 || it.queueDepth <= it.queueCapacity / 2)
+        }
+        return if (steady) baseline - AdaptiveQualityLevel.EXCELLENT.maxLatencyMs else 0.0
+    }
+
     private fun adapt() {
         val latest = window.last()
         val now = nowMillis()
-        if (lastEvidenceMs?.let { now - it > MAX_EVIDENCE_GAP_MS } == true) resetEvidence()
+        if (lastEvidenceMs?.let { now - it > MAX_EVIDENCE_GAP_MS } == true) {
+            resetEvidence()
+            window.clear()
+            window.addLast(latest)
+        }
         lastEvidenceMs = now
         val current = _level.value
         val cap = presetCap(preset)
+        val allowance = propagationAllowance()
+        val currentDelay = (latest.latencyMs - allowance).coerceAtLeast(0.0)
+        val averageDelay = (emaLatencyMs - allowance).coerceAtLeast(0.0)
         // Both observations must support congestion: stale EMA after a single
         // RTT spike must not keep collecting downgrade evidence on healthy data.
         val downTarget = listOf(
-            levelFor(emaLatencyMs, emaPacketLoss),
-            levelFor(latest.latencyMs.coerceAtLeast(0.0), latest.packetLoss.coerceAtLeast(0.0)),
+            levelFor(averageDelay, emaPacketLoss),
+            levelFor(currentDelay, latest.packetLoss.coerceAtLeast(0.0)),
         ).minBy { it.ordinal }
         if (downTarget.ordinal > current.ordinal) {
             consecutiveStableSamples = 0
@@ -145,8 +171,8 @@ class AdaptiveQualityController(
 
         val upTarget = current.better?.takeIf { it.ordinal >= cap.ordinal }
         if (upTarget != null &&
-            upTarget.qualifies(emaLatencyMs / RECOVERY_HEADROOM, emaPacketLoss / RECOVERY_HEADROOM) &&
-            upTarget.qualifies(latest.latencyMs / RECOVERY_HEADROOM, latest.packetLoss / RECOVERY_HEADROOM)
+            upTarget.qualifies(averageDelay / RECOVERY_HEADROOM, emaPacketLoss / RECOVERY_HEADROOM) &&
+            upTarget.qualifies(currentDelay / RECOVERY_HEADROOM, latest.packetLoss / RECOVERY_HEADROOM)
         ) {
             if (stableSinceMs == null) stableSinceMs = now
             consecutiveStableSamples++

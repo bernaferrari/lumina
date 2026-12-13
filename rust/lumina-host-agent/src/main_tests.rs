@@ -238,6 +238,7 @@ fn pairing_export_keeps_endpoint_identity_and_routing_credentials_separate() {
         .decode(file.trim().strip_prefix("lumina://host?data=").unwrap())
         .unwrap();
     let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(payload["platform"].as_str(), Some(std::env::consts::OS));
     assert_eq!(payload["relayDeviceId"].as_str(), Some("123456789"));
     assert_eq!(
         payload["relayUrl"].as_str(),
@@ -722,6 +723,11 @@ fn sharing_state_publishes_honest_video_fields() {
     assert_eq!(initial["port"], serde_json::json!(9000));
     assert_eq!(initial["serviceRunning"], serde_json::json!(true));
     assert_eq!(initial["controlReady"], serde_json::json!(true));
+    #[cfg(target_os = "macos")]
+    {
+        assert!(initial["screenCaptureAllowed"].is_boolean());
+        assert!(initial["postEventsAllowed"].is_boolean());
+    }
     assert_eq!(initial["videoState"], serde_json::json!("initializing"));
     assert!(initial.get("videoFailReason").is_none());
     // Video is offered while initializing (subscribers wait for frames).

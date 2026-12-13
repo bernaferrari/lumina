@@ -9,6 +9,8 @@ assert.equal(connectionRequest({ host: "not a computer" }).field, "host-input");
 assert.equal(connectionRequest({ host: "123 456 789" }).field, "host-input");
 assert.equal(connectionRequest({ host: "123-456-789", password: "secret" }).field, "host-input");
 const directLink = "lumina://pair?n=Office&a=office.local%3A4433&f=" + "A".repeat(43) + "&c=" + "x".repeat(32) + "&d=viewer&p=view";
+assert.match(connectionRequest({ host: "123 456 789" }).error, /complete pairing invitation/);
+assert.equal(connectionRequest({ host: directLink.replace("n=Office&", "") }).field, "host-input");
 const direct = connectionRequest({ host: directLink });
 assert.equal(direct.handoff.url, directLink);
 assert.equal(direct.handoff.native, true);
@@ -27,6 +29,9 @@ assert.equal(connectionRequest({ host: complete }).password, "routing-only");
 assert.equal(connectionRequest({ host: complete }).target.relayUrl, "https://independent-relay.example");
 const expired = "lumina://host?data=" + Buffer.from(JSON.stringify({ ...pairing, expiresAtEpochMs: 1 })).toString("base64url");
 assert.equal(connectionRequest({ host: expired, password: "routing-only" }).field, "host-input");
+for (const host of [expired, location.origin + "/#pairing=" + encodeURIComponent(expired)]) {
+  assert.match(connectionRequest({ host }).error, /expired/);
+}
 for (const field of ["credential", "certificate", "relayDeviceId"]) {
   const invalid = "lumina://host?data=" + Buffer.from(JSON.stringify({ ...pairing, [field]: "invalid" })).toString("base64url");
   assert.equal(connectionRequest({ host: invalid, password: "routing-only" }).field, "host-input");

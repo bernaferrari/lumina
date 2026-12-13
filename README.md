@@ -66,7 +66,18 @@ have access to the repository, you can build the host from a checkout now.
 
 Stuck? `lumina-omarchy check` reports anything left to do. The [Omarchy setup guide](omarchy/README.md) covers permissions, removal, and command-line controls.
 
-Connect on the same network or Tailscale — the installer only opens the firewall to those. To reach a computer from elsewhere, run a [connection server yourself](docs/DISTRIBUTION.md#self-host-relay-operators). Lumina also runs on macOS, Windows, iPhone, iPad, and in the browser; the [development guide](docs/DEVELOPMENT.md#run-it) lists what each platform does.
+Connect over the same network or use Tailscale across networks. The Omarchy installer limits firewall access to those networks. You can also [host a connection server](docs/DISTRIBUTION.md#self-host-relay-operators). Lumina also runs on macOS, Windows, iPhone, iPad, and in the browser; the [development guide](docs/DEVELOPMENT.md#run-it) lists what each platform does.
+
+### Control a Mac away from home
+
+1. Connect the Mac and viewer to the same Tailscale network. Keep the Mac awake, signed in and running Lumina.
+2. Start sharing on the Mac. In **System Settings → Privacy & Security**, allow screen recording for viewing and Accessibility for mouse and keyboard control. Restart sharing after changing permissions.
+3. Choose **Pair a device**. Check that the invitation uses the Mac’s Tailscale IPv4 address and sharing port, typically `100.x.y.z:4433`. An invitation made with a home LAN address can stop working when you leave Wi-Fi. Send the new invitation privately.
+4. On the viewer, choose **Add computer → ID or address** and paste the invitation. Before leaving, switch the viewer to cellular and test typing, moving the pointer and reconnecting.
+
+If you import both a LAN invitation and a Tailscale invitation for the same Mac, Lumina remembers the latest address for each network. A relay-only invitation clears both saved addresses.
+
+If you use access rules, allow the viewer to reach the Mac’s sharing port over UDP on the tailnet. A direct Tailscale connection usually feels faster than a relayed one. See [Tailscale connection types](https://tailscale.com/docs/reference/connection-types).
 
 ## Private by default
 

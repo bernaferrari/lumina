@@ -73,6 +73,8 @@ pub use vpx_decode::*;
 // Internal engine state / helpers used across transport modules.
 #[cfg(feature = "webrtc")]
 pub(crate) use control_api::dispatch_clipboard_payload;
-pub(crate) use engine::{ENGINE, to_lumina_display};
+pub(crate) use engine::ENGINE;
+#[cfg(feature = "webrtc")]
+pub(crate) use engine::to_lumina_display;
 
 uniffi::setup_scaffolding!();

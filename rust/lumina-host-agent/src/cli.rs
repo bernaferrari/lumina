@@ -249,6 +249,10 @@ pub(crate) struct Args {
     #[arg(long, help_heading = "Network")]
     pub(crate) advertise_address: Option<String>,
 
+    /// Additional route included by automatic sharing invitations, using the same port.
+    #[arg(long, hide = true, requires = "export_pairing")]
+    pub(crate) pairing_tailscale_ip: Option<std::net::Ipv4Addr>,
+
     /// Name viewers see for this computer. Defaults to its hostname.
     #[arg(
         long,

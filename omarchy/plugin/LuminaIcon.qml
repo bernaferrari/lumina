@@ -1,9 +1,10 @@
 import QtQuick
+import QtQuick.Shapes
 import qs.Commons
 import qs.Commons as Commons
 
-// A pixel monitor drawn natively, like the Tailscale mark: hollow when sharing is
-// off, lit when it's on, and a dot in the corner while someone is watching.
+// The same open frame and four-point star as assets/icon.svg, without the
+// launcher tile or glow. Keep the frame visible when the host is offline.
 Item {
   id: root
 
@@ -18,56 +19,35 @@ Item {
   implicitWidth: iconSize
   implicitHeight: iconSize
 
-  // Leave room for the lit screen even on a compact bar.
-  readonly property int stroke: Math.max(1, Math.round(iconSize / 11))
+  Shape {
+    width: 48
+    height: 48
+    transformOrigin: Item.TopLeft
+    scale: root.iconSize / 48
+    preferredRendererType: Shape.CurveRenderer
 
-  // Screen
-  Rectangle {
-    id: screen
-    x: 0
-    y: Math.round(root.iconSize * 0.08)
-    width: root.iconSize
-    height: Math.round(root.iconSize * 0.64)
-    color: "transparent"
-    // Explicit edges keep the outline the same thickness at small bar sizes.
-    Rectangle { x: 0; y: 0; width: parent.width; height: root.stroke; color: root.color }
-    Rectangle { x: 0; y: parent.height - root.stroke; width: parent.width; height: root.stroke; color: root.color }
-    Rectangle { x: 0; y: root.stroke; width: root.stroke; height: parent.height - 2 * root.stroke; color: root.color }
-    Rectangle { x: parent.width - root.stroke; y: root.stroke; width: root.stroke; height: parent.height - 2 * root.stroke; color: root.color }
+    ShapePath {
+      strokeColor: root.color
+      strokeWidth: 6
+      capStyle: ShapePath.RoundCap
+      fillColor: "transparent"
+      PathSvg { path: "M36 3 H15 Q3 3 3 15 V36 M12 45 H33 Q45 45 45 33 V12" }
+    }
 
-    Rectangle {
-      visible: root.sharing
-      anchors.fill: parent
-      anchors.margins: root.stroke + Math.max(1, Math.round(root.iconSize / 16))
-      color: root.color
-      opacity: 0.85
+    ShapePath {
+      strokeWidth: -1
+      fillColor: root.sharing ? root.color : "transparent"
+      PathSvg { path: "M24 10 Q26 22 38 24 Q26 26 24 38 Q22 26 10 24 Q22 22 24 10 Z" }
     }
   }
 
-  // Stand
-  Rectangle {
-    x: Math.round((root.iconSize - width) / 2)
-    y: screen.y + screen.height
-    width: root.stroke
-    height: Math.max(1, root.iconSize - root.stroke - y)
-    color: root.color
-  }
-  Rectangle {
-    x: Math.round((root.iconSize - width) / 2)
-    y: root.iconSize - root.stroke
-    width: Math.round(root.iconSize * 0.5)
-    height: root.stroke
-    color: root.color
-  }
-
-  // Someone is watching
   Rectangle {
     visible: root.watched
-    width: Math.max(3, Math.round(root.iconSize * 0.34))
+    width: Math.max(4, Math.round(root.iconSize * 0.36))
     height: width
     radius: width / 2
-    x: root.iconSize - width
-    y: 0
+    anchors.right: parent.right
+    anchors.top: parent.top
     color: root.badgeColor
   }
 }

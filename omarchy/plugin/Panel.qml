@@ -25,12 +25,12 @@ Panel {
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color accent: Commons.Color.accent
-  readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property color dim: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.85)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property color barIconColor: lumina.active ? barForeground : Qt.darker(barForeground, 1.55)
 
   // Tailscale reaches it from anywhere, so it wins over the local address.
-  readonly property string address: lumina.tailscaleAddress !== "" ? lumina.tailscaleAddress : lumina.lanAddress
+  readonly property string address: lumina.statusError !== "" || !lumina.running ? "" : lumina.tailscaleAddress !== "" ? lumina.tailscaleAddress : lumina.lanAddress
 
   // Updates stay out of sight until there is one to install.
   readonly property bool updateShown: {
@@ -48,7 +48,7 @@ Panel {
       list.push({ key: "pair" })
       return list
     }
-    list.push({ key: "toggle" })
+    list.push({ key: "toggle" }, { key: "nearby" })
     if (lumina.active && lumina.pairLink) list.push({ key: "link" })
     if (lumina.active && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
@@ -89,6 +89,7 @@ Panel {
       return
     }
     if (key === "toggle") lumina.toggleSharing()
+    else if (key === "nearby") lumina.setNearby(!lumina.nearbyEnabled)
     else if (key === "link") lumina.copy(lumina.pairLink)
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
@@ -322,6 +323,20 @@ Panel {
             }
           }
 
+          ActionRow {
+            visible: lumina.installed && !lumina.asking
+            rowKey: "nearby"
+            glyph: "󰖩"
+            title: "Nearby discovery"
+            subtitle: lumina.statusError !== "" ? "Status unavailable" : lumina.viewers > 0 ? "Available after the session ends"
+              : !lumina.nearbyEnabled ? "Use an invitation or address"
+              : !lumina.running ? "Visible when sharing starts"
+              : lumina.nearbyReady ? "Visible on this network" : "Waiting for the network…"
+            isSwitch: true
+            switchedOn: lumina.nearbyEnabled
+            enabled: lumina.statusError === "" && !lumina.busy && lumina.viewers === 0 && !lumina.answerPending
+          }
+
           ConnectionRequest {
             width: parent.width
             visible: lumina.installed && !!lumina.asking
@@ -339,10 +354,11 @@ Panel {
 
           Text {
             textFormat: Text.PlainText
-            visible: lumina.actionStatus !== "" || lumina.lastError !== ""
+            readonly property string problem: lumina.lastError || lumina.statusError || lumina.devicesError
+            visible: lumina.actionStatus !== "" || problem !== ""
             width: parent.width
-            text: lumina.actionStatus !== "" ? lumina.actionStatus : lumina.lastError
-            color: lumina.lastError !== "" && lumina.actionStatus === "" ? root.urgent : root.dim
+            text: lumina.actionStatus !== "" ? lumina.actionStatus : problem
+            color: problem !== "" && lumina.actionStatus === "" ? root.urgent : root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.WordWrap
@@ -371,7 +387,7 @@ Panel {
           // Sharing: the code to scan, big enough to scan from across the desk. It steps
           // aside while someone asks to connect, so the question is all there is to read.
           Column {
-            visible: lumina.installed && lumina.active && lumina.asking === null
+            visible: lumina.installed && lumina.statusError === "" && lumina.active && lumina.running && lumina.asking === null
             width: parent.width
             spacing: Style.space(10)
             topPadding: Style.space(4)
@@ -384,8 +400,6 @@ Panel {
               height: modules > 0 || lumina.pairing ? width : Style.space(96)
               anchors.horizontalCenter: parent.horizontalCenter
               color: "transparent"
-              border.width: modules > 0 ? 0 : 1
-              border.color: root.dim
 
               PairingCode {
                 anchors.fill: parent
@@ -399,7 +413,7 @@ Panel {
                 width: parent.width - Style.space(32)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: lumina.pairing ? "Making a code…" : lumina.pairLink ? "QR code unavailable. Copy the pairing link below." : (lumina.lastError !== "" ? lumina.lastError + "\nClick to try again" : "Click for a code")
+                text: lumina.pairing ? "Making a code…" : lumina.pairLink ? "QR code unavailable. Copy the pairing link below." : (lumina.pairingError !== "" ? lumina.pairingError + "\nClick to try again" : "Click for a code")
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -498,12 +512,12 @@ Panel {
             rowKey: "app"
             glyph: "󰍹"
             title: "Open Lumina"
-            subtitle: "Sharing and remote desktop"
+            subtitle: "Manage paired devices"
             trailing: ""
           }
 
           Text {
-            visible: lumina.installed && lumina.active && lumina.asking === null && lumina.shortFingerprint !== ""
+            visible: lumina.installed && lumina.statusError === "" && lumina.active && lumina.running && lumina.asking === null && lumina.shortFingerprint !== ""
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
@@ -541,11 +555,15 @@ Panel {
     property string trailing: ""
     property string trailingReserve: ""
     property bool trailingButton: false
+    property bool isSwitch: false
+    property bool switchedOn: false
 
     width: parent ? parent.width : 0
     hasCursor: root.hasCursor(rowKey)
     onHasCursorChanged: if (hasCursor) Qt.callLater(function() { if (actionRow.hasCursor) root.reveal(actionRow) })
-    Accessible.role: Accessible.Button
+    Accessible.role: isSwitch ? Accessible.CheckBox : Accessible.Button
+    Accessible.checkable: isSwitch
+    Accessible.checked: switchedOn
     Accessible.name: title + (trailing ? ", " + trailing : "")
     Accessible.description: subtitle
     Accessible.onPressAction: if (enabled) root.activate(rowKey)
@@ -608,6 +626,15 @@ Panel {
         Layout.alignment: Qt.AlignVCenter
       }
 
+      ToggleSwitch {
+        visible: actionRow.isSwitch
+        checked: actionRow.switchedOn
+        interactive: false
+        foreground: root.foreground
+        Layout.alignment: Qt.AlignVCenter
+        Accessible.ignored: true
+      }
+
       // The row owns activation so its entire width remains clickable.
       Ui.Button {
         id: trailingAction
@@ -619,7 +646,7 @@ Panel {
         fontSize: Style.font.bodySmall
         foreground: root.foreground
         hasCursor: actionRow.hasCursor
-        bordered: true
+        bordered: false
         Accessible.ignored: true
 
         TextMetrics {

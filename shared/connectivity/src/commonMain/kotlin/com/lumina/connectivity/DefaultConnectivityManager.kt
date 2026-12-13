@@ -219,14 +219,16 @@ class DefaultConnectivityManager(
 
         connectivity.preconnectHosts.takeUnless { localOnly }.orEmpty()
             .mapNotNull { parsePreconnectEntry(it, connectivity.defaultQuicPort) }
+            .distinctBy { it.id }
             .forEach { entry ->
+                val saved = hostRepository.getHost(entry.id)
                 discovered +=
                     RegisteredHost(
                         id = entry.id,
-                        displayName = hostRepository.getHost(entry.id)?.displayName ?: entry.displayName,
+                        displayName = saved?.displayName ?: entry.displayName,
                         address = entry.host,
                         port = entry.port,
-                        platform = Platform.LINUX,
+                        platform = saved?.platform ?: Platform.LINUX,
                         path = ConnectivityPath.PRECONNECT,
                         routeState = HostRouteState.cached(ConnectivityPath.PRECONNECT),
                     )

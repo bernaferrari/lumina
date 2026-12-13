@@ -194,6 +194,13 @@ compose.desktop {
                 }
                 infoPlist {
                     extraKeysRawXml = """
+                        <key>NSLocalNetworkUsageDescription</key>
+                        <string>Lumina finds nearby computers and connects to the ones you choose.</string>
+                        <key>NSBonjourServices</key><array>
+                        <string>_lumina._tcp</string>
+                        <string>_rfb._tcp</string>
+                        <string>_nvstream._tcp</string>
+                        </array>
                         <key>CFBundleURLTypes</key><array><dict>
                         <key>CFBundleURLName</key><string>com.lumina.invitation</string>
                         <key>CFBundleURLSchemes</key><array><string>lumina</string></array>

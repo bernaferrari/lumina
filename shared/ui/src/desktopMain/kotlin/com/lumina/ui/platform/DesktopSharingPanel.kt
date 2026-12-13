@@ -59,6 +59,7 @@ import com.lumina.ui.res.platform_starting
 import com.lumina.ui.res.platform_stopping
 import com.lumina.ui.res.platform_type_this_id_in_add_computer
 import com.lumina.ui.res.platform_visible_nearby
+import com.lumina.ui.res.session_diagnostic_codec_unavailable
 import com.lumina.ui.res.status_connected
 import com.lumina.ui.res.ux_path_tailscale
 import com.lumina.ui.theme.LuminaIconSize
@@ -73,6 +74,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun DesktopSharingPanel(
     running: Boolean,
     nearbyEnabled: Boolean,
+    nearbyReady: Boolean = nearbyEnabled,
     tailscaleAddress: String?,
     tailscaleConnected: Boolean = tailscaleAddress != null,
     connectionCode: String?,
@@ -161,7 +163,12 @@ internal fun DesktopSharingPanel(
                     LuminaSwitch(checked = nearbyEnabled, enabled = !busy)
                 }
             } else {
-                ValueRow(l10nVisibleNearby, if (nearbyEnabled) l10nOn else l10nOff)
+                val visibility = when {
+                    !nearbyEnabled -> l10nOff
+                    nearbyReady -> l10nOn
+                    else -> stringResource(Res.string.session_diagnostic_codec_unavailable)
+                }
+                ValueRow(l10nVisibleNearby, visibility)
             }
             LuminaChoiceDivider()
             when {

@@ -61,7 +61,7 @@ enum Action {
     /// Make a pairing link for a new device and print it.
     Pair {
         /// Address the other device should reach, as host:port. Detected when omitted:
-        /// this computer's Tailscale address, else its local network address.
+        /// the local address and, when available, a Tailscale route for use away from home.
         #[arg(long)]
         address: Option<String>,
         /// Write the pairing link to this file instead of printing it.
@@ -436,25 +436,23 @@ pub fn dispatch() -> Result<bool> {
             let running = process_active
                 && pid.filter(|p| *p > 0) == state.as_ref().and_then(|v| v["pid"].as_u64())
                 && pid.is_some();
-            let ready = running
-                && fs::read(base.join("state.json"))
-                    .ok()
-                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-                    .and_then(|v| v["nearbyReady"].as_bool())
-                    .unwrap_or(false);
+            let live = state.as_ref().filter(|_| running);
+            let ready = live
+                .and_then(|v| v["nearbyReady"].as_bool())
+                .unwrap_or(false);
             println!(
                 "{}",
                 serde_json::json!({
                     "running": running,
                     "serviceActive": process_active,
-                    "updateGuard": state.as_ref().filter(|_| running).and_then(|v| v["updateGuard"].as_bool()).unwrap_or(false),
-                    "version": state.as_ref().filter(|_| running).and_then(|v| v["version"].as_str()),
+                    "updateGuard": live.and_then(|v| v["updateGuard"].as_bool()).unwrap_or(false),
+                    "version": live.and_then(|v| v["version"].as_str()),
                     "nearbyEnabled": config.nearby,
                     "nearbyReady": ready,
-                    "port": state.as_ref().and_then(|v| v["port"].as_u64()),
-                    "fingerprint": state.as_ref().filter(|_| running).and_then(|v| v["fingerprint"].as_str()),
-                    "viewers": state.as_ref().filter(|_| running).and_then(|v| v["viewers"].as_u64()).unwrap_or(0),
-                    "videoState": state.as_ref().filter(|_| running).and_then(|v| v["videoState"].as_str()),
+                    "port": status_port(live, &config.arguments),
+                    "fingerprint": live.and_then(|v| v["fingerprint"].as_str()),
+                    "viewers": live.and_then(|v| v["viewers"].as_u64()).unwrap_or(0),
+                    "videoState": live.and_then(|v| v["videoState"].as_str()),
                     // The device waiting longest, for the bar panel; it answers one at a time.
                     "asking": super::access_request::pending_question(&base).filter(|_| running),
                     "askingCount": if running { super::access_request::pending_questions(&base).len() } else { 0 },
@@ -520,8 +518,8 @@ pub fn dispatch() -> Result<bool> {
             output,
             plain,
         } => {
-            let address = match address {
-                Some(address) => address,
+            let (address, tailscale_ip) = match address {
+                Some(address) => (address, None),
                 None => detect_pairing_address(sharing_port(&config.arguments)).ok_or_else(|| {
                     anyhow::anyhow!("Couldn't find this computer's network address. Pass it with --address host:port.")
                 })?,
@@ -555,7 +553,11 @@ pub fn dispatch() -> Result<bool> {
                 "viewer-{}",
                 crate::pairing_cli::generate_device_credential()?.replace(['/', '+', '='], "")
             );
-            let status = Command::new(std::env::current_exe()?)
+            let mut export = Command::new(std::env::current_exe()?);
+            if let Some(ip) = tailscale_ip {
+                export.arg("--pairing-tailscale-ip").arg(ip.to_string());
+            }
+            let status = export
                 .args(managed_arguments(&base))
                 .args(pairing_permission_arguments(&config.arguments))
                 .args([
@@ -728,6 +730,15 @@ fn relative_time(epoch_ms: u64) -> String {
         _ => format!("{} days ago", seconds / 86_400),
     }
 }
+// Installers and the desktop read status even before the listener starts.
+// A previous process may have left its state file behind on another port.
+fn status_port(live: Option<&serde_json::Value>, arguments: &[String]) -> u16 {
+    live.and_then(|state| state["port"].as_u64())
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0)
+        .unwrap_or_else(|| sharing_port(arguments))
+}
+
 /// The port sharing listens on: its configured --bind, else the default.
 fn sharing_port(arguments: &[String]) -> u16 {
     arguments
@@ -737,17 +748,22 @@ fn sharing_port(arguments: &[String]) -> u16 {
         .unwrap_or(4433)
 }
 
-/// Where another device can reach this one: Tailscale when it's up, since it works
-/// from anywhere; otherwise the address of the default route on the local network.
-fn detect_pairing_address(port: u16) -> Option<String> {
+/// Keep local scanning usable without a VPN and include a route for later travel.
+fn detect_pairing_address(port: u16) -> Option<(String, Option<std::net::Ipv4Addr>)> {
     let tailscale = Command::new("tailscale")
         .args(["ip", "-4"])
         .output()
         .ok()
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
-        .and_then(|text| text.lines().next().map(|line| line.trim().to_owned()))
-        .filter(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok());
+        .and_then(|text| {
+            text.lines()
+                .next()?
+                .trim()
+                .parse::<std::net::Ipv4Addr>()
+                .ok()
+        })
+        .filter(|ip| matches!(ip.octets(), [100, 64..=127, _, _]));
     let local = || {
         // Connecting a UDP socket sends nothing; it only selects the outgoing interface.
         let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -755,10 +771,17 @@ fn detect_pairing_address(port: u16) -> Option<String> {
         let ip = socket.local_addr().ok()?.ip();
         (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
     };
-    // Scanning a pairing code means the phone is in the room, so the local network comes
-    // first: a phone without Tailscale can't reach a tailnet address. Tailscale is the
-    // fallback when there's no local route (and `share pair --address` picks any address).
-    local().or(tailscale).map(|ip| format!("{ip}:{port}"))
+    pairing_routes(local(), tailscale, port)
+}
+
+fn pairing_routes(
+    local: Option<String>,
+    tailscale: Option<std::net::Ipv4Addr>,
+    port: u16,
+) -> Option<(String, Option<std::net::Ipv4Addr>)> {
+    let primary = local.or_else(|| tailscale.map(|ip| ip.to_string()))?;
+    let alternate = tailscale.filter(|ip| ip.to_string() != primary);
+    Some((format!("{primary}:{port}"), alternate))
 }
 
 #[cfg(test)]
@@ -836,6 +859,39 @@ mod tests {
         assert!(validate_host_arguments(&["--codec".into(), "unknown".into()]).is_err());
         assert!(validate_host_arguments(&["--identity-dir".into(), "/tmp/other".into()]).is_err());
     }
+    #[test]
+    fn automatic_pairing_preserves_both_networks_without_duplicates() {
+        let ip = Some(std::net::Ipv4Addr::new(100, 107, 85, 3));
+        assert_eq!(
+            pairing_routes(Some("192.168.0.169".into()), ip, 4435),
+            Some(("192.168.0.169:4435".into(), ip))
+        );
+        for local in [None, Some("100.107.85.3".into())] {
+            assert_eq!(
+                pairing_routes(local, ip, 4435),
+                Some(("100.107.85.3:4435".into(), None))
+            );
+        }
+        assert_eq!(pairing_routes(None, None, 4435), None);
+    }
+
+    #[test]
+    fn status_uses_the_configured_port_until_the_current_listener_is_ready() {
+        let args = ["--bind".into(), "0.0.0.0:4435".into()];
+        assert_eq!(status_port(None, &args), 4435);
+        for port in [0, 65536] {
+            assert_eq!(
+                status_port(Some(&serde_json::json!({"port":port})), &args),
+                4435
+            );
+        }
+        assert_eq!(
+            status_port(Some(&serde_json::json!({"port":4480})), &args),
+            4480
+        );
+        assert_eq!(status_port(None, &[]), 4433);
+    }
+
     #[test]
     fn pairing_uses_the_configured_sharing_port() {
         assert_eq!(sharing_port(&[]), 4433);

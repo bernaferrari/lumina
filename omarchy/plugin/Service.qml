@@ -15,6 +15,7 @@ Item {
   property bool running: false
   property bool serviceActive: false
   property bool nearbyEnabled: true
+  property bool nearbyReady: false
   property int viewers: 0
   property string videoState: ""
   property int port: 4433
@@ -22,6 +23,10 @@ Item {
   property string tailscaleIp: ""
   property string lanIp: ""
   property string lastError: ""
+  property string statusError: ""
+  property string devicesError: ""
+  property string pairingError: ""
+  property bool _addressesKnown: false
   property string actionStatus: ""
   property var updateState: ({ state: "unchecked", message: "Check for updates", automatic: false })
   property bool _updateActionBusy: false
@@ -78,12 +83,13 @@ Item {
   }
   readonly property string summary: {
     if (!installed) return "Not installed"
+    if (statusError !== "") return "Status unavailable"
     if (!active) return "Sharing is off"
     if (!running) return "Starting sharing…"
+    if (videoState === "failed") return "Screen capture failed"
     if (viewers === 1) return "1 device is watching"
     if (viewers > 1) return viewers + " devices are watching"
-    if (videoState === "failed") return "Sharing, but the screen can't be captured"
-    return "Sharing · waiting for a device"
+    return "Ready for a connection"
   }
 
   property string _statusOutput: ""
@@ -131,14 +137,14 @@ Item {
   function refreshStatus() {
     if (!installed || statusProcess.running) return
     _statusOutput = ""
-    statusProcess.command = [agent, "share", "status"]
+    statusProcess.command = ["timeout", "--kill-after=1s", "5s", agent, "share", "status"]
     statusProcess.running = true
   }
 
-  // A device that gives up asking leaves within a second, not at the next full refresh.
+  // Follow startup promptly even with a long background refresh interval.
   Timer {
     interval: 1000
-    running: root.asking !== null
+    running: root.asking !== null || (root.active && !root.running) || root._desired === 0
     repeat: true
     onTriggered: root.refreshStatus()
   }
@@ -148,6 +154,7 @@ Item {
     var arguments = ["lumina-update", command]
     if (value) arguments.push(value)
     _updateActionBusy = command !== "status"
+    if (_updateActionBusy) lastError = ""
     updateProcess.command = arguments
     updateProcess.running = true
   }
@@ -183,8 +190,16 @@ Item {
 
   function parseDevices(text) {
     try {
-      var list = JSON.parse(String(text || "").trim() || "[]")
+      var list = JSON.parse(String(text || "").trim())
       if (!Array.isArray(list)) throw new Error("Expected devices")
+      // Validate the entire snapshot before moving rows or completing a forget action.
+      var ids = new Set()
+      for (var entry of list) {
+        if (!entry || typeof entry.id !== "string" || !entry.id.trim() || ids.has(entry.id))
+          throw new Error("Invalid device list")
+        ids.add(entry.id)
+      }
+      devicesError = ""
       if (forgettingId !== "" && !list.some(function(device) { return device.id === forgettingId })) forgettingId = ""
       if (JSON.stringify(devices) === JSON.stringify(list)) return
       for (var i = 0; i < list.length; i++) {
@@ -208,7 +223,7 @@ Item {
       if (pairedDevicesModel.count > list.length) pairedDevicesModel.remove(list.length, pairedDevicesModel.count - list.length)
       devices = list
     } catch (e) {
-      lastError = "Couldn’t refresh paired devices"
+      devicesError = "Couldn’t refresh paired devices"
     }
   }
 
@@ -245,12 +260,28 @@ Item {
     return "Last used " + when
   }
 
+  function statusUnavailable(message) {
+    statusError = message
+    asking = null
+    askingCount = 0
+    copied = ""
+    clearPairing()
+  }
+
   function parseStatus(text) {
+    var recovering = statusError !== ""
     try {
-      var status = JSON.parse(String(text || "").trim() || "{}")
+      var status = JSON.parse(String(text || "").trim())
+      if (!status || typeof status.running !== "boolean" ||
+          (status.port != null && (!Number.isInteger(status.port) || status.port < 1 || status.port > 65535))) {
+        throw new Error("Incomplete sharing status")
+      }
+      var changed = running && status.running && ((status.port != null && status.port !== port) ||
+        (fingerprint !== "" && status.fingerprint && fingerprint !== status.fingerprint))
       serviceActive = status.serviceActive === true
       running = status.running === true
       nearbyEnabled = status.nearbyEnabled !== false
+      nearbyReady = running && status.nearbyReady === true
       viewers = Number(status.viewers || 0)
       videoState = String(status.videoState || "")
       if (status.port) port = Number(status.port)
@@ -259,12 +290,15 @@ Item {
       var nextQuestion = question && question.id !== _answeredQuestionId ? question : null
       if (JSON.stringify(asking) !== JSON.stringify(nextQuestion)) asking = nextQuestion
       askingCount = question ? Math.max(1, Number(status.askingCount || 1)) : 0
-      lastError = ""
+      statusError = ""
+      if (changed) renewForRouteChange()
     } catch (e) {
-      lastError = "Couldn’t read Lumina’s status"
+      statusUnavailable("Couldn’t read Lumina’s status")
+      return
     }
     if (_desired !== -1 && (_desired === 1) === (running || serviceActive)) _desired = -1
     if (!running) clearPairing()
+    else if (recovering) ensurePairing()
   }
 
   function parseAddresses(text) {
@@ -276,12 +310,23 @@ Item {
       if (parts[0] === "tailscale") ts = parts[1] || ""
       else if (parts[0] === "lan") lan = parts[1] || ""
     }
+    var changed = _addressesKnown && (ts !== tailscaleIp || lan !== lanIp)
+    _addressesKnown = true
     tailscaleIp = ts
     lanIp = lan
+    if (changed) renewForRouteChange()
+  }
+
+  function renewForRouteChange() {
+    copied = ""
+    if (!pairingVisible || (!pairing && pairLink === "")) return
+    clearPairing()
+    ensurePairing()
   }
 
   function runAction(args, status) {
     if (actionProcess.running) return false
+    lastError = ""
     _actionError = ""
     actionStatus = status || ""
     actionProcess.command = args
@@ -305,21 +350,15 @@ Item {
     else start()
   }
 
-  // Nearby can only change while stopped, so a running share restarts around it.
+  // The menu and desktop share the same restart and session checks.
   function setNearby(on) {
-    if (!installed || actionProcess.running) return
-    var value = on ? "on" : "off"
-    nearbyEnabled = on
-    if (running) {
-      var a = Util.shellQuote(agent)
-      runAction(["bash", "-c", a + " share stop && " + a + " share nearby " + value + " && " + a + " share start"], "Restarting sharing…")
-    } else {
-      runAction([agent, "share", "nearby", value], "")
-    }
+    if (!installed || statusError !== "" || actionProcess.running || asking || answerPending || viewers > 0 || on === nearbyEnabled) return
+    if (runAction(["env", "LUMINA_AGENT=" + agent, "lumina-omarchy", "nearby", on ? "on" : "off"],
+                  "Updating discovery…")) nearbyEnabled = on
   }
 
   function pair(keepCurrent) {
-    if (!pairingVisible || !active || !running || asking || answerPending || pairProcess.running) return
+    if (statusError !== "" || !pairingVisible || !active || !running || asking || answerPending || pairProcess.running) return
     if (!keepCurrent) clearPairing()
     _pairRequestGeneration = _pairGeneration
     _pairRequestedAtMs = Date.now()
@@ -352,7 +391,7 @@ Item {
       Qt.callLater(function() { root.ensurePairing() })
       return
     }
-    if (exitCode === 0) {
+    if (exitCode === 0 && /^link\t\S+/m.test(output)) {
       parsePair(output)
       _pairExpiresAtMs = _pairRequestedAtMs + 9 * 60 * 1000
       _pairValidUntilMs = _pairRequestedAtMs + 10 * 60 * 1000
@@ -363,7 +402,7 @@ Item {
     } else {
       clearPairing()
       var message = String(error || "").trim().split("\n").pop()
-      lastError = message.replace(/^Error:\s*/, "") || "Couldn’t make a pairing code"
+      pairingError = message.replace(/^Error:\s*/, "") || "Couldn’t make a pairing code"
     }
   }
 
@@ -381,6 +420,7 @@ Item {
   }
 
   function clearPairing() {
+    pairingError = ""
     _pairGeneration += 1
     pairLink = ""
     if (pairRows.length > 0) pairRows = []
@@ -398,13 +438,19 @@ Item {
   onAnswerPendingChanged: ensurePairing()
   onPairingVisibleChanged: {
     if (pairingVisible) ensurePairing()
-    else clearPairing()
+    else {
+      _addressesKnown = false
+      copied = ""
+      lastError = ""
+      clearPairing()
+    }
   }
 
   property string copied: ""
   function copy(value) {
-    if (!value || clipboard.running || !pairingVisible || !active || asking) return
+    if (statusError !== "" || !value || clipboard.running || !pairingVisible || !active || !running || asking) return
     copied = ""
+    lastError = ""
     clipboard.kind = value === pairLink ? "link" : "address"
     clipboard.pending = value
     clipboard.stdinEnabled = true
@@ -435,7 +481,7 @@ Item {
   }
 
   function openApp() {
-    Quickshell.execDetached(["bash", "-c", "if command -v lumina-omarchy-desktop >/dev/null; then exec uwsm-app -- lumina-omarchy-desktop; else exec uwsm-app -- lumina; fi"])
+    Quickshell.execDetached(["bash", "-c", "if command -v lumina-omarchy-desktop >/dev/null; then exec omarchy-launch-or-focus lumina-omarchy-desktop -- uwsm-app -- lumina-omarchy-desktop; else exec uwsm-app -- lumina; fi"])
   }
 
   Component.onCompleted: { refresh(); appProcess.running = true }
@@ -487,7 +533,7 @@ Item {
     stdout: StdioCollector { id: statusStdout; waitForEnd: true; onStreamFinished: root._statusOutput = text }
     onExited: function(exitCode) {
       if (exitCode === 0) root.parseStatus(String(statusStdout.text || root._statusOutput || ""))
-      else root.lastError = "Couldn’t reach Lumina’s sharing service"
+      else root.statusUnavailable("Couldn’t reach Lumina’s sharing service")
     }
   }
 
@@ -496,7 +542,9 @@ Item {
     running: false
     command: []
     stdout: StdioCollector { id: addressStdout; waitForEnd: true; onStreamFinished: root._addressOutput = text }
-    onExited: root.parseAddresses(String(addressStdout.text || root._addressOutput || ""))
+    onExited: function(exitCode) {
+      if (exitCode === 0 && root.pairingVisible) root.parseAddresses(String(addressStdout.text || root._addressOutput || ""))
+    }
   }
 
   Process {
@@ -506,6 +554,7 @@ Item {
     stdout: StdioCollector { id: devicesStdout; waitForEnd: true; onStreamFinished: root._devicesOutput = text }
     onExited: function(exitCode) {
       if (exitCode === 0) root.parseDevices(String(devicesStdout.text || root._devicesOutput || ""))
+      else root.devicesError = "Couldn’t refresh paired devices"
     }
   }
 
@@ -522,7 +571,7 @@ Item {
         root.forgettingId = ""
         if (root._answerQuestion) {
           root._answeredQuestionId = ""
-          root.asking = root._answerQuestion
+          if (!root.statusError) root.asking = root._answerQuestion
         }
         root._desired = -1
         var message = String(actionStderr.text || root._actionError || "").trim().split("\n").pop()

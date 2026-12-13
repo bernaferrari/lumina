@@ -116,13 +116,14 @@ That adds:
 
 - **The bar widget** (`lumina`, an Omarchy shell plugin), placed beside Tailscale.
   - Left click opens the panel; right click turns sharing on or off.
-  - The monitor is hollow while sharing is off and lit while it's on. A dot in its
+  - Lumina’s frame is empty while sharing is off. The star lights up when sharing starts. A dot in its
     corner means someone is watching right now.
 - **The panel**, built from the same parts as Omarchy's Tailscale panel, and kept to
   what you need:
   - a sharing switch, how many devices are watching, and the security code
   - while sharing, a large QR code to scan with Lumina on a phone, drawn natively
-    in the theme's text colour; it appears as soon as the panel opens
+    in the theme’s text colour. When Tailscale is connected, the automatic invitation
+    includes both the LAN and Tailscale addresses so you can reconnect after leaving Wi-Fi.
   - one address to type instead (Tailscale if you have it), with a Copy button
   - with `--ask-to-connect`, a dedicated request showing the unverified device name,
     address and six-digit code. Match the code on both devices. Choose **Allow viewing**
@@ -198,7 +199,7 @@ lumina-omarchy pair                  # pairing QR and link right in the terminal
 | `plugin/ConnectionRequest.qml` | Verification code and permission controls |
 | `../app/omarchy/` | Lumina Sharing desktop app and pinned SDK setup |
 | `plugin/Service.qml` | State, from `lumina-host-agent share status` |
-| `plugin/LuminaIcon.qml` | The pixel monitor, drawn natively |
+| `plugin/LuminaIcon.qml` | Lumina’s frame and star, drawn in the shell theme |
 | `plugin/bin/lumina-pair-qr` | Pairing link plus its QR matrix, for the panel |
 | `plugin/bin/lumina-addresses` | Tailscale and local addresses |
 | `bin/lumina-omarchy` | install / remove / pair, and the menu's guards |

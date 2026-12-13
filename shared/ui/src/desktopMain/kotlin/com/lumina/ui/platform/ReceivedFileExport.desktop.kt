@@ -90,7 +90,7 @@ internal suspend fun chooseReceivedFileSaveDestination(suggestedName: String): P
     return showSaveFileDialog(suggestedName, title)
 }
 
-private suspend fun showSaveFileDialog(suggestedName: String, title: String): Path? = suspendCancellableCoroutine { continuation ->
+internal suspend fun showSaveFileDialog(suggestedName: String, title: String): Path? = suspendCancellableCoroutine { continuation ->
     var dialog: FileDialog? = null
     continuation.invokeOnCancellation { EventQueue.invokeLater { dialog?.dispose() } }
     EventQueue.invokeLater {

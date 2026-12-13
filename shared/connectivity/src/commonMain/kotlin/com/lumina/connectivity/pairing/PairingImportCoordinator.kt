@@ -1,5 +1,7 @@
 package com.lumina.connectivity.pairing
 
+import com.lumina.connectivity.tailscale.isTailscaleAddress
+import com.lumina.connectivity.tailscale.isTailscaleDnsName
 import com.lumina.connectivity.util.formatHostPort
 import com.lumina.connectivity.util.parseHostPort
 import com.lumina.domain.model.BrowserScreenRoute
@@ -49,6 +51,8 @@ data class PairingPreview(
 @Serializable
 private data class PairingPayload(
     val version: Int,
+    val platform: String? = null,
+    val tailscaleIp: String? = null,
     val name: String,
     val address: String? = null,
     val certificate: String,
@@ -78,6 +82,8 @@ data class ParsedPairing(
     val browserScreen: BrowserScreenRoute? = null,
     /** Pairing v2: the host certificate's SHA-256, pinned instead of the certificate itself. */
     val pinnedFingerprint: ByteArray? = null,
+    val platform: Platform = Platform.LINUX,
+    val tailscaleIp: String? = null,
 ) {
     val hostId: String get() = browserScreen?.let { browserScreenHostId(it, requireNotNull(credential)) }
         ?: "cert_$fingerprint"
@@ -254,7 +260,7 @@ class PairingImportCoordinator(
     private fun hostFor(parsed: ParsedPairing): RemoteHost = RemoteHost(
         id = parsed.hostId,
         displayName = parsed.name,
-        platform = if (parsed.browserScreen == null) Platform.LINUX else Platform.WEB,
+        platform = if (parsed.browserScreen == null) parsed.platform else Platform.WEB,
         online = false,
         address = parsed.host.takeIf { parsed.directP2P },
         port = parsed.port,
@@ -298,13 +304,27 @@ class PairingImportCoordinator(
                     (parsed.hostId to Base64.Default.encode(parsed.pin)),
             ),
             connectivity = config.connectivity.copy(
-                preconnectHosts = (
-                    config.connectivity.preconnectHosts
-                        .filterNot { it.substringBefore('@') == parsed.hostId } +
-                        listOfNotNull("${parsed.hostId}@${parsed.address}".takeIf { parsed.directP2P })
-                    ).distinct(),
+                preconnectHosts = pairedRoutes(config, parsed),
             ),
         )
+    }
+
+    // Keep the latest invitation first and one alternate network for this
+    // exact certificate. A relay-only invitation removes all direct routes.
+    private fun pairedRoutes(config: LuminaConfig, parsed: ParsedPairing): List<String> {
+        val (old, others) = config.connectivity.preconnectHosts.partition { it.substringBefore('@') == parsed.hostId }
+        if (!parsed.directP2P) return others
+        val primary = "${parsed.hostId}@${parsed.address}"
+        val sameIdentity = config.security.trustedCertFingerprints[parsed.hostId] == parsed.fingerprint
+        val tailnet = isTailscaleAddress(parsed.host) || isTailscaleDnsName(parsed.host)
+        if (!tailnet && parsed.tailscaleIp != null) {
+            return others + listOf(primary, "${parsed.hostId}@${formatHostPort(parsed.tailscaleIp, parsed.port)}")
+        }
+        val alternate = if (sameIdentity) old.firstOrNull { route ->
+            val host = parseHostPort(route.substringAfter('@'), config.connectivity.defaultQuicPort)?.host
+            host != null && (isTailscaleAddress(host) || isTailscaleDnsName(host)) != tailnet
+        } else null
+        return others + listOfNotNull(primary, alternate)
     }
 
     private fun restorePairingConfig(current: LuminaConfig, before: LuminaConfig, applied: LuminaConfig, hostId: String): LuminaConfig {
@@ -525,6 +545,8 @@ internal object PairingImportParser {
             ParsedPairing(
                 name, parsed?.host.orEmpty(), parsed?.port ?: 4433, cert, credential, deviceId, permissions,
                 relayDeviceId, payload.expiresAtEpochMs, relayUrl, relayRoutingPassword, directP2P = parsed != null,
+                platform = desktopPlatform(payload.platform),
+                tailscaleIp = pairingTailscaleIp(payload.tailscaleIp),
             )
         }.fold(
             onSuccess = { Result.success(it) },
@@ -535,9 +557,20 @@ internal object PairingImportParser {
         return result
     }
 
+    // Both addresses use the primary listener's port and certificate.
+    private fun pairingTailscaleIp(raw: String?): String? = raw?.also {
+        require(it.all { c -> c in '0'..'9' || c == '.' } && isTailscaleAddress(it))
+    }
+
+    private fun desktopPlatform(os: String?): Platform = when (os) {
+        "macos" -> Platform.MACOS
+        "windows" -> Platform.WINDOWS
+        else -> Platform.LINUX
+    }
+
     /**
      * Pairing v2, from a QR code: `lumina://pair?n=<name>&a=<host:port>&f=<sha256, base64url>
-     * &c=<credential>&d=<device id>&p=<scopes>`. Small enough to scan easily, and the
+     * &c=<credential>&d=<device id>&p=<scopes>&o=<os>&t=<optional Tailscale IPv4>`. Small enough to scan easily, and the
      * fingerprint pins the host exactly as strongly as the certificate did.
      */
     @OptIn(ExperimentalEncodingApi::class)
@@ -574,6 +607,8 @@ internal object PairingImportParser {
             deviceId = deviceId,
             permissions = permissions,
             pinnedFingerprint = fingerprint,
+            platform = desktopPlatform(fields["o"]),
+            tailscaleIp = pairingTailscaleIp(fields["t"]),
         )
     }
 

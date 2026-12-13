@@ -4,6 +4,7 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.DeviceTrustRecord
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportPreference
@@ -105,6 +106,46 @@ class PairingImportCoordinatorTest {
         assertEquals(TransportPreference.MOQ, profile.preferredTransportOverride)
         assertEquals("123456789", profile.relayDeviceId)
         assertEquals("rotated", fixture.trust.credentialForHost(host.id))
+    }
+
+    @Test
+    fun oneOmarchyQrSavesBothRoutesOnTheConfiguredPort() = runBlocking {
+        val fixture = Fixture()
+        val link = "lumina://pair?n=omarchy&a=192.168.0.169%3A4435" +
+            "&f=SnMDFPd7s-yqOELbJQc6V11uzWZwiJ9sXqG-8zQNsSw&c=fixture-credential&d=phone-1&p=view&o=linux&t="
+        val host = fixture.coordinator().importPairing(link + "100.107.85.3").getOrThrow()
+        assertEquals(
+            listOf("${host.id}@192.168.0.169:4435", "${host.id}@100.107.85.3:4435"),
+            fixture.config.value.connectivity.preconnectHosts,
+        )
+        for (invalid in listOf("192.168.0.1", "100.107.85.3:4433", "example.ts.net", "100.127.0.256")) {
+            assertTrue(PairingImportParser.parse(link + invalid).isFailure)
+        }
+    }
+
+    @Test
+    fun reimportKeepsOneRoutePerNetworkForTheSameMac() = runBlocking {
+        val fixture = Fixture()
+        val coordinator = fixture.coordinator()
+        suspend fun pair(address: String) = coordinator.importPairing(
+            pairingTestLink(address = address, platform = "macos"),
+        ).getOrThrow()
+        val mac = pair("100.107.85.3:4433")
+        assertEquals(Platform.MACOS, mac.platform)
+        pair("192.168.1.4:4433")
+        pair("192.168.1.5:4455")
+        val id = mac.id
+        assertEquals(
+            listOf("$id@192.168.1.5:4455", "$id@100.107.85.3:4433"),
+            fixture.config.value.connectivity.preconnectHosts,
+        )
+        pair("mac.example.ts.net:4434")
+        assertEquals(
+            listOf("$id@mac.example.ts.net:4434", "$id@192.168.1.5:4455"),
+            fixture.config.value.connectivity.preconnectHosts,
+        )
+        coordinator.importPairing(pairingTestLink(address = null, relayDeviceId = "123456789")).getOrThrow()
+        assertTrue(fixture.config.value.connectivity.preconnectHosts.isEmpty())
     }
 
     @Test

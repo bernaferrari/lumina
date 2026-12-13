@@ -10,6 +10,10 @@ pub(super) struct NativeScrap {
     #[cfg(target_os = "macos")]
     _stream: scrap::quartz::Capturer,
     #[cfg(target_os = "macos")]
+    display: scrap::quartz::Display,
+    #[cfg(target_os = "macos")]
+    last_display_check: std::time::Instant,
+    #[cfg(target_os = "macos")]
     latest: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     #[cfg(target_os = "windows")]
     capturer: scrap::dxgi::Capturer,
@@ -65,7 +69,7 @@ fn capture_rectangle(selected: &NativeDisplay) -> io::Result<(i16, i16, u16, u16
 
 impl NativeScrap {
     #[cfg(target_os = "macos")]
-    pub fn open(selected: &NativeDisplay) -> io::Result<Self> {
+    pub fn open(selected: &NativeDisplay, show_cursor: bool) -> io::Result<Self> {
         let displays = scrap::quartz::Display::online().map_err(|_| unavailable())?;
         let display = source_for_identity(displays, &selected.identity, |display| {
             format!("cgdisplay:{}", display.id())
@@ -80,7 +84,10 @@ impl NativeScrap {
             width as usize,
             height as usize,
             scrap::quartz::PixelFormat::Argb8888,
-            Default::default(),
+            scrap::quartz::Config {
+                cursor: show_cursor,
+                ..Default::default()
+            },
             move |frame| {
                 // Quartz owns this surface on its callback queue. Copy while
                 // it is valid and pass only owned pixels across threads.
@@ -96,12 +103,14 @@ impl NativeScrap {
             width,
             height,
             _stream: stream,
+            display,
+            last_display_check: std::time::Instant::now(),
             latest,
         })
     }
 
     #[cfg(target_os = "windows")]
-    pub fn open(selected: &NativeDisplay) -> io::Result<Self> {
+    pub fn open(selected: &NativeDisplay, _show_cursor: bool) -> io::Result<Self> {
         let display = source_for_identity(
             scrap::dxgi::Displays::new()?,
             &selected.identity,
@@ -120,7 +129,7 @@ impl NativeScrap {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn open(selected: &NativeDisplay) -> io::Result<Self> {
+    pub fn open(selected: &NativeDisplay, _show_cursor: bool) -> io::Result<Self> {
         use x11rb::connection::Connection;
         // A cloned RandR monitor can have several output IDs. Capture its
         // verified root rectangle directly, independent of enumeration order.
@@ -147,6 +156,19 @@ impl NativeScrap {
     }
 
     pub fn frame_bytes(&mut self) -> io::Result<Vec<u8>> {
+        // Quartz emits no new pixels on an idle screen. Do not let the cached
+        // frame outlive a disconnected display or changed capture geometry.
+        #[cfg(target_os = "macos")]
+        if self.last_display_check.elapsed() >= std::time::Duration::from_millis(500) {
+            if !self.display.is_online()
+                || !self.display.is_active()
+                || self.display.width() != self.width as usize
+                || self.display.height() != self.height as usize
+            {
+                return Err(unavailable());
+            }
+            self.last_display_check = std::time::Instant::now();
+        }
         #[cfg(target_os = "macos")]
         return self
             .latest

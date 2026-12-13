@@ -1,6 +1,7 @@
 package com.lumina.connectivity.pairing
 
 import com.lumina.domain.model.DeviceTrustPermission
+import com.lumina.domain.model.Platform
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
@@ -35,11 +36,13 @@ internal fun pairingTestLink(
     permissions: String = "[\"view\"]",
     relayUrl: String? = null,
     relayRoutingPassword: String? = null,
+    platform: String? = null,
 ): String {
     val json =
         "{\"version\":$version,\"name\":\"Omarchy\",\"certificate\":\"${Base64.Default.encode(
             certificate,
         )}\",\"credential\":\"$credential\",\"permissions\":$permissions" +
+            (platform?.let { ",\"platform\":\"$it\"" }.orEmpty()) +
             (address?.let { ",\"address\":\"$it\"" }.orEmpty()) +
             (relayDeviceId?.let { ",\"relayDeviceId\":\"$it\"" }.orEmpty()) +
             (deviceId?.let { ",\"deviceId\":\"$it\"" }.orEmpty()) +
@@ -53,6 +56,15 @@ class PairingImportParserTest {
     // Pairing v2: the QR code carries the certificate's fingerprint, not the certificate.
     private val compact = "lumina://pair?n=omarchy&a=192.168.0.169%3A4434" +
         "&f=SnMDFPd7s-yqOELbJQc6V11uzWZwiJ9sXqG-8zQNsSw&c=k3y%2Bcred%2Fential%3D&d=phone-1&p=view%2Cinput"
+
+    @Test
+    fun compactAndRelayInvitationsIdentifyTheSameDesktopPlatform() {
+        for ((os, expected) in listOf("macos" to Platform.MACOS, "windows" to Platform.WINDOWS, "linux" to Platform.LINUX)) {
+            assertEquals(expected, PairingImportParser.parse("$compact&o=$os").getOrThrow().platform)
+            val relay = pairingTestLink(platform = os, relayDeviceId = "123456789")
+            assertEquals(expected, PairingImportParser.parse(relay).getOrThrow().platform)
+        }
+    }
 
     @Test
     fun compactLinkPinsTheFingerprintAndIsSmall() {

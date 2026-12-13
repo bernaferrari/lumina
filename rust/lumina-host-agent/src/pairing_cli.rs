@@ -63,6 +63,11 @@ pub(crate) fn export_pairing_profile(
         .advertise_address
         .as_deref()
         .ok_or_else(|| anyhow::anyhow!("--advertise-address is required with --export-pairing"))?;
+    if let Some(ip) = args.pairing_tailscale_ip
+        && !matches!(ip.octets(), [100, 64..=127, _, _])
+    {
+        anyhow::bail!("Invalid Tailscale pairing address");
+    }
     let device_id = args.pairing_device_id.as_deref().ok_or_else(|| {
         anyhow::anyhow!("Create an independent pairing with --pairing-device-id; old shared credentials cannot connect.")
     })?;
@@ -104,6 +109,10 @@ pub(crate) fn export_pairing_profile(
     if let Some(password) = routing_password {
         payload["relayRoutingPassword"] = serde_json::Value::String(password);
     }
+    if let Some(ip) = args.pairing_tailscale_ip {
+        payload["tailscaleIp"] = serde_json::Value::String(ip.to_string());
+    }
+    payload["platform"] = serde_json::Value::String(std::env::consts::OS.to_owned());
     payload["deviceId"] = serde_json::Value::String(device_id.to_owned());
     payload["deviceName"] = serde_json::Value::String(device_name.to_owned());
     payload["permissions"] = serde_json::to_value(&scopes)?;
@@ -133,16 +142,21 @@ pub(crate) fn export_pairing_profile(
         let field = |value: &str| {
             url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
         };
-        writeln!(
+        write!(
             output,
-            "lumina://pair?n={}&a={}&f={}&c={}&d={}&p={}",
+            "lumina://pair?n={}&a={}&f={}&c={}&d={}&p={}&o={}",
             field(&args.host_name),
             field(address),
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&fingerprint),
             field(&credential),
             field(device_id),
             field(&scopes.join(",")),
+            std::env::consts::OS,
         )?;
+        if let Some(ip) = args.pairing_tailscale_ip {
+            write!(output, "&t={ip}")?;
+        }
+        writeln!(output)?;
     } else {
         writeln!(
             output,

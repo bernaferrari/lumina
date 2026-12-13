@@ -130,6 +130,7 @@ async fn native_route_hints_are_bounded_deduplicated_and_keep_saved_fallback() {
         addresses,
         vec![
             "127.0.0.1:4434".parse::<SocketAddr>().unwrap(),
+            "127.0.0.2:4434".parse().unwrap(),
             "100.64.0.42:4434".parse().unwrap()
         ]
     );
@@ -137,6 +138,27 @@ async fn native_route_hints_are_bounded_deduplicated_and_keep_saved_fallback() {
         r#"{"host_addr":"100.64.0.42:4434","host_candidates":["127.0.0.1:4434"]}"#,
     );
     assert_eq!(parsed.host_candidates, vec!["127.0.0.1:4434"]);
+}
+
+#[tokio::test]
+async fn repeated_dns_hint_keeps_alternate_addresses_and_saved_route() {
+    let endpoint = "localhost:4433";
+    let resolved = super::resolve_host_endpoints(Some(endpoint)).await.unwrap();
+    let routes = super::resolve_host_route_candidates(
+        Some("100.64.0.42:4434"),
+        &[endpoint.into(), endpoint.into()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(routes[0], resolved[0]);
+    assert_eq!(routes[1], "100.64.0.42:4434".parse::<SocketAddr>().unwrap());
+    assert!(routes.len() <= super::MAX_ENDPOINT_CANDIDATES);
+    assert!(
+        resolved
+            .iter()
+            .take(super::MAX_ENDPOINT_CANDIDATES - 1)
+            .all(|address| routes.contains(address))
+    );
 }
 
 #[tokio::test]
@@ -791,4 +813,27 @@ fn disconnect_epoch_bump_refuses_stale_publish() {
     let mut state = ENGINE.lock();
     state.disconnect_epoch = epoch_before;
     state.connection.cancel_connect();
+}
+
+#[tokio::test]
+async fn paired_route_contract() {
+    let cases =
+        include_str!("../../../../shared/connectivity/src/desktopTest/resources/paired-routes.txt");
+    for line in cases
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+    {
+        let fields: Vec<_> = line.split('|').collect();
+        let primary = fields[0].split(',').next();
+        let hints: Vec<_> = fields[2]
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        let expected: Vec<SocketAddr> = fields[3].split(',').map(|s| s.parse().unwrap()).collect();
+        let routes = super::resolve_host_route_candidates(primary, &hints)
+            .await
+            .unwrap();
+        assert_eq!(routes, expected, "{line}");
+    }
 }

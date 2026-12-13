@@ -109,6 +109,11 @@ def activate(source, home=None, start_timer=True):
         next_plugin.unlink(missing_ok=True)
         next_plugin.symlink_to(current / 'plugin')
         os.replace(next_plugin, plugin)
+        # Automatic updates keep the same manifest. Refresh the running QML
+        # when possible, but a logged-out desktop will pick it up next launch.
+        if not start_timer and home == Path.home() and shutil.which('omarchy-shell'):
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                subprocess.run(['omarchy-shell', 'shell', 'reloadPlugins'], timeout=5, capture_output=True)
     if start_timer:
         units = config / 'systemd/user'
         units.mkdir(parents=True, exist_ok=True)

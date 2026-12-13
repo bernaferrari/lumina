@@ -8,7 +8,9 @@ import androidx.compose.runtime.setValue
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.availableIn
+import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.home.settingsLabel
+import com.lumina.ui.platform.canDetectTailscale
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
@@ -39,12 +41,20 @@ internal fun SettingsNetworkPage(
             onRemove = onRelayUrlRemoved,
             relayError = relayError,
         )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_tailscale),
-            description = stringResource(Res.string.ui_reach_your_computers_through_your_privat_32d264),
-            checked = settings.tailscaleEnabled,
-            onCheckedChange = onTailscaleChanged,
-        )
+        if (canDetectTailscale || settings.tailscaleEnabled) {
+            SettingsToggle(
+                title = stringResource(Res.string.settings_tailscale),
+                description = stringResource(Res.string.ui_reach_your_computers_through_your_privat_32d264),
+                checked = settings.tailscaleEnabled,
+                onCheckedChange = onTailscaleChanged,
+            )
+        } else {
+            SettingsInfoRow(
+                icon = OmarchyHomeIcons.Globe,
+                title = stringResource(Res.string.ux_path_tailscale),
+                description = stringResource(Res.string.settings_tailscale_external),
+            )
+        }
     }
     SettingsSectionHeader(
         title = stringResource(Res.string.ui_reliability_71d0ac),
